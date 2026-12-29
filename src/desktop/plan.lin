@@ -1,0 +1,540 @@
+//! Pure-Lin desktop integration & right-click context menu plan generators.
+//!
+//! Generates 100% user-space (zero-root / zero-UAC), reversible integration files for:
+//! - Windows (`HKCU\Software\Classes` `.reg` files)
+//! - macOS (`~/Library/Services/*.workflow` Finder Quick Actions)
+//! - Linux & Xinchuang (`~/.local/share/`): 统信 UOS / Deepin (`dde-file-manager`),
+//!   银河麒麟 Kylin (`peony`), KDE Plasma (`dolphin`), GNOME (`nautilus`), and XDG MIME.
+//!
+//! Compiles on ALL targets including `wasm32-wasi` with zero warnings and zero FFI.
+
+import acorn.core as acore
+import bytes
+
+/// Supported desktop environment targets for `acorn desktop install/uninstall`.
+pub enum DesktopTarget {
+	Auto
+	Windows
+	MacOS
+	Uos
+	Kylin
+	Kde
+	Gnome
+	Xdg
+}
+
+def DesktopTarget: Eq, ToString {
+	pub fun Eq(self, other: DesktopTarget) -> Bool {
+		self.Name() == other.Name()
+	}
+
+	pub fun ToString(self) -> String {
+		self.Name()
+	}
+}
+
+def DesktopTarget {
+	/// Returns the canonical lowercase CLI name of this desktop target.
+	pub fun Name(self) -> String {
+		match self {
+			.Auto => "auto"
+			.Windows => "windows"
+			.MacOS => "macos"
+			.Uos => "uos"
+			.Kylin => "kylin"
+			.Kde => "kde"
+			.Gnome => "gnome"
+			.Xdg => "xdg"
+		}
+	}
+
+	/// Parses a case-insensitive `--target` value.
+	pub fun Parse(raw: String) -> DesktopTarget ! acore.AcornError {
+		let s = bytes.AsciiLower(raw)
+		if s == "auto" || s == "" {
+			return .Ok(.Auto)
+		}
+		if s == "windows" || s == "win" {
+			return .Ok(.Windows)
+		}
+		if s == "macos" || s == "darwin" || s == "osx" {
+			return .Ok(.MacOS)
+		}
+		if s == "uos" || s == "deepin" || s == "dde" {
+			return .Ok(.Uos)
+		}
+		if s == "kylin" || s == "ukui" || s == "peony" {
+			return .Ok(.Kylin)
+		}
+		if s == "kde" || s == "plasma" || s == "dolphin" {
+			return .Ok(.Kde)
+		}
+		if s == "gnome" || s == "nautilus" {
+			return .Ok(.Gnome)
+		}
+		if s == "xdg" || s == "linux" {
+			return .Ok(.Xdg)
+		}
+		.Err(acore.AcornError.New(.InvalidArgument, "unknown desktop target: " + raw))
+	}
+}
+
+/// A single generated desktop integration file to write (on install) or remove (on uninstall).
+pub struct DesktopAction {
+	pub path: String
+	pub content: String
+	pub executable: Bool
+	pub kind: String
+}
+
+/// Complete, deterministic, reversible user-space desktop installation plan.
+pub struct DesktopPlan {
+	pub target: DesktopTarget
+	pub homeDir: String
+	pub binPath: String
+	pub files: List[DesktopAction]
+	pub removeDirs: List[String]
+	pub postCommands: List[List[String]]
+	pub uninstallCommands: List[List[String]]
+}
+
+fun IsForbiddenMetaByte(b: U8) -> Bool {
+	if b < 32u8 || b == 127u8 {
+		return true
+	}
+	b == b'`' || b == b'$' || b == b';' || b == b'|' || b == b'&' || b == b'<' || b == b'>' ||
+		b == b'"' || b == b'\'' || b == b'%' || b == b'(' || b == b')' || b == b'{' || b == b'}' ||
+		b == b'*' || b == b'?' || b == b'[' || b == b']' || b == b'!' || b == b'#'
+}
+
+/// Strictly validates an executable or directory path before embedding it in generated
+/// `.desktop`, `.reg`, `.workflow`, or Nautilus script files (blocks shell/command injection).
+pub fun ValidateDesktopBinPath(path: String) -> Unit ! acore.AcornError {
+	if path.Len() == 0 || path.Len() > 1_024 {
+		return .Err(acore.AcornError.New(.UnsafePath, "desktop path must be 1..1024 bytes"))
+	}
+	var i: I64 = 0
+	for i < path.Len() {
+		if IsForbiddenMetaByte(path.ByteAt(i)) {
+			return .Err(acore.AcornError.New(.UnsafePath, "unsafe shell/control metacharacter rejected in desktop path"))
+		}
+		i += 1
+	}
+	.Ok(.())
+}
+
+fun ValidateHomeDir(homeDir: String) -> String ! acore.AcornError {
+	try ValidateDesktopBinPath(homeDir)
+	if homeDir.Contains("/../") || homeDir.Contains(#"\..\"#) || homeDir.EndsWith("/..") ||
+			homeDir.EndsWith("\\..") {
+		return .Err(acore.AcornError.New(.UnsafePath, "parent traversal '..' rejected in homeDir"))
+	}
+	var end = homeDir.Len()
+	for end > 1 && (homeDir.ByteAt(end - 1) == b'/' || homeDir.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	.Ok(homeDir[0..end])
+}
+
+fun EscapeRegValue(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'\\' || b == b'"' {
+			sb.AppendByte(b'\\')
+		}
+		sb.AppendByte(b)
+		i += 1
+	}
+	sb.Build()
+}
+
+fun EscapeXml(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'&' {
+			sb.Append("&amp;")
+		} else if b == b'<' {
+			sb.Append("&lt;")
+		} else if b == b'>' {
+			sb.Append("&gt;")
+		} else if b == b'"' {
+			sb.Append("&quot;")
+		} else if b == b'\'' {
+			sb.Append("&apos;")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun QuoteDesktopExec(binPath: String) -> String {
+	if binPath.Contains(" ") {
+		return "\"" + binPath + "\""
+	}
+	binPath
+}
+
+fun BuildWindowsInstallReg(binPath: String) -> String {
+	let exe = EscapeRegValue(binPath)
+	let sb = StringBuilder.New()
+	sb.Append("Windows Registry Editor Version 5.00\n\n")
+	sb.Append("""
+		; Acorn 0.1.0 User-Scope File Association & Explorer Context Menu (Zero UAC / HKCU)
+
+
+		""")
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\.acorn]\#n"#)
+	sb.Append(#"@="Acorn.Archive"\#n"#)
+	sb.Append(#""Content Type"="application/x-acorn"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive]\#n"#)
+	sb.Append(#"@="Acorn Self-Healing Archive"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive\DefaultIcon]\#n"#)
+	sb.Append(#"@="\""# + exe + #"\",0"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive\shell\open]\#n"#)
+	sb.Append(#"@="Extract with Acorn"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive\shell\open\command]\#n"#)
+	sb.Append(#"@="\""# + exe + #"\" x \"%1\""\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive\shell\AcornExtractFolder]\#n"#)
+	sb.Append(#"@="Extract to Folder/ (Acorn)"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive\shell\AcornExtractFolder\command]\#n"#)
+	sb.Append(#"@="\""# + exe + #"\" x -o \"%1.extracted\" \"%1\""\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive\shell\AcornTestRepair]\#n"#)
+	sb.Append(#"@="Test & Repair Archive (Acorn)"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Acorn.Archive\shell\AcornTestRepair\command]\#n"#)
+	sb.Append(#"@="\""# + exe + #"\" r \"%1\""\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\*\shell\AcornCompress]\#n"#)
+	sb.Append(#"@="Compress with Acorn (.acorn)"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\*\shell\AcornCompress\command]\#n"#)
+	sb.Append(#"@="\""# + exe + #"\" a --solid --recovery 5 \"%1.acorn\" \"%1\""\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Directory\shell\AcornCompress]\#n"#)
+	sb.Append(#"@="Compress with Acorn (.acorn)"\#n\#n"#)
+	sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\Directory\shell\AcornCompress\command]\#n"#)
+	sb.Append(#"@="\""# + exe + #"\" a --solid --recovery 5 \"%1.acorn\" \"%1\""\#n\#n"#)
+	let compatExts: List[String] = [".zip", ".tar", ".gz", ".tgz", ".zst", ".lz4", ".br"]
+	for ext in compatExts {
+		sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\"# + ext + #"\shell\AcornExtract]\#n"#)
+		sb.Append(#"@="Extract Here (Acorn)"\#n\#n"#)
+		sb.Append(#"[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\"# + ext + #"\shell\AcornExtract\command]\#n"#)
+		sb.Append(#"@="\""# + exe + #"\" x \"%1\""\#n\#n"#)
+	}
+	sb.Build()
+}
+
+fun BuildWindowsUninstallReg() -> String {
+	let sb = StringBuilder.New()
+	sb.Append("Windows Registry Editor Version 5.00\n\n")
+	sb.Append(#"[-HKEY_CURRENT_USER\Software\Classes\.acorn]\#n"#)
+	sb.Append(#"[-HKEY_CURRENT_USER\Software\Classes\Acorn.Archive]\#n"#)
+	sb.Append(#"[-HKEY_CURRENT_USER\Software\Classes\*\shell\AcornCompress]\#n"#)
+	sb.Append(#"[-HKEY_CURRENT_USER\Software\Classes\Directory\shell\AcornCompress]\#n"#)
+	let compatExts: List[String] = [".zip", ".tar", ".gz", ".tgz", ".zst", ".lz4", ".br"]
+	for ext in compatExts {
+		sb.Append(#"[-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\"# + ext + #"\shell\AcornExtract]\#n"#)
+	}
+	sb.Build()
+}
+
+fun BuildMacWorkflowPlist(menuTitle: String) -> String {
+	let titleXml = EscapeXml(menuTitle)
+	#"<?xml version="1.0" encoding="UTF-8"?>\#n"# + #"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\#n"# + """
+		<plist version="1.0">
+		<dict>
+		  <key>NSServices</key>
+		  <array>
+		    <dict>
+
+		""" + """
+		      <key>NSMenuItem</key>
+		      <dict>
+		        <key>default</key>
+		        <string>
+		""" + titleXml + "</string>\n      </dict>\n" + "      <key>NSMessage</key>\n      <string>runWorkflowAsService</string>\n" + """
+		      <key>NSSendFileTypes</key>
+		      <array>
+		        <string>public.item</string>
+		      </array>
+
+		""" + "    </dict>\n  </array>\n</dict>\n</plist>\n"
+}
+
+fun BuildMacWorkflowDoc(shellScript: String) -> String {
+	let cmdXml = EscapeXml(shellScript)
+	#"<?xml version="1.0" encoding="UTF-8"?>\#n"# + #"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\#n"# + """
+		<plist version="1.0">
+		<dict>
+		  <key>AMApplicationBuild</key>
+		  <string>523</string>
+
+		""" + "  <key>AMApplicationVersion</key>\n  <string>2.10</string>\n" + """
+		  <key>actions</key>
+		  <array>
+		    <dict>
+		      <key>action</key>
+		      <dict>
+
+		""" + "        <key>AMActionVersion</key>\n        <string>2.0.3</string>\n" + """
+		        <key>BundleIdentifier</key>
+		        <string>com.apple.RunShellScript</string>
+
+		""" + "        <key>ActionParameters</key>\n        <dict>\n" + "          <key>COMMAND_STRING</key>\n          <string>" + cmdXml + "</string>\n" + "          <key>inputMethod</key>\n          <integer>1</integer>\n" + "          <key>shell</key>\n          <string>/bin/sh</string>\n" + "        </dict>\n      </dict>\n    </dict>\n  </array>\n" + "  <key>workflowMetaData</key>\n  <dict>\n" + """
+		    <key>workflowTypeIdentifier</key>
+		    <string>com.apple.Automator.servicesMenu</string>
+
+		""" + "  </dict>\n</dict>\n</plist>\n"
+}
+
+fun BuildXdgMimeXml() -> String {
+	#"<?xml version="1.0" encoding="UTF-8"?>\#n"# +
+		#"<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">\#n"# +
+		#"  <mime-type type="application/x-acorn">\#n"# +
+		"    <comment>Acorn Self-Healing Archive</comment>\n" +
+		#"    <comment xml:lang="zh_CN">Acorn 橡果自愈归档文件</comment>\#n"# +
+		#"    <magic priority="80">\#n"# +
+		#"      <match type="string" offset="0" value="ACRN\x01\x00"/>\#n"# + "    </magic>\n" +
+		#"    <glob pattern="*.acorn"/>\#n"# + "  </mime-type>\n" + "</mime-info>\n"
+}
+
+fun BuildXdgAppDesktop(binPath: String) -> String {
+	let execBin = QuoteDesktopExec(binPath)
+	"[Desktop Entry]\n" + "Type=Application\n" + "Version=1.0\n" + "Name=Acorn Archiver\n" +
+		"Name[zh_CN]=Acorn 橡果归档\n" + "Comment=Pure-Lin 7z-class self-healing archiver\n" +
+		"Comment[zh_CN]=纯 Lin 现代 7z 级自愈归档引擎\n" + "Exec=" + execBin + " x %f\n" +
+		"Icon=package-x-generic\n" + "Terminal=false\n" +
+		"Categories=Utility;Archiving;Compression;\n" +
+		"MimeType=application/x-acorn;application/zip;application/x-tar;application/gzip;application/zstd;\n" +
+		"Actions=compress;extract;repair;\n\n" + "[Desktop Action compress]\n" +
+		"Name=Compress with Acorn (.acorn)\n" + "Name[zh_CN]=使用 Acorn 压缩 (.acorn)\n" +
+		"Exec=" + execBin + " a --solid --recovery 5 %f.acorn %F\n\n" +
+		"[Desktop Action extract]\n" + "Name=Extract Here (Acorn)\n" +
+		"Name[zh_CN]=使用 Acorn 解压到当前位置\n" + "Exec=" + execBin + " x %f\n\n" +
+		"[Desktop Action repair]\n" + "Name=Test & Repair Archive (Acorn)\n" +
+		"Name[zh_CN]=使用 Acorn 校验与自愈修复\n" + "Exec=" + execBin + " r %f\n"
+}
+
+fun BuildKdeServiceMenu(binPath: String) -> String {
+	let execBin = QuoteDesktopExec(binPath)
+	"[Desktop Entry]\n" + "Type=Service\n" + "X-KDE-ServiceTypes=KonqPopupMenu/Plugin\n" +
+		"MimeType=all/all;\n" + "X-KDE-Submenu=Acorn\n" +
+		"X-KDE-Submenu[zh_CN]=Acorn 橡果归档\n" +
+		"Actions=compress;extractHere;testArchive;repairArchive;\n\n" +
+		"[Desktop Action compress]\n" + "Name=Compress with Acorn (.acorn)\n" +
+		"Name[zh_CN]=使用 Acorn 压缩 (.acorn)\n" + "Icon=archive-insert\n" + "Exec=" + execBin +
+		" a --solid --recovery 5 %f.acorn %F\n\n" + "[Desktop Action extractHere]\n" +
+		"Name=Extract Here (Acorn)\n" + "Name[zh_CN]=解压到当前目录\n" +
+		"Icon=archive-extract\n" + "Exec=" + execBin + " x %f\n\n" +
+		"[Desktop Action testArchive]\n" + "Name=Test Integrity (BLAKE3)\n" +
+		"Name[zh_CN]=校验完整性 (BLAKE3)\n" + "Icon=document-encrypted\n" + "Exec=" + execBin +
+		" t %f\n\n" + "[Desktop Action repairArchive]\n" + "Name=Repair Bit-Rot (Reed-Solomon)\n" +
+		"Name[zh_CN]=修复损坏扇区 (Reed-Solomon)\n" + "Icon=tools-wizard\n" + "Exec=" +
+		execBin + " r %f\n"
+}
+
+fun AddUosActions(files: List[DesktopAction], home: String, binPath: String) {
+	let execBin = QuoteDesktopExec(binPath)
+	let base = home + "/.local/share/deepin/dde-file-manager/oem-menuextensions"
+	files.Push(DesktopAction{
+		path: base + "/acorn-pack.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Compress with Acorn (.acorn)
+			Name[zh_CN]=使用 Acorn 压缩 (.acorn)
+
+			""" + "Icon=package-x-generic\nExec=" + execBin + """
+			 a --solid --recovery 5 %f.acorn %F
+			X-DFM-MenuTypes=SingleFile;SingleDir;MultiFileDirs;
+
+			"""
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-extract.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Extract with Acorn
+			Name[zh_CN]=使用 Acorn 解压
+
+			""" + """
+			Icon=package-x-generic
+			MimeType=application/x-acorn;application/zip;application/x-tar;application/gzip;application/zstd;
+
+			""" + "Exec=" + execBin + " x %f\nX-DFM-MenuTypes=SingleFile;\n"
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-repair.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Repair Archive (Acorn RS)
+			Name[zh_CN]=使用 Acorn 自愈修复
+
+			""" + "Icon=package-x-generic\nMimeType=application/x-acorn;\n" + "Exec=" + execBin + " r %f\nX-DFM-MenuTypes=SingleFile;\n"
+		executable: false
+		kind: "file"
+	})
+}
+
+fun AddKylinActions(files: List[DesktopAction], home: String, binPath: String) {
+	let execBin = QuoteDesktopExec(binPath)
+	files.Push(DesktopAction{
+		path: home + "/.local/share/peony-extensions/acorn-menu.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Acorn Archiver Actions
+			Name[zh_CN]=Acorn 橡果右键菜单
+
+			""" + "MimeType=application/x-acorn;application/zip;application/x-tar;application/gzip;application/zstd;inode/directory;\n" + "Actions=compress;extract;repair;\n\n" + """
+			[Desktop Action compress]
+			Name=Compress with Acorn (.acorn)
+			Name[zh_CN]=使用 Acorn 压缩 (.acorn)
+
+			""" + "Exec=" + execBin + " a --solid --recovery 5 %f.acorn %F\n\n" + """
+			[Desktop Action extract]
+			Name=Extract Here (Acorn)
+			Name[zh_CN]=使用 Acorn 解压
+
+			""" + "Exec=" + execBin + " x %f\n\n" + """
+			[Desktop Action repair]
+			Name=Test & Repair Archive (Acorn)
+			Name[zh_CN]=使用 Acorn 校验与修复
+
+			""" + "Exec=" + execBin + " r %f\n"
+		executable: false
+		kind: "file"
+	})
+}
+
+fun AddGnomeScripts(files: List[DesktopAction], home: String, binPath: String) {
+	let base = home + "/.local/share/nautilus/scripts"
+	files.Push(DesktopAction{
+		path: base + "/acorn-pack"
+		content: #"#!/bin/sh\#nset -eu\#n[ "$#" -gt 0 ] || exit 0\#nexec '"# + binPath +
+			#"' a --solid --recovery 5 "$1.acorn" "$@"\#n"#
+		executable: true
+		kind: "script"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-extract"
+		content: #"#!/bin/sh\#nset -eu\#nfor f in "$@"; do\#n  '"# + binPath + #"' x -- "$f"\#ndone\#n"#
+		executable: true
+		kind: "script"
+	})
+}
+
+/// Builds a complete, validated, reversible user-space desktop plan for `target`.
+pub fun BuildDesktopPlan(target: DesktopTarget, homeDir: String, binPath: String) -> DesktopPlan ! acore.AcornError {
+	let cleanHome = try ValidateHomeDir(homeDir)
+	try ValidateDesktopBinPath(binPath)
+
+	let files: List[DesktopAction] = []
+	let removeDirs: List[String] = []
+	let postCmds: List[List[String]] = []
+	let unCmds: List[List[String]] = []
+
+	match target {
+		.Windows => {
+			let dir = cleanHome + "/.acorn/desktop"
+			let instReg = dir + "/acorn-install.reg"
+			let unReg = dir + "/acorn-uninstall.reg"
+			files.Push(DesktopAction{
+				path: instReg
+				content: BuildWindowsInstallReg(binPath)
+				executable: false
+				kind: "reg"
+			})
+			files.Push(DesktopAction{
+				path: unReg
+				content: BuildWindowsUninstallReg()
+				executable: false
+				kind: "reg"
+			})
+			postCmds.Push(["reg.exe", "import", instReg])
+			unCmds.Push(["reg.exe", "import", unReg])
+		}
+		.MacOS => {
+			let packDir = cleanHome + "/Library/Services/Compress with Acorn.workflow"
+			let extDir = cleanHome + "/Library/Services/Extract with Acorn.workflow"
+			files.Push(DesktopAction{
+				path: packDir + "/Contents/Info.plist"
+				content: BuildMacWorkflowPlist("Compress with Acorn")
+				executable: false
+				kind: "file"
+			})
+			files.Push(DesktopAction{
+				path: packDir + "/Contents/document.wflow"
+				content: BuildMacWorkflowDoc(#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath + #"' a --solid --recovery 5 "$1.acorn" "$@"\#n"#)
+				executable: false
+				kind: "file"
+			})
+			files.Push(DesktopAction{
+				path: extDir + "/Contents/Info.plist"
+				content: BuildMacWorkflowPlist("Extract with Acorn")
+				executable: false
+				kind: "file"
+			})
+			files.Push(DesktopAction{
+				path: extDir + "/Contents/document.wflow"
+				content: BuildMacWorkflowDoc(#"set -eu\#nfor f in "$@"; do\#n  '"# + binPath + #"' x -- "$f"\#ndone\#n"#)
+				executable: false
+				kind: "file"
+			})
+			removeDirs.Push(packDir)
+			removeDirs.Push(extDir)
+		}
+		.Uos | .Kylin | .Kde | .Gnome | .Xdg => {
+			files.Push(DesktopAction{
+				path: cleanHome + "/.local/share/mime/packages/acorn.xml"
+				content: BuildXdgMimeXml()
+				executable: false
+				kind: "file"
+			})
+			files.Push(DesktopAction{
+				path: cleanHome + "/.local/share/applications/acorn.desktop"
+				content: BuildXdgAppDesktop(binPath)
+				executable: false
+				kind: "file"
+			})
+			if target == .Uos || target == .Xdg {
+				AddUosActions(files, cleanHome, binPath)
+			}
+			if target == .Kylin || target == .Xdg {
+				AddKylinActions(files, cleanHome, binPath)
+			}
+			if target == .Kde || target == .Xdg {
+				files.Push(DesktopAction{
+					path: cleanHome + "/.local/share/kio/servicemenus/acorn.desktop"
+					content: BuildKdeServiceMenu(binPath)
+					executable: false
+					kind: "file"
+				})
+			}
+			if target == .Gnome || target == .Xdg {
+				AddGnomeScripts(files, cleanHome, binPath)
+			}
+			postCmds.Push(["update-mime-database", cleanHome + "/.local/share/mime"])
+			unCmds.Push(["update-mime-database", cleanHome + "/.local/share/mime"])
+		}
+		.Auto => return .Err(acore.AcornError.New(.InvalidArgument, "resolve Auto target before BuildDesktopPlan"))
+	}
+
+	.Ok(DesktopPlan{
+		target: target
+		homeDir: cleanHome
+		binPath: binPath
+		files: files
+		removeDirs: removeDirs
+		postCommands: postCmds
+		uninstallCommands: unCmds
+	})
+}

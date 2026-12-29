@@ -1,0 +1,357 @@
+//! Binary serialization and bounds-checked deserialization for ACRN v1 Header, Manifest, and Footer.
+
+import acorn.core as acore
+import acorn.security as asec
+import bytes
+
+fun ReadArr16(buf: Slice[U8], off: I64) -> Array[U8, 16] {
+	var out: Array[U8, 16] = Array.Zero()
+	var i: I64 = 0
+	for i < 16 {
+		out[i] = buf[off + i]
+		i += 1
+	}
+	out
+}
+
+fun ReadArr12(buf: Slice[U8], off: I64) -> Array[U8, 12] {
+	var out: Array[U8, 12] = Array.Zero()
+	var i: I64 = 0
+	for i < 12 {
+		out[i] = buf[off + i]
+		i += 1
+	}
+	out
+}
+
+fun ReadArr32(buf: Slice[U8], off: I64) -> Array[U8, 32] {
+	var out: Array[U8, 32] = Array.Zero()
+	var i: I64 = 0
+	for i < 32 {
+		out[i] = buf[off + i]
+		i += 1
+	}
+	out
+}
+
+/// Serializes an `AcornHeader` into exactly 64 bytes.
+pub fun EncodeHeader(hdr: AcornHeader) -> List[U8] {
+	let out = List[U8].WithCapacity(HEADER_LEN)
+	out.AppendSlice(ACRN_MAGIC)
+	out.Push(hdr.codec.Id())
+	out.Push(hdr.level)
+	bytes.AppendU32Le(out, hdr.flags)
+	bytes.AppendU32Le(out, hdr.chunkCount)
+	bytes.AppendU32Le(out, hdr.kdfMemoryKiB)
+	bytes.AppendU32Le(out, hdr.kdfIterations)
+	bytes.AppendU32Le(out, hdr.kdfParallelism)
+	out.AppendSlice(hdr.salt.AsSlice())
+	out.AppendSlice(hdr.nonceSeed.AsSlice())
+	bytes.AppendU64Le(out, hdr.chunkRegionLen)
+	out
+}
+
+/// Parses and validates a 64-byte ACRN v1 header from `data[0..64]`.
+pub fun DecodeHeader(data: Slice[U8]) -> AcornHeader ! acore.AcornError {
+	if data.Len() < HEADER_LEN {
+		return .Err(acore.AcornError.New(.InvalidFormat, "archive shorter than 64-byte ACRN header"))
+	}
+	if !BytesMatchAt(data, 0, b"ACRN") {
+		return .Err(acore.AcornError.New(.InvalidFormat, "invalid ACRN magic bytes"))
+	}
+	let major = data[4]
+	let minor = data[5]
+	if major != acore.FORMAT_VERSION_MAJOR {
+		return .Err(acore.AcornError.New(.UnsupportedFormat, "unsupported ACRN format major version"))
+	}
+	let codec = try acore.Codec.FromId(data[6])
+	let level = data[7]
+	let flags = match bytes.ReadU32LeSlice(data, 8) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated header flags"))
+	}
+	if (flags & ~KNOWN_FLAGS_MASK) != 0u32 {
+		return .Err(acore.AcornError.New(.UnsupportedFormat, "unknown reserved ACRN header flags set"))
+	}
+	if (flags & FLAG_HIDE_NAMES) != 0u32 && (flags & FLAG_ENCRYPTED) == 0u32 {
+		return .Err(acore.AcornError.New(.InvalidFormat, "hideNames flag set without encrypted flag"))
+	}
+	let chunkCount = match bytes.ReadU32LeSlice(data, 12) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated header chunkCount"))
+	}
+	let kdfMem = match bytes.ReadU32LeSlice(data, 16) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated KDF memoryKiB"))
+	}
+	let kdfIter = match bytes.ReadU32LeSlice(data, 20) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated KDF iterations"))
+	}
+	let kdfPar = match bytes.ReadU32LeSlice(data, 24) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated KDF parallelism"))
+	}
+	let salt = ReadArr16(data, 28)
+	let nonceSeed = ReadArr12(data, 44)
+	let chunkRegionLen = match bytes.ReadU64LeSlice(data, 56) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated chunkRegionLen"))
+	}
+	.Ok(AcornHeader{
+		versionMajor: major
+		versionMinor: minor
+		codec: codec
+		level: level
+		flags: flags
+		chunkCount: chunkCount
+		kdfMemoryKiB: kdfMem
+		kdfIterations: kdfIter
+		kdfParallelism: kdfPar
+		salt: salt
+		nonceSeed: nonceSeed
+		chunkRegionLen: chunkRegionLen
+	})
+}
+
+/// Serializes an `AcornFooter` into exactly 80 bytes.
+pub fun EncodeFooter(ftr: AcornFooter) -> List[U8] {
+	let out = List[U8].WithCapacity(FOOTER_LEN)
+	bytes.AppendU64Le(out, ftr.manifestOffset)
+	bytes.AppendU64Le(out, ftr.manifestLen)
+	bytes.AppendU64Le(out, ftr.recoveryOffset)
+	bytes.AppendU64Le(out, ftr.recoveryLen)
+	out.AppendSlice(ftr.archiveRootBlake3.AsSlice())
+	bytes.AppendU32Le(out, ftr.flags)
+	bytes.AppendU32Le(out, 0u32)
+	out.AppendSlice(FOOTER_MAGIC)
+	out
+}
+
+/// Parses and validates the trailing 80-byte ACRN v1 footer.
+pub fun DecodeFooter(data: Slice[U8]) -> AcornFooter ! acore.AcornError {
+	if data.Len() < HEADER_LEN + FOOTER_LEN {
+		return .Err(acore.AcornError.New(.CorruptArchive, "archive truncated before 80-byte footer"))
+	}
+	let base = data.Len() - FOOTER_LEN
+	if !BytesMatchAt(data, base + 72, FOOTER_MAGIC) {
+		return .Err(acore.AcornError.New(.CorruptArchive, "invalid or truncated ACRN footer magic"))
+	}
+	let manOff = match bytes.ReadU64LeSlice(data, base) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated footer manifestOffset"))
+	}
+	let manLen = match bytes.ReadU64LeSlice(data, base + 8) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated footer manifestLen"))
+	}
+	let recOff = match bytes.ReadU64LeSlice(data, base + 16) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated footer recoveryOffset"))
+	}
+	let recLen = match bytes.ReadU64LeSlice(data, base + 24) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated footer recoveryLen"))
+	}
+	let root = ReadArr32(data, base + 32)
+	let flags = match bytes.ReadU32LeSlice(data, base + 64) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated footer flags"))
+	}
+	.Ok(AcornFooter{
+		manifestOffset: manOff
+		manifestLen: manLen
+		recoveryOffset: recOff
+		recoveryLen: recLen
+		archiveRootBlake3: root
+		flags: flags
+	})
+}
+
+/// Serializes an `AcornManifest` into binary form.
+pub fun EncodeManifest(m: AcornManifest) -> List[U8] ! acore.AcornError {
+	let est = 52 + m.chunks.Len() * CHUNK_META_LEN + m.entries.Len() * 96
+	let out = List[U8].WithCapacity(est)
+	out.AppendSlice(MANIFEST_MAGIC)
+	bytes.AppendU32Le(out, m.entries.Len() as U32)
+	bytes.AppendU32Le(out, m.chunks.Len() as U32)
+	bytes.AppendU64Le(out, m.totalUncompressed)
+	out.AppendSlice(m.chunkTreeRootBlake3.AsSlice())
+
+	for c in m.chunks {
+		bytes.AppendU64Le(out, c.storedOffsetRel)
+		bytes.AppendU32Le(out, c.storedLen)
+		bytes.AppendU32Le(out, c.uncompressedLen)
+		out.AppendSlice(c.plainBlake3.AsSlice())
+	}
+
+	for e in m.entries {
+		if e.path.Len() > 65_535 || e.linkTarget.Len() > 65_535 {
+			return .Err(acore.AcornError.New(.LimitExceeded, "manifest path or linkTarget exceeds 64 KiB wire limit"))
+		}
+		out.Push(e.kind.Id())
+		out.Push(0u8)
+		bytes.AppendU16Le(out, e.path.Len() as U16)
+		out.AppendSlice(e.path.Bytes())
+		bytes.AppendU16Le(out, e.linkTarget.Len() as U16)
+		if e.linkTarget.Len() > 0 {
+			out.AppendSlice(e.linkTarget.Bytes())
+		}
+		bytes.AppendU32Le(out, e.mode)
+		bytes.AppendU64Le(out, e.mtimeUnix as U64)
+		bytes.AppendU64Le(out, e.uncompressedSize)
+		bytes.AppendU64Le(out, e.firstChunkOrSolidOffset)
+		bytes.AppendU32Le(out, e.chunkCount)
+		out.AppendSlice(e.fileBlake3.AsSlice())
+	}
+	.Ok(out)
+}
+
+/// Deserializes and validates an `AcornManifest`, enforcing entry/chunk count and path limits.
+pub fun DecodeManifest(data: Slice[U8], limits: asec.ExtractLimits) -> AcornManifest ! acore.AcornError {
+	if data.Len() < 52 {
+		return .Err(acore.AcornError.New(.CorruptArchive, "truncated ACRN manifest header"))
+	}
+	if !BytesMatchAt(data, 0, MANIFEST_MAGIC) {
+		return .Err(acore.AcornError.New(.InvalidFormat, "invalid ACRN manifest magic"))
+	}
+	let entryCountU32 = match bytes.ReadU32LeSlice(data, 4) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated manifest entryCount"))
+	}
+	let chunkCountU32 = match bytes.ReadU32LeSlice(data, 8) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated manifest chunkCount"))
+	}
+	let entryCount = entryCountU32 as I64
+	let chunkCount = chunkCountU32 as I64
+	if entryCount > limits.maxFiles {
+		return .Err(acore.AcornError.New(.LimitExceeded, "manifest entryCount exceeds maxFiles limit"))
+	}
+	let totalUncompressed = match bytes.ReadU64LeSlice(data, 12) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated manifest totalUncompressed"))
+	}
+	let chunkTreeRoot = ReadArr32(data, 20)
+
+	var pos: I64 = 52
+	if chunkCount > (data.Len() - pos) / CHUNK_META_LEN {
+		return .Err(acore.AcornError.New(.CorruptArchive, "manifest chunk table truncated"))
+	}
+	let chunks = List[ChunkRecord].WithCapacity(chunkCount)
+	var i: I64 = 0
+	for i < chunkCount {
+		let offRel = match bytes.ReadU64LeSlice(data, pos) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated chunk offset"))
+		}
+		let sLen = match bytes.ReadU32LeSlice(data, pos + 8) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated chunk storedLen"))
+		}
+		let uLen = match bytes.ReadU32LeSlice(data, pos + 12) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated chunk uncompressedLen"))
+		}
+		let digest = ReadArr32(data, pos + 16)
+		chunks.Push(ChunkRecord{
+			storedOffsetRel: offRel
+			storedLen: sLen
+			uncompressedLen: uLen
+			plainBlake3: digest
+		})
+		pos += CHUNK_META_LEN
+		i += 1
+	}
+
+	let entries = List[ManifestEntry].WithCapacity(entryCount)
+	i = 0
+	for i < entryCount {
+		if pos + 4 > data.Len() {
+			return .Err(acore.AcornError.New(.CorruptArchive, "manifest entry truncated"))
+		}
+		let kind = try acore.EntryKind.FromId(data[pos])
+		let pathLen = match bytes.ReadU16LeSlice(data, pos + 2) {
+			.Ok(v) => v as I64
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry pathLen"))
+		}
+		pos += 4
+		if pathLen > data.Len() - pos {
+			return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry path bytes"))
+		}
+		let pathStr = if pathLen > 0 {
+			String.FromBytes(data[pos..pos + pathLen])
+		} else {
+			""
+		}
+		pos += pathLen
+
+		if pos + 2 > data.Len() {
+			return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry linkTargetLen"))
+		}
+		let linkLen = match bytes.ReadU16LeSlice(data, pos) {
+			.Ok(v) => v as I64
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry linkTargetLen"))
+		}
+		pos += 2
+		if linkLen > data.Len() - pos {
+			return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry linkTarget bytes"))
+		}
+		let linkStr = if linkLen > 0 {
+			String.FromBytes(data[pos..pos + linkLen])
+		} else {
+			""
+		}
+		pos += linkLen
+
+		if pos + 64 > data.Len() {
+			return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry metadata fields"))
+		}
+		let mode = match bytes.ReadU32LeSlice(data, pos) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry mode"))
+		}
+		let mtimeU64 = match bytes.ReadU64LeSlice(data, pos + 4) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry mtime"))
+		}
+		let uSize = match bytes.ReadU64LeSlice(data, pos + 12) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry size"))
+		}
+		let firstOrOff = match bytes.ReadU64LeSlice(data, pos + 20) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry offset"))
+		}
+		let eChunkCount = match bytes.ReadU32LeSlice(data, pos + 28) {
+			.Ok(v) => v
+			.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated entry chunkCount"))
+		}
+		let fileHash = ReadArr32(data, pos + 32)
+		pos += 64
+
+		entries.Push(ManifestEntry{
+			kind: kind
+			path: pathStr
+			linkTarget: linkStr
+			mode: mode
+			mtimeUnix: mtimeU64 as I64
+			uncompressedSize: uSize
+			firstChunkOrSolidOffset: firstOrOff
+			chunkCount: eChunkCount
+			fileBlake3: fileHash
+		})
+		i += 1
+	}
+
+	if pos != data.Len() {
+		return .Err(acore.AcornError.New(.CorruptArchive, "unexpected trailing bytes in ACRN manifest"))
+	}
+
+	.Ok(AcornManifest{
+		totalUncompressed: totalUncompressed
+		chunkTreeRootBlake3: chunkTreeRoot
+		chunks: chunks
+		entries: entries
+	})
+}

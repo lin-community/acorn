@@ -1,0 +1,135 @@
+//! Shared task and result types for the chunk processing pipeline.
+
+import acorn.core as acore
+import acorn.codec as acodec
+import acorn.crypto as acrypto
+import acorn.security as asec
+import blake3
+
+/// Result of compressing, hashing, and optionally encrypting one chunk.
+pub struct EncodedChunk {
+	pub index: I64
+	pub uncompressedLen: I64
+	pub storedPayload: List[U8]
+	pub plainBlake3: Array[U8, 32]
+}
+
+/// Input specification for decrypting, decompressing, and verifying one chunk.
+pub struct DecodeChunkTask {
+	pub index: I64
+	pub uncompressedLen: I64
+	pub storedPayload: List[U8]
+	pub expectedBlake3: Array[U8, 32]
+}
+
+@NoGC
+fun EqualHash32(a: Array[U8, 32], b: Array[U8, 32]) -> Bool {
+	var diff: U8 = 0u8
+	var i: I64 = 0
+	for i < 32 {
+		diff |= a[i] ^ b[i]
+		i += 1
+	}
+	diff == 0u8
+}
+
+/// Encodes a single chunk sequentially: BLAKE3(raw) -> Compress -> optional AES-256-GCM Seal.
+pub fun EncodeSingleChunk(
+	idx: I64,
+	totalChunks: I64,
+	raw: Slice[U8],
+	codec: acore.Codec,
+	level: I64,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+) -> EncodedChunk ! acore.AcornError {
+	let plainHash = blake3.Hash(raw)
+	let compressed = try acodec.CompressBytes(codec, raw, level)
+	let stored = match cipher {
+		.Some(c) => try c.SealChunk(
+			magic,
+			codec.Id(),
+			archiveFlags,
+			idx as U32,
+			totalChunks as U32,
+			raw.Len() as U64,
+			compressed.AsSlice(),
+		)
+		.None => compressed
+	}
+	.Ok(EncodedChunk{
+		index: idx
+		uncompressedLen: raw.Len()
+		storedPayload: stored
+		plainBlake3: plainHash
+	})
+}
+
+/// Decodes a single chunk sequentially: optional AES-256-GCM Open -> DecompressBounded -> BLAKE3 verify.
+pub fun DecodeSingleChunk(
+	task: DecodeChunkTask,
+	totalChunks: I64,
+	codec: acore.Codec,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	limits: asec.ExtractLimits,
+) -> List[U8] ! acore.AcornError {
+	if task.uncompressedLen < 0 || task.uncompressedLen > limits.maxChunkBytes {
+		return .Err(acore.AcornError.New(.LimitExceeded, "chunk uncompressed size exceeds maxChunkBytes"))
+	}
+	let compressed = match cipher {
+		.Some(c) => try c.OpenChunk(
+			magic,
+			codec.Id(),
+			archiveFlags,
+			task.index as U32,
+			totalChunks as U32,
+			task.uncompressedLen as U64,
+			task.storedPayload.AsSlice(),
+		)
+		.None => task.storedPayload
+	}
+	let plain = try acodec.DecompressBounded(codec, compressed.AsSlice(), task.uncompressedLen, limits)
+	if plain.Len() != task.uncompressedLen {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "decompressed chunk length mismatch"))
+	}
+	let actualHash = blake3.Hash(plain.AsSlice())
+	if !EqualHash32(actualHash, task.expectedBlake3) {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "chunk BLAKE3 integrity mismatch"))
+	}
+	.Ok(plain)
+}
+
+/// Resolves the effective worker fiber count (`1` on single-threaded targets such as `wasm32-wasi`).
+pub fun EffectiveThreads(requested: I64, taskCount: I64) -> I64 {
+	EffectiveThreadsImpl(requested, taskCount)
+}
+
+/// Encodes all chunks in parallel across Lin fibers (or sequentially on single-threaded targets),
+/// preserving exact chunk index ordering.
+pub fun ProcessEncodeChunks(
+	rawChunks: List[List[U8]],
+	codec: acore.Codec,
+	level: I64,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	threads: I64,
+) -> List[EncodedChunk] ! acore.AcornError {
+	ProcessEncodeChunksImpl(rawChunks, codec, level, archiveFlags, magic, cipher, threads)
+}
+
+/// Decodes and verifies all chunks in parallel across Lin fibers (or sequentially on single-threaded targets).
+pub fun ProcessDecodeChunks(
+	tasks: List[DecodeChunkTask],
+	codec: acore.Codec,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	limits: asec.ExtractLimits,
+	threads: I64,
+) -> List[List[U8]] ! acore.AcornError {
+	ProcessDecodeChunksImpl(tasks, codec, archiveFlags, magic, cipher, limits, threads)
+}

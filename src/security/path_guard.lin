@@ -1,0 +1,295 @@
+//! Fail-closed archive path and symlink escape guardrails.
+//!
+//! Blocks Zip-Slip (`..`), leading `/` or `\`, Windows drive prefixes (`C:`),
+//! UNC paths (`\\server\share`), NUL/control characters, Windows reserved device
+//! names (`CON`, `NUL`, `COM1`, ...), and symlink/hardlink escape pivots.
+
+import acorn.core as acore
+
+const MAX_SYMLINK_HOPS: I64 = 16
+
+@NoGC
+fun IsAsciiAlpha(b: U8) -> Bool {
+	(b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
+}
+
+@NoGC
+fun AsciiUpper(b: U8) -> U8 {
+	if b >= b'a' && b <= b'z' {
+		return (b as I64 - 32) as U8
+	}
+	b
+}
+
+@NoGC
+fun SegmentEqualsIgnoreCase(seg: String, len: I64, lit: String) -> Bool {
+	if len != lit.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < len {
+		if AsciiUpper(seg.ByteAt(i)) != AsciiUpper(lit.ByteAt(i)) {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun IsWindowsReservedName(seg: String) -> Bool {
+	var stemLen = seg.Len()
+	var i: I64 = 0
+	for i < seg.Len() {
+		if seg.ByteAt(i) == b'.' {
+			stemLen = i
+			break
+		}
+		i += 1
+	}
+	for stemLen > 0 && seg.ByteAt(stemLen - 1) == b' ' {
+		stemLen -= 1
+	}
+	if stemLen == 3 {
+		return SegmentEqualsIgnoreCase(seg, stemLen, "CON") ||
+			SegmentEqualsIgnoreCase(seg, stemLen, "PRN") ||
+			SegmentEqualsIgnoreCase(seg, stemLen, "AUX") ||
+			SegmentEqualsIgnoreCase(seg, stemLen, "NUL")
+	}
+	if stemLen == 4 {
+		let pfx = seg[0..3]
+		if SegmentEqualsIgnoreCase(pfx, 3, "COM") || SegmentEqualsIgnoreCase(pfx, 3, "LPT") {
+			let d = seg.ByteAt(3)
+			return d >= b'1' && d <= b'9'
+		}
+	}
+	false
+}
+
+fun SplitSlash(s: String) -> List[String] {
+	let parts: List[String] = []
+	var start: I64 = 0
+	var i: I64 = 0
+	for i <= s.Len() {
+		if i == s.Len() || s.ByteAt(i) == b'/' {
+			parts.Push(s[start..i])
+			start = i + 1
+		}
+		i += 1
+	}
+	parts
+}
+
+fun JoinSegs(segs: List[String]) -> String {
+	if segs.Len() == 0 {
+		return ""
+	}
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < segs.Len() {
+		if i > 0 {
+			sb.AppendByte(b'/')
+		}
+		sb.Append(segs[i])
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Validates and normalizes an archive entry path against Zip-Slip and OS path attacks.
+///
+/// Rejects empty paths, oversized paths, NUL/control bytes, backslashes, leading `/`,
+/// Windows drive prefixes (`C:`), UNC paths, `..` traversal components, colons in
+/// components, trailing dots/spaces, and Windows reserved device names.
+pub fun ValidateArchivePath(rawPath: String, maxPathLen: I64) -> String ! acore.AcornError {
+	let n = rawPath.Len()
+	if n == 0 {
+		return .Err(acore.AcornError.New(.UnsafePath, "empty archive entry path"))
+	}
+	if maxPathLen > 0 && n > maxPathLen {
+		return .Err(acore.AcornError.New(.LimitExceeded, "archive entry path exceeds maxPathLen"))
+	}
+	let first = rawPath.ByteAt(0)
+	if first == b'/' || first == b'\\' {
+		return .Err(acore.AcornError.New(.UnsafePath, "absolute or UNC archive path rejected: " + rawPath))
+	}
+	if n >= 2 && IsAsciiAlpha(first) && rawPath.ByteAt(1) == b':' {
+		return .Err(acore.AcornError.New(.UnsafePath, "Windows drive prefix rejected: " + rawPath))
+	}
+
+	var i: I64 = 0
+	for i < n {
+		let b = rawPath.ByteAt(i)
+		if b == 0u8 {
+			return .Err(acore.AcornError.New(.UnsafePath, "NUL byte in archive entry path"))
+		}
+		if b < 32u8 || b == 127u8 {
+			return .Err(acore.AcornError.New(.UnsafePath, "control character in archive entry path"))
+		}
+		if b == b'\\' {
+			return .Err(acore.AcornError.New(.UnsafePath, "backslash separator rejected in archive path"))
+		}
+		i += 1
+	}
+
+	let segs = SplitSlash(rawPath)
+	let clean: List[String] = []
+	for seg in segs {
+		if seg.Len() == 0 || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return .Err(acore.AcornError.New(.UnsafePath, "path traversal '..' rejected: " + rawPath))
+		}
+		if seg.Contains(":") {
+			return .Err(acore.AcornError.New(.UnsafePath, "colon not allowed in path segment: " + rawPath))
+		}
+		let last = seg.ByteAt(seg.Len() - 1)
+		if last == b' ' || last == b'.' {
+			return .Err(acore.AcornError.New(.UnsafePath, "trailing space or dot rejected in segment: " + seg))
+		}
+		if IsWindowsReservedName(seg) {
+			return .Err(acore.AcornError.New(.UnsafePath, "reserved Windows device name rejected: " + seg))
+		}
+		clean.Push(seg)
+	}
+	if clean.Len() == 0 {
+		return .Err(acore.AcornError.New(.UnsafePath, "archive path resolves to empty root"))
+	}
+	.Ok(JoinSegs(clean))
+}
+
+/// Validates a symbolic link entry and verifies its target cannot escape the archive root,
+/// even through chains of previously seen symlinks.
+pub fun ValidateSymlinkTarget(
+	safeLinkPath: String,
+	target: String,
+	knownSymlinks: Map[String, String],
+	maxPathLen: I64,
+) -> String ! acore.AcornError {
+	let n = target.Len()
+	if n == 0 {
+		return .Err(acore.AcornError.New(.SymlinkEscape, "empty symlink target"))
+	}
+	if maxPathLen > 0 && n > maxPathLen {
+		return .Err(acore.AcornError.New(.LimitExceeded, "symlink target exceeds maxPathLen"))
+	}
+	let first = target.ByteAt(0)
+	if first == b'/' || first == b'\\' {
+		return .Err(acore.AcornError.New(.SymlinkEscape, "absolute symlink target escapes extraction root"))
+	}
+	if n >= 2 && IsAsciiAlpha(first) && target.ByteAt(1) == b':' {
+		return .Err(acore.AcornError.New(.SymlinkEscape, "drive-prefixed symlink target escapes extraction root"))
+	}
+	var i: I64 = 0
+	for i < n {
+		let b = target.ByteAt(i)
+		if b == 0u8 || b == b'\\' || b < 32u8 || b == 127u8 {
+			return .Err(acore.AcornError.New(.SymlinkEscape, "unsafe character in symlink target"))
+		}
+		i += 1
+	}
+
+	let linkSegs = SplitSlash(safeLinkPath)
+	let baseDir: List[String] = []
+	var j: I64 = 0
+	for j + 1 < linkSegs.Len() {
+		if linkSegs[j].Len() > 0 {
+			baseDir.Push(linkSegs[j])
+		}
+		j += 1
+	}
+	ResolveSymlinkChain(baseDir, target, knownSymlinks, 0)
+}
+
+fun ResolveSymlinkChain(
+	baseDir: List[String],
+	target: String,
+	knownSymlinks: Map[String, String],
+	hops: I64,
+) -> String ! acore.AcornError {
+	if hops > MAX_SYMLINK_HOPS {
+		return .Err(acore.AcornError.New(.SymlinkEscape, "symlink indirection loop detected"))
+	}
+	let stack: List[String] = []
+	for s in baseDir {
+		stack.Push(s)
+	}
+	for seg in SplitSlash(target) {
+		if seg.Len() == 0 || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if stack.Len() == 0 {
+				return .Err(acore.AcornError.New(.SymlinkEscape, "symlink target traverses above extraction root"))
+			}
+			_ = stack.Pop()
+			continue
+		}
+		if seg.Contains(":") {
+			return .Err(acore.AcornError.New(.SymlinkEscape, "colon in symlink target rejected"))
+		}
+		stack.Push(seg)
+		let candidate = JoinSegs(stack)
+		if let .Some(nextTarget) = knownSymlinks.Get(candidate) {
+			let parent: List[String] = []
+			var k: I64 = 0
+			for k + 1 < stack.Len() {
+				parent.Push(stack[k])
+				k += 1
+			}
+			let resolved = try ResolveSymlinkChain(parent, nextTarget, knownSymlinks, hops + 1)
+			stack.Clear()
+			if resolved.Len() > 0 {
+				for r in SplitSlash(resolved) {
+					if r.Len() > 0 {
+						stack.Push(r)
+					}
+				}
+			}
+		}
+	}
+	.Ok(JoinSegs(stack))
+}
+
+/// Checks whether any directory ancestor of `safePath` collides with an existing symlink entry
+/// (blocks symlink-pivot attacks like `link -> /etc` followed by `link/passwd`).
+pub fun CheckNoSymlinkPivot(safePath: String, knownSymlinks: Map[String, String]) -> Unit ! acore.AcornError {
+	let segs = SplitSlash(safePath)
+	let prefix: List[String] = []
+	var i: I64 = 0
+	for i < segs.Len() {
+		prefix.Push(segs[i])
+		let candidate = JoinSegs(prefix)
+		if knownSymlinks.Get(candidate) != .None {
+			return .Err(acore.AcornError.New(.SymlinkEscape, "entry traverses through symlink pivot: " + candidate))
+		}
+		i += 1
+	}
+	.Ok(.())
+}
+
+/// Joins a destination root directory with a previously validated relative archive path.
+pub fun JoinSafeDestPath(destDir: String, safeRelPath: String) -> String {
+	if destDir.Len() == 0 || destDir == "." {
+		return safeRelPath
+	}
+	if destDir.EndsWith("/") || destDir.EndsWith("\\") {
+		return destDir + safeRelPath
+	}
+	destDir + "/" + safeRelPath
+}
+
+/// Returns the parent directory prefix of a normalized `/` path, or `""` if at root.
+pub fun ParentDirOf(path: String) -> String {
+	var i = path.Len() - 1
+	for i >= 0 {
+		if path.ByteAt(i) == b'/' || path.ByteAt(i) == b'\\' {
+			if i == 0 {
+				return "/"
+			}
+			return path[0..i]
+		}
+		i -= 1
+	}
+	""
+}

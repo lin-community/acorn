@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en" id="top">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>acorn 0.1.0 · Pure-Lin Modern 7z-Class Archiver &amp; Self-Healing Vault</title>
+  <meta name="description" content="100% Pure-Lin (0 FFI) modern 7z-class archiver, library, and CLI: ACRN v1 chunked &amp; solid multi-codec (Zstd/LZ4/Brotli/Gzip/Store) container, Argon2id + hardware AES-256-GCM + BLAKE3 authenticated encryption, Reed-Solomon self-healing recovery records, and Zip/Tar compatibility.">
+  <link rel="icon" type="image/svg+xml" href="assets/acorn.svg">
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const params = new URLSearchParams(location.search);
+      const qTheme = params.get("theme");
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("acorn-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      if (qTheme === "light" || qTheme === "dark") theme = qTheme;
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="index.css">
+</head>
+<body>
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-tick" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 9 4v5q0 6-9 10-9-4-9-10V7Zm-4 9 3 3 5-6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-heal" viewBox="0 0 24 24"><path d="M12 22c5.5 0 10-4.5 10-10S17.5 2 12 2 2 6.5 2 12s4.5 10 10 10ZM9 12h6m-3-3v6"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-arrowup" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+  </svg>
+
+  <a class="skip" href="#features" data-i18n="nav.skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#quickstart">
+        <img class="brand-logo" src="assets/acorn.svg" width="30" height="30" alt="">
+        <span class="brand-word">acorn</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="Primary">
+        <a href="#quickstart" data-i18n="nav.quickstart">Quickstart</a>
+        <a href="#features" data-i18n="nav.features">Capabilities</a>
+        <a href="#builder" data-i18n="nav.builder">Builder</a>
+        <a href="#benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
+        <a href="#architecture" data-i18n="nav.architecture">Format &amp; Layers</a>
+        <a href="#cli" data-i18n="nav.cli">CLI &amp; Universe</a>
+      </nav>
+      <div class="header-actions">
+        <button class="lang-btn" id="langBtn" type="button" aria-label="Switch language">
+          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
+          <span id="langLabel">中文</span>
+        </button>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+        <a class="icon-btn github-btn" href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/>
+          </svg>
+        </a>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-menu"></use></svg>
+          <svg class="icon icon-close" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section id="quickstart" class="hero">
+      <div class="hero-backdrop" aria-hidden="true">
+        <div class="hero-grid"></div>
+        <div class="hero-glow"></div>
+        <div class="hero-glow-2"></div>
+      </div>
+
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <div class="badge-row">
+            <span class="pill pill-release">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span data-i18n="hero.release">v0.1.0 &middot; 100% Pure-Lin (0 FFI)</span>
+            </span>
+            <span class="pill" data-i18n="hero.badge">Lin &ge; 0.22.0-rc.1 &middot; Apache-2.0</span>
+          </div>
+
+          <h1 data-i18n="hero.title">Self-healing archives, armored in Pure Lin.</h1>
+
+          <p class="hero-lead" data-i18n="hero.lead">
+            The 4th flagship in the Lin Forest Universe: a zero-FFI, 7z-class archiver, library, and CLI combining Zstd/LZ4/Brotli/Gzip solid compression, Argon2id + hardware AES-256-GCM + BLAKE3 encryption, and Reed-Solomon bit-rot recovery in one 6.69 MiB binary.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn primary" href="#builder">
+              <span data-i18n="hero.ctaPrimary">Configure Command</span>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg>
+            </a>
+            <button class="cmd-chip" type="button" data-copy="acorn a --solid --recovery 5 app.acorn src/">
+              <span class="prompt">$</span>
+              <code>acorn a --solid --recovery 5 app.acorn src/</code>
+              <span class="cmd-copy-state" aria-hidden="true">
+                <svg class="icon icon-copy"><use href="#i-copy"></use></svg>
+                <svg class="icon icon-tick"><use href="#i-tick"></use></svg>
+              </span>
+            </button>
+          </div>
+
+          <div class="kpi-strip" aria-label="Verified same-machine metrics">
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-amber">6.69 MiB</strong>
+              <span class="kpi-label" data-i18n="kpi.bin">Zero-FFI Single Binary</span>
+            </div>
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-emerald">1.74 ms</strong>
+              <span class="kpi-label" data-i18n="kpi.cold">Cold Start (Median)</span>
+            </div>
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-teal">512 MiB/s</strong>
+              <span class="kpi-label" data-i18n="kpi.lz4">LZ4 Unpack (8 MiB CLI)</span>
+            </div>
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-gold">3.61 ms</strong>
+              <span class="kpi-label" data-i18n="kpi.heal">3-Block RS Self-Heal</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-preview">
+          <div class="code-window">
+            <div class="window-head">
+              <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="window-tabs" role="tablist" aria-label="Quickstart examples">
+                <button type="button" class="win-tab active" role="tab" aria-selected="true" data-hero-tab="cli">
+                  <svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>
+                  <span data-i18n="hero.tabCli">CLI</span>
+                </button>
+                <button type="button" class="win-tab" role="tab" aria-selected="false" data-hero-tab="api">
+                  <svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>
+                  <span data-i18n="hero.tabApi">Lin API</span>
+                </button>
+                <button type="button" class="win-tab" role="tab" aria-selected="false" data-hero-tab="heal">
+                  <svg class="icon" aria-hidden="true"><use href="#i-heal"></use></svg>
+                  <span data-i18n="hero.tabHeal">Self-Heal</span>
+                </button>
+              </div>
+              <button class="copy-btn" id="heroCopyBtn" type="button">
+                <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                <span data-i18n="common.copy">Copy</span>
+              </button>
+            </div>
+            <pre class="code-body" id="heroCode" tabindex="0"><code></code></pre>
+            <div class="window-foot">
+              <span class="foot-tag" id="heroFootTag"></span>
+              <span class="foot-hint" id="heroFootHint"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="features.eyebrow">01 / ABSORB VS REFUSE</span>
+            <h2 data-i18n="features.title">Modern archival DNA. Zero legacy footguns.</h2>
+            <p class="section-sub" data-i18n="features.sub">Absorbing 7z solid compression, WinRAR Reed-Solomon repair, and ouch CLI ergonomics while refusing CRC32-only integrity, legacy KDFs, Zip-Slip, and decompression bombs.</p>
+          </div>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card" data-accent="emerald">
+            <div class="icon-badge"><svg class="icon"><use href="#i-bolt"></use></svg></div>
+            <h3 data-i18n="hl.1.title">5 Pure-Lin Codecs + Solid Mode</h3>
+            <p data-i18n="hl.1.desc">Pluggable Zstd, LZ4, Brotli, Gzip, and Store with M:N Lin fiber chunk parallelism and 7z-style --solid extension sorting (27.76&times; ratio on source trees, 6&times; smaller than tar.gz).</p>
+          </article>
+          <article class="feature-card" data-accent="amber">
+            <div class="icon-badge"><svg class="icon"><use href="#i-lock"></use></svg></div>
+            <h3 data-i18n="hl.2.title">Argon2id + Hardware AES-256-GCM</h3>
+            <p data-i18n="hl.2.desc">Fail-closed OS CSPRNG salt &amp; nonce, per-chunk structured AAD blocking reordering &amp; truncation, --hide-names encrypted manifest (-mhe), BLAKE3 tree digests, and volatile Zeroize.</p>
+          </article>
+          <article class="feature-card" data-accent="gold">
+            <div class="icon-badge"><svg class="icon"><use href="#i-heal"></use></svg></div>
+            <h3 data-i18n="hl.3.title">Reed-Solomon Bit-Rot Self-Healing</h3>
+            <p data-i18n="hl.3.desc">Built on NEON GF(2&sup8;) Cauchy RS (erasure): embed 1&ndash;50% parity + mirrored metadata footer so acorn repair automatically heals corrupted headers, data sectors, and footers in milliseconds.</p>
+          </article>
+          <article class="feature-card" data-accent="teal">
+            <div class="icon-badge"><svg class="icon"><use href="#i-shield"></use></svg></div>
+            <h3 data-i18n="hl.4.title">Fail-Closed Security &amp; 7 Formats</h3>
+            <p data-i18n="hl.4.desc">Auto-detects .acorn, .zip, .tar, .tar.gz, .tar.zst, .tar.lz4, and .tar.br while rejecting Zip-Slip, Windows drive/UNC/reserved names, symlink pivots, and decompression bombs.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE COMMAND & RECOVERY-RECORD BUILDER -->
+    <section id="builder" class="section alternate">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="builder.eyebrow">02 / INTERACTIVE BUILDER</span>
+            <h2 data-i18n="builder.title">Command &amp; Recovery-Record Configurator</h2>
+            <p class="section-sub" data-i18n="builder.sub">Tune format, codec, solid packing, AES-256-GCM encryption, and Reed-Solomon parity to preview exact block resilience, CLI workflows, and Lin PackOptions code.</p>
+          </div>
+          <button class="btn ghost" id="resetBuilderBtn" type="button" data-i18n="builder.reset">Reset Defaults</button>
+        </div>
+
+        <div class="builder-grid">
+          <div class="builder-controls panel">
+            <div class="control-group">
+              <div class="control-label" data-i18n="builder.format">1. Archive Format</div>
+              <div class="chip-row" id="formatChips" role="radiogroup" aria-label="Archive format"></div>
+            </div>
+
+            <div class="control-group" id="codecGroup">
+              <div class="control-label">
+                <span data-i18n="builder.codec">2. Codec &amp; Compression Level</span>
+                <span class="control-val" id="levelVal">Level 3</span>
+              </div>
+              <div class="chip-row" id="codecChips" role="radiogroup" aria-label="Compression codec"></div>
+              <input class="range-input" id="levelSlider" type="range" min="1" max="9" value="3" aria-label="Compression level">
+            </div>
+
+            <div class="control-group" id="recoveryGroup">
+              <div class="control-label">
+                <span data-i18n="builder.recovery">3. Reed-Solomon Recovery Record</span>
+                <span class="control-val" id="recoveryVal">5% (heals 4 blocks)</span>
+              </div>
+              <div class="chip-row" id="recoveryChips" role="radiogroup" aria-label="Recovery percentage"></div>
+              <div class="stripe-visual" id="stripeVisual" aria-label="Reed-Solomon data and parity stripe visualization"></div>
+              <p class="stripe-caption" id="stripeCaption"></p>
+            </div>
+
+            <div class="control-group">
+              <div class="control-label" data-i18n="builder.security">4. Mode, Vault &amp; Limits</div>
+              <div class="toggle-grid">
+                <label class="toggle-card">
+                  <input type="checkbox" id="optSolid" checked>
+                  <span><strong data-i18n="opt.solid.title">--solid</strong><small data-i18n="opt.solid.desc">Cross-file LZ77 dictionary</small></span>
+                </label>
+                <label class="toggle-card">
+                  <input type="checkbox" id="optEncrypt" checked>
+                  <span><strong data-i18n="opt.enc.title">AES-256-GCM</strong><small data-i18n="opt.enc.desc">Argon2id + --password-env</small></span>
+                </label>
+                <label class="toggle-card">
+                  <input type="checkbox" id="optHideNames" checked>
+                  <span><strong data-i18n="opt.hide.title">--hide-names</strong><small data-i18n="opt.hide.desc">Encrypted file-list (-mhe)</small></span>
+                </label>
+                <label class="toggle-card">
+                  <input type="checkbox" id="optStrict">
+                  <span><strong data-i18n="opt.strict.title">Strict Budget</strong><small data-i18n="opt.strict.desc">--max-bytes 64MiB cap</small></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="builder-output">
+            <div class="code-window compact">
+              <div class="window-head">
+                <span class="win-title" data-i18n="builder.cliOut">Generated CLI Workflow</span>
+                <button class="copy-btn" id="copyBuilderCli" type="button">
+                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                  <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                  <span data-i18n="common.copy">Copy</span>
+                </button>
+              </div>
+              <pre class="code-body" id="builderCliCode" tabindex="0"><code></code></pre>
+            </div>
+
+            <div class="code-window compact">
+              <div class="window-head">
+                <span class="win-title" data-i18n="builder.apiOut">Equivalent Lin Library Call</span>
+                <button class="copy-btn" id="copyBuilderApi" type="button">
+                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                  <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                  <span data-i18n="common.copy">Copy</span>
+                </button>
+              </div>
+              <pre class="code-body" id="builderApiCode" tabindex="0"><code></code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENCHMARKS -->
+    <section id="benchmarks" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="bench.eyebrow">03 / HONEST SAME-MACHINE BENCHMARKS</span>
+            <h2 data-i18n="bench.title">Measured throughput, compression ratio &amp; repair speed</h2>
+            <p class="section-sub" data-i18n="bench.sub">Apple M6 (12 cores, 32 GiB RAM, macOS 27.3 arm64), Lin 0.22.0-rc.1 --opt speed, exact 1 MiB &amp; 8 MiB mixed source-code corpus, median of 5 runs.</p>
+          </div>
+          <div class="seg-control" role="tablist" aria-label="Benchmark view">
+            <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-bench="pack" data-i18n="bench.tab.pack">1 MiB Pack</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-bench="unpack" data-i18n="bench.tab.unpack">1 MiB Unpack</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-bench="bulk" data-i18n="bench.tab.bulk">8 MiB + AES-GCM</button>
+          </div>
+        </div>
+
+        <div class="panel bench-chart-panel">
+          <div class="bench-chart-head">
+            <h3 id="benchChartTitle"></h3>
+            <span class="bench-chart-hint" id="benchChartHint"></span>
+          </div>
+          <div class="bar-list" id="benchBars"></div>
+        </div>
+
+        <div class="table-wrap panel" tabindex="0">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="bench.col.tool">Tool / Mode</th>
+                <th scope="col" data-i18n="bench.col.size">Archive Size</th>
+                <th scope="col" data-i18n="bench.col.ratio">Ratio</th>
+                <th scope="col" data-i18n="bench.col.pack">Pack (CLI)</th>
+                <th scope="col" data-i18n="bench.col.unpack">Unpack (CLI)</th>
+                <th scope="col" data-i18n="bench.col.notes">Verified Highlight</th>
+              </tr>
+            </thead>
+            <tbody id="benchRows"></tbody>
+          </table>
+        </div>
+        <p class="bench-footnote" data-i18n="bench.footnote"></p>
+      </div>
+    </section>
+
+    <!-- FORMAT & ARCHITECTURE -->
+    <section id="architecture" class="section alternate">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="arch.eyebrow">04 / ACRN V1 FORMAT &amp; LAYERS</span>
+            <h2 data-i18n="arch.title">Binary layout &amp; acyclic Pure-Lin architecture</h2>
+            <p class="section-sub" data-i18n="arch.sub">Every byte from Header through Manifest is covered by a 256-bit BLAKE3 root, optional AES-256-GCM per-chunk AAD, and optional Cauchy Reed-Solomon parity with mirrored metadata.</p>
+          </div>
+          <span class="pill" data-i18n="arch.badge">0 FFI &middot; WASI &amp; Native 0w</span>
+        </div>
+
+        <div class="wire-strip panel" id="wireStrip" aria-label="ACRN v1 binary layout"></div>
+
+        <ol class="layer-grid" id="layerGrid"></ol>
+      </div>
+    </section>
+
+    <!-- CLI & FOREST UNIVERSE -->
+    <section id="cli" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="cli.eyebrow">05 / CLI &amp; LIN FOREST UNIVERSE</span>
+            <h2 data-i18n="cli.title">Zero-friction CLI &amp; ecosystem companions</h2>
+            <p class="section-sub" data-i18n="cli.sub">Install via Lin, embed directly as a pure library, or pair acorn with Lin, grove, and arbor.</p>
+          </div>
+          <a class="inline-link" href="llms.txt" target="_blank" rel="noopener noreferrer">
+            <span>llms.txt</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
+          </a>
+        </div>
+
+        <div class="cli-grid" id="cliGrid"></div>
+
+        <div class="desktop-panel panel" id="desktopInstall">
+          <div class="desktop-head">
+            <div>
+              <span class="eyebrow" data-i18n="desk.eyebrow">DESKTOP INTEGRATION &middot; ZERO ROOT</span>
+              <h3 data-i18n="desk.title">Install &amp; Right-Click Menu (Windows / macOS / Linux &middot; UOS &middot; Kylin)</h3>
+              <p class="desktop-sub" data-i18n="desk.sub">One user-space command registers file associations and native context menus (Compress, Extract, Verify, Repair) with 100% reversible uninstall and zero UAC/sudo.</p>
+            </div>
+            <div class="seg-control" id="desktopTabs" role="tablist" aria-label="Desktop OS target">
+              <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-desk="windows">Windows</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="macos">macOS</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="uos" data-i18n="desk.tab.uos">UOS / Deepin</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="kylin" data-i18n="desk.tab.kylin">Kylin (Peony)</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="linux">KDE / GNOME</button>
+            </div>
+          </div>
+          <div class="code-window compact">
+            <div class="window-head">
+              <span class="win-title" id="deskScopeBadge">HKCU\Software\Classes (Zero UAC)</span>
+              <button class="copy-btn" id="copyDeskBtn" type="button">
+                <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                <span data-i18n="common.copy">Copy</span>
+              </button>
+            </div>
+            <pre class="code-body" id="deskCode" tabindex="0"><code></code></pre>
+            <div class="window-foot">
+              <span class="foot-tag" id="deskMenusTag"></span>
+              <span class="foot-hint" id="deskUninstallHint"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="universe-panel panel">
+          <div class="universe-head">
+            <span class="eyebrow" data-i18n="uni.eyebrow">LIN FOREST UNIVERSE</span>
+            <h3 data-i18n="uni.title">Four flagships, one Pure-Lin foundation</h3>
+          </div>
+          <div class="universe-grid" id="universeGrid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="#top">
+        <img src="assets/acorn.svg" width="26" height="26" alt="">
+        <span class="brand-word">acorn</span>
+      </a>
+      <span class="license" data-i18n="footer.copy">Apache-2.0 &middot; Built for Lin &ge; 0.22.0-rc.1</span>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
+        <a href="https://linlang-dev.github.io/lin/" target="_blank" rel="noopener noreferrer">Lin</a>
+        <a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">grove</a>
+        <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">arbor</a>
+        <a href="https://linlang-dev.github.io/packages/" target="_blank" rel="noopener noreferrer" data-i18n="footer.packages">Packages</a>
+      </nav>
+      <a class="icon-btn" href="#top" aria-label="Back to top">
+        <svg class="icon" aria-hidden="true"><use href="#i-arrowup"></use></svg>
+      </a>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="index.js"></script>
+</body>
+</html>

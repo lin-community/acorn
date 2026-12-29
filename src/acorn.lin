@@ -1,0 +1,204 @@
+//! `acorn` (橡果): 100% Pure-Lin modern 7z-class archiver, library, and CLI.
+//!
+//! ## Clean Layered Architecture (Acyclic Subpackages, Zero FFI)
+//! - `acorn.core`: `Codec`, `ArchiveFormat`, `ArchiveEntry`, `EntryMeta`, `PackOptions`, `KdfParams`, `ArchiveInfo`, `VerifyReport`, `RepairReport`, `AcornError`
+//! - `acorn.security`: `ExtractLimits`, `ExtractOptions`, `ValidateArchivePath`, `ValidateSymlinkTarget`, `CheckNoSymlinkPivot`
+//! - `acorn.codec`: Pluggable Pure-Lin `Store`, `Zstd`, `Lz4`, `Brotli`, and `Gzip` with fail-closed `DecompressBounded`
+//! - `acorn.crypto`: Argon2id KDF (fail-closed `std.rand.Bytes` CSPRNG), hardware AES-256-GCM AAD encryption, volatile `Zeroize`
+//! - `acorn.recovery`: Reed-Solomon `GF(2^8)` self-healing recovery records built on `erasure` + per-block BLAKE3 digests
+//! - `acorn.parallel`: Multi-core Lin fiber chunk pipeline (`@When(BuildTarget.HAS_THREADS)` with clean WASI fallback)
+//! - `acorn.format`: ACRN v1 container (`ACRN\x01\x00`), chunked & `--solid` modes, `--hide-names` encrypted manifest
+//! - `acorn.compat`: Unified auto-detection & safe packing/extraction across `.acorn`, `.zip`, `.tar`, `.tar.gz`, `.tar.zst`, `.tar.lz4`, `.tar.br`
+
+// --- acorn.core ---
+pub import acorn.core {
+	AcornError
+	AcornErrorKind
+	ArchiveEntry
+	ArchiveFormat
+	ArchiveInfo
+	Codec
+	DEFAULT_CHUNK_SIZE
+	DEFAULT_SOLID_BLOCK_SIZE
+	EntryKind
+	EntryMeta
+	FORMAT_VERSION_MAJOR
+	FORMAT_VERSION_MINOR
+	KdfParams
+	PackOptions
+	RepairReport
+	VERSION
+	VerifyReport
+}
+
+// --- acorn.security ---
+pub import acorn.security {
+	CheckNoSymlinkPivot
+	DEFAULT_MAX_CHUNK_BYTES
+	DEFAULT_MAX_ENTRY_BYTES
+	DEFAULT_MAX_EXPANSION_RATIO
+	DEFAULT_MAX_FILES
+	DEFAULT_MAX_PATH_LEN
+	DEFAULT_MAX_TOTAL_BYTES
+	ExtractLimits
+	ExtractOptions
+	JoinSafeDestPath
+	ParentDirOf
+	ValidateArchivePath
+	ValidateSymlinkTarget
+}
+
+// --- acorn.codec ---
+pub import acorn.codec { CompressBytes; DecompressBounded }
+
+// --- acorn.crypto ---
+pub import acorn.crypto {
+	ArchiveCipher
+	BLAKE3_LEN
+	BuildChunkAad
+	BuildChunkNonce
+	BuildManifestAad
+	BuildManifestNonce
+	ConstantTimeEq
+	DeriveArchiveKeys
+	GCM_TAG_LEN
+	GenerateNonceSeed
+	GenerateSalt
+	KEY_LEN
+	KeyBundle
+	NONCE_SEED_LEN
+	RandomBytes
+	SALT_LEN
+	ZeroizeBytes
+	ZeroizeSlice
+}
+
+// --- acorn.recovery ---
+pub import acorn.recovery {
+	CheckRecoveryHealth
+	EncodeRecoveryRecord
+	LocateRecoverySection
+	ParseRecoverySection
+	RECOVERY_END_MAGIC
+	RECOVERY_MAGIC
+	RecoveryHealth
+	RecoveryMeta
+	RepairArchivePayload
+	RepairedPayload
+}
+
+// --- acorn.parallel ---
+pub import acorn.parallel {
+	DecodeChunkTask
+	EffectiveThreads
+	EncodedChunk
+	ProcessDecodeChunks
+	ProcessEncodeChunks
+}
+
+// --- acorn.format ---
+pub import acorn.format {
+	ACRN_MAGIC
+	AcornFooter
+	AcornHeader
+	AcornManifest
+	ChunkRecord
+	ExtractAcorn
+	FLAG_ENCRYPTED
+	FLAG_HAS_RECOVERY
+	FLAG_HIDE_NAMES
+	FLAG_SOLID
+	FOOTER_LEN
+	FOOTER_MAGIC
+	HEADER_LEN
+	InspectAcorn
+	ListAcorn
+	MANIFEST_MAGIC
+	ManifestEntry
+	PackAcorn
+	RepairAcorn
+	VerifyAcorn
+}
+
+// --- acorn.compat ---
+pub import acorn.compat {
+	DetectFormat
+	DetectFormatFromBytes
+	DetectFormatFromPath
+	ExtractFormat
+	InspectFormat
+	ListFormat
+	PackFormat
+	VerifyFormat
+}
+
+@When(BuildTarget.HAS_FS)
+pub import acorn.compat {
+	CollectEntriesFromPaths
+	ExtractFileToDir
+	InspectFile
+	ListFile
+	MakeTempOutputPath
+	PackPathsToFile
+	RepairFile
+	VerifyFile
+	WriteBytesAtomic
+}
+
+// --- acorn.desktop ---
+pub import acorn.desktop {
+	BuildDesktopPlan
+	DesktopAction
+	DesktopPlan
+	DesktopTarget
+	ValidateDesktopBinPath
+}
+
+@When(BuildTarget.HAS_FS)
+pub import acorn.desktop {
+	DesktopInstallOptions
+	DesktopReport
+	DetectHostDesktopTarget
+	InstallDesktop
+	UninstallDesktop
+}
+
+/// Returns the semantic version string of `acorn`.
+pub fun Version() -> String {
+	VERSION
+}
+
+/// Packs `entries` into a native `.acorn` (ACRN v1) container in memory.
+pub fun Pack(entries: List[ArchiveEntry], opts: PackOptions) -> List[U8] ! AcornError {
+	PackAcorn(entries, opts)
+}
+
+/// Extracts and verifies an archive in memory, auto-detecting `.acorn`, `.zip`, `.tar`,
+/// `.tar.gz`, `.tar.zst`, `.tar.lz4`, or `.tar.br`.
+pub fun Extract(data: Slice[U8], opts: ExtractOptions) -> List[ArchiveEntry] ! AcornError {
+	let fmt = try DetectFormat("", data)
+	ExtractFormat(fmt, data, opts)
+}
+
+/// Lists entries of an archive in memory, auto-detecting its format.
+pub fun List(data: Slice[U8], opts: ExtractOptions) -> List[EntryMeta] ! AcornError {
+	let fmt = try DetectFormat("", data)
+	ListFormat(fmt, data, opts)
+}
+
+/// Verifies an archive in memory, auto-detecting its format.
+pub fun Verify(data: Slice[U8], opts: ExtractOptions) -> VerifyReport ! AcornError {
+	let fmt = try DetectFormat("", data)
+	VerifyFormat(fmt, data, opts)
+}
+
+/// Inspects container metadata for an archive in memory.
+pub fun Inspect(data: Slice[U8], opts: ExtractOptions) -> ArchiveInfo ! AcornError {
+	let fmt = try DetectFormat("", data)
+	InspectFormat(fmt, data, opts)
+}
+
+/// Self-heals a corrupted `.acorn` archive in memory using its embedded Reed-Solomon recovery record.
+pub fun Repair(data: Slice[U8]) -> struct(List[U8], RepairReport) ! AcornError {
+	RepairAcorn(data)
+}

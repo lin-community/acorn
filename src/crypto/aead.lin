@@ -1,0 +1,316 @@
+//! Hardware-accelerated AES-256-GCM chunk and manifest authenticated encryption with
+//! structured AAD binding (`magic || domain || codec || flags || chunkIndex || totalChunks || uncompressedLen || saltPrefix`).
+
+import acorn.core as acore
+import blake3
+import std.crypto
+
+const DOMAIN_CHUNK: U8 = 0x01u8
+const DOMAIN_MANIFEST: U8 = 0x02u8
+
+@NoGC
+fun WriteU32LEArr32(var dst: Array[U8, 32], off: I64, v: U32) {
+	dst[off] = (v & 0xFFu32) as U8
+	dst[off + 1] = ((v >> 8u32) & 0xFFu32) as U8
+	dst[off + 2] = ((v >> 16u32) & 0xFFu32) as U8
+	dst[off + 3] = ((v >> 24u32) & 0xFFu32) as U8
+}
+
+@NoGC
+fun WriteU64LEArr32(var dst: Array[U8, 32], off: I64, v: U64) {
+	var i: I64 = 0
+	for i < 8 {
+		dst[off + i] = ((v >> ((i * 8) as U64)) & 0xFFu64) as U8
+		i += 1
+	}
+}
+
+@NoGC
+fun WriteU32LEArr28(var dst: Array[U8, 28], off: I64, v: U32) {
+	dst[off] = (v & 0xFFu32) as U8
+	dst[off + 1] = ((v >> 8u32) & 0xFFu32) as U8
+	dst[off + 2] = ((v >> 16u32) & 0xFFu32) as U8
+	dst[off + 3] = ((v >> 24u32) & 0xFFu32) as U8
+}
+
+@NoGC
+fun WriteU64LEArr28(var dst: Array[U8, 28], off: I64, v: U64) {
+	var i: I64 = 0
+	for i < 8 {
+		dst[off + i] = ((v >> ((i * 8) as U64)) & 0xFFu64) as U8
+		i += 1
+	}
+}
+
+/// Derives a unique 12-byte AES-GCM nonce for chunk `chunkIndex` by XORing
+/// the archive's CSPRNG `nonceSeed` with domain `0x01` and little-endian `chunkIndex`.
+@NoGC
+pub fun BuildChunkNonce(nonceSeed: Array[U8, 12], chunkIndex: U64) -> Array[U8, 12] {
+	var out = nonceSeed
+	out[0] = out[0] ^ DOMAIN_CHUNK
+	var i: I64 = 0
+	for i < 8 {
+		out[4 + i] = out[4 + i] ^ (((chunkIndex >> ((i * 8) as U64)) & 0xFFu64) as U8)
+		i += 1
+	}
+	out
+}
+
+/// Derives the unique 12-byte AES-GCM nonce for the encrypted manifest (domain `0x02`).
+@NoGC
+pub fun BuildManifestNonce(nonceSeed: Array[U8, 12]) -> Array[U8, 12] {
+	var out = nonceSeed
+	out[0] = out[0] ^ DOMAIN_MANIFEST
+	out
+}
+
+/// Builds the 32-byte structured AAD binding a chunk's ciphertext to the container magic,
+/// codec, archive flags, exact chunk index, total chunk count, uncompressed length, and salt.
+pub fun BuildChunkAad(
+	magic: Slice[U8],
+	codecId: U8,
+	archiveFlags: U32,
+	chunkIndex: U32,
+	totalChunks: U32,
+	uncompressedLen: U64,
+	saltPrefix: Array[U8, 4],
+) -> Array[U8, 32] {
+	var aad: Array[U8, 32] = Array.Zero()
+	let mLen = if magic.Len() < 6 { magic.Len() } else { 6 }
+	var i: I64 = 0
+	for i < mLen {
+		aad[i] = magic[i]
+		i += 1
+	}
+	aad[6] = DOMAIN_CHUNK
+	aad[7] = codecId
+	WriteU32LEArr32(var aad, 8, archiveFlags)
+	WriteU32LEArr32(var aad, 12, chunkIndex)
+	WriteU32LEArr32(var aad, 16, totalChunks)
+	WriteU64LEArr32(var aad, 20, uncompressedLen)
+	aad[28] = saltPrefix[0]
+	aad[29] = saltPrefix[1]
+	aad[30] = saltPrefix[2]
+	aad[31] = saltPrefix[3]
+	aad
+}
+
+/// Builds the 28-byte structured AAD binding the manifest to the container magic, codec,
+/// archive flags, total chunk count, chunk byte region length, and archive salt.
+pub fun BuildManifestAad(
+	magic: Slice[U8],
+	codecId: U8,
+	archiveFlags: U32,
+	totalChunks: U32,
+	chunkRegionLen: U64,
+	saltPrefix: Array[U8, 4],
+) -> Array[U8, 28] {
+	var aad: Array[U8, 28] = Array.Zero()
+	let mLen = if magic.Len() < 6 { magic.Len() } else { 6 }
+	var i: I64 = 0
+	for i < mLen {
+		aad[i] = magic[i]
+		i += 1
+	}
+	aad[6] = DOMAIN_MANIFEST
+	aad[7] = codecId
+	WriteU32LEArr28(var aad, 8, archiveFlags)
+	WriteU32LEArr28(var aad, 12, totalChunks)
+	WriteU64LEArr28(var aad, 16, chunkRegionLen)
+	aad[24] = saltPrefix[0]
+	aad[25] = saltPrefix[1]
+	aad[26] = saltPrefix[2]
+	aad[27] = saltPrefix[3]
+	aad
+}
+
+struct ArchiveCipherInner {
+	chunkGcm: crypto.AesGcm
+	manifestGcm: crypto.AesGcm
+	manifestMacKey: Array[U8, 32]
+	nonceSeed: Array[U8, 12]
+	saltPrefix: Array[U8, 4]
+}
+
+/// Authenticated cipher context holding hardware-accelerated `AesGcm` instances and
+/// domain-separated MAC key in a single boxed allocation so `Zeroize()` wipes the
+/// authoritative key material without duplicating key schedules across worker fibers.
+pub struct ArchiveCipher {
+	inner: ^ArchiveCipherInner
+}
+
+def ArchiveCipher {
+	/// Initializes an `ArchiveCipher` from derived `keys`, 12-byte `nonceSeed`, and 16-byte `salt`.
+	pub fun New(keys: KeyBundle, nonceSeed: Array[U8, 12], salt: Slice[U8]) -> ArchiveCipher ! acore.AcornError {
+		if salt.Len() < 4 {
+			return .Err(acore.AcornError.New(.InvalidFormat, "salt too short for AAD binding"))
+		}
+		let chunkGcm = match crypto.AesGcm.New256(keys.chunkKey.AsSlice()) {
+			.Ok(g) => g
+			.Err(_) => return .Err(acore.AcornError.New(.CryptoError, "AES-256-GCM chunk cipher init failed"))
+		}
+		let manifestGcm = match crypto.AesGcm.New256(keys.manifestKey.AsSlice()) {
+			.Ok(g) => g
+			.Err(_) => {
+				var cg = chunkGcm
+				cg.Zeroize()
+				return .Err(acore.AcornError.New(.CryptoError, "AES-256-GCM manifest cipher init failed"))
+			}
+		}
+		var sp: Array[U8, 4] = Array.Zero()
+		sp[0] = salt[0]
+		sp[1] = salt[1]
+		sp[2] = salt[2]
+		sp[3] = salt[3]
+		.Ok(ArchiveCipher{
+			inner: box ArchiveCipherInner{
+				chunkGcm: chunkGcm
+				manifestGcm: manifestGcm
+				manifestMacKey: keys.manifestMacKey
+				nonceSeed: nonceSeed
+				saltPrefix: sp
+			}
+		})
+	}
+
+	/// Encrypts and authenticates a compressed chunk payload with per-chunk AAD binding.
+	pub fun SealChunk(
+		self,
+		magic: Slice[U8],
+		codecId: U8,
+		archiveFlags: U32,
+		chunkIndex: U32,
+		totalChunks: U32,
+		uncompressedLen: U64,
+		plaintext: Slice[U8],
+	) -> List[U8] ! acore.AcornError {
+		let nonce = BuildChunkNonce(self.inner.nonceSeed, chunkIndex as U64)
+		let aad = BuildChunkAad(
+			magic,
+			codecId,
+			archiveFlags,
+			chunkIndex,
+			totalChunks,
+			uncompressedLen,
+			self.inner.saltPrefix,
+		)
+		match self.inner.chunkGcm.Seal(nonce.AsSlice(), plaintext, aad.AsSlice()) {
+			.Ok(ct) => .Ok(ct)
+			.Err(_) => .Err(acore.AcornError.New(.CryptoError, "AES-256-GCM chunk seal failed"))
+		}
+	}
+
+	/// Authenticates and decrypts a chunk payload, failing closed on any tag or AAD mismatch.
+	pub fun OpenChunk(
+		self,
+		magic: Slice[U8],
+		codecId: U8,
+		archiveFlags: U32,
+		chunkIndex: U32,
+		totalChunks: U32,
+		uncompressedLen: U64,
+		ciphertextAndTag: Slice[U8],
+	) -> List[U8] ! acore.AcornError {
+		let nonce = BuildChunkNonce(self.inner.nonceSeed, chunkIndex as U64)
+		let aad = BuildChunkAad(
+			magic,
+			codecId,
+			archiveFlags,
+			chunkIndex,
+			totalChunks,
+			uncompressedLen,
+			self.inner.saltPrefix,
+		)
+		match self.inner.chunkGcm.Open(nonce.AsSlice(), ciphertextAndTag, aad.AsSlice()) {
+			.Ok(pt) => .Ok(pt)
+			.Err(_) => .Err(acore.AcornError.New(
+				.AuthenticationFailed,
+				"chunk authentication failed (wrong password or tampered AAD/data)",
+			))
+		}
+	}
+
+	/// Encrypts and authenticates the serialized manifest when `hideNames` is enabled.
+	pub fun SealManifest(
+		self,
+		magic: Slice[U8],
+		codecId: U8,
+		archiveFlags: U32,
+		totalChunks: U32,
+		chunkRegionLen: U64,
+		plaintext: Slice[U8],
+	) -> List[U8] ! acore.AcornError {
+		let nonce = BuildManifestNonce(self.inner.nonceSeed)
+		let aad = BuildManifestAad(magic, codecId, archiveFlags, totalChunks, chunkRegionLen, self.inner.saltPrefix)
+		match self.inner.manifestGcm.Seal(nonce.AsSlice(), plaintext, aad.AsSlice()) {
+			.Ok(ct) => .Ok(ct)
+			.Err(_) => .Err(acore.AcornError.New(.CryptoError, "AES-256-GCM manifest seal failed"))
+		}
+	}
+
+	/// Decrypts and authenticates an encrypted manifest (`hideNames`).
+	pub fun OpenManifest(
+		self,
+		magic: Slice[U8],
+		codecId: U8,
+		archiveFlags: U32,
+		totalChunks: U32,
+		chunkRegionLen: U64,
+		ciphertextAndTag: Slice[U8],
+	) -> List[U8] ! acore.AcornError {
+		let nonce = BuildManifestNonce(self.inner.nonceSeed)
+		let aad = BuildManifestAad(magic, codecId, archiveFlags, totalChunks, chunkRegionLen, self.inner.saltPrefix)
+		match self.inner.manifestGcm.Open(nonce.AsSlice(), ciphertextAndTag, aad.AsSlice()) {
+			.Ok(pt) => .Ok(pt)
+			.Err(_) => .Err(acore.AcornError.New(
+				.AuthenticationFailed,
+				"manifest authentication failed (wrong password or tampered header)",
+			))
+		}
+	}
+
+	/// Computes a 32-byte keyed BLAKE3 MAC over an unencrypted manifest + its AAD
+	/// when `encrypted == true && hideNames == false`.
+	pub fun ComputeManifestMac(
+		self,
+		magic: Slice[U8],
+		codecId: U8,
+		archiveFlags: U32,
+		totalChunks: U32,
+		chunkRegionLen: U64,
+		manifestBytes: Slice[U8],
+	) -> Array[U8, 32] {
+		let aad = BuildManifestAad(magic, codecId, archiveFlags, totalChunks, chunkRegionLen, self.inner.saltPrefix)
+		let buf = List[U8].WithCapacity(aad.Len() + manifestBytes.Len())
+		buf.AppendSlice(aad.AsSlice())
+		buf.AppendSlice(manifestBytes)
+		blake3.KeyedHash(self.inner.manifestMacKey, buf.AsSlice())
+	}
+
+	/// Verifies a 32-byte keyed BLAKE3 MAC over an unencrypted manifest in constant time.
+	pub fun VerifyManifestMac(
+		self,
+		magic: Slice[U8],
+		codecId: U8,
+		archiveFlags: U32,
+		totalChunks: U32,
+		chunkRegionLen: U64,
+		manifestBytes: Slice[U8],
+		expectedTag: Slice[U8],
+	) -> Bool {
+		let computed = self.ComputeManifestMac(magic, codecId, archiveFlags, totalChunks, chunkRegionLen, manifestBytes)
+		let ok = ConstantTimeEq(computed.AsSlice(), expectedTag)
+		ZeroizeSlice(computed.AsSlice())
+		ok
+	}
+
+	/// Securely clears all expanded AES round keys, GHASH subkeys, MAC keys, and nonce seeds.
+	@NoGC
+	pub fun Zeroize(self) {
+		self.inner.chunkGcm.Zeroize()
+		self.inner.manifestGcm.Zeroize()
+		ZeroizeSlice(self.inner.manifestMacKey.AsSlice())
+		ZeroizeSlice(self.inner.nonceSeed.AsSlice())
+		ZeroizeSlice(self.inner.saltPrefix.AsSlice())
+	}
+}

@@ -1,0 +1,191 @@
+//! CLI argument parsing, byte-size helper, and end-to-end command tests for `cmd/acorn`.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.os
+import std.testing
+
+@Test
+fun TestCliPackFlagsParsing(t: ^testing.Test) {
+	let args: List[String] = [
+		"acorn", "pack", "--codec", "brotli", "--level", "6", "--solid", "--recovery", "10",
+		"--password-env", "ACORN_PW", "--hide-names", "--threads", "4", "-o", "backup.acorn", "src",
+		"docs",
+	]
+	let cfg = match ParseCliArgs(args) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ParseCliArgs failed: " + e)
+			return
+		}
+	}
+	t.Equal(cfg.codec.Name(), "brotli")
+	t.Equal(cfg.level, 6)
+	t.Assert(cfg.solid)
+	t.Equal(cfg.recoveryPercent, 10)
+	t.Equal(cfg.passwordEnv, "ACORN_PW")
+	t.Assert(cfg.hideNames)
+	t.Equal(cfg.threads, 4)
+	t.Equal(cfg.output, "backup.acorn")
+	t.Equal(cfg.positionals.Len(), 2)
+}
+
+@Test
+fun TestCliAliasesAndByteSizeParsing(t: ^testing.Test) {
+	let ext = match ParseCliArgs(["acorn", "x", "--max-bytes", "64MiB", "-o", "out_dir", "a.acorn"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(ext.maxBytes, 67_108_864)
+	t.Equal(ext.output, "out_dir")
+	t.Equal(ext.positionals[0], "a.acorn")
+
+	let ver = match ParseCliArgs(["acorn", "--version"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	match ver.command {
+		.Version => {}
+		_ => t.Fail("expected Version command")
+	}
+
+	match ParseCliArgs(["acorn", "pack", "--bogus-flag", "a.acorn"]) {
+		.Ok(_) => t.Fail("unknown flag must fail")
+		.Err(_) => {}
+	}
+	match ParseByteSize("128KiB", "--max-bytes") {
+		.Ok(n) => t.Equal(n, 131_072)
+		.Err(e) => t.Fail(e)
+	}
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS)
+@Test
+fun TestCliEndToEndPackEncryptCorruptRepairExtract(t: ^testing.Test) {
+	let root = os.TempDir() + "/acorn_cli_e2e_test"
+	_ = fs.RemoveAll(root)
+	defer {
+		_ = fs.RemoveAll(root)
+	}
+	let srcDir = root + "/src"
+	let archPath = root + "/vault.acorn"
+	let outDir = root + "/out"
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.WriteText(srcDir + "/secret.txt", "acorn cli encrypted + recovery e2e payload\n")
+	_ = os.SetEnv("ACORN_TEST_PW", "cli-secret-pass-2026")
+	defer {
+		_ = os.UnsetEnv("ACORN_TEST_PW")
+	}
+
+	let packCfg = match ParseCliArgs([
+		"acorn", "a", "--codec", "zstd", "--level", "3", "--recovery", "10", "--password-env",
+		"ACORN_TEST_PW", "--hide-names", "--kdf", "fast", archPath, srcDir,
+	]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunPack(packCfg), 0)
+
+	let infoCfg = match ParseCliArgs(["acorn", "info", "--password-env", "ACORN_TEST_PW", archPath]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunInfo(infoCfg), 0)
+
+	// Corrupt a byte in the archive on disk, verify RunTest fails, then RunRepair heals it!
+	let raw = match fs.ReadBytes(archPath) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	raw.Set(75, raw[75] ^ 0xFFu8)
+	_ = fs.WriteBytes(archPath, raw.AsSlice())
+
+	let testCfg = match ParseCliArgs(["acorn", "t", "--password-env", "ACORN_TEST_PW", archPath]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunTest(testCfg), 1)
+
+	let repairCfg = match ParseCliArgs(["acorn", "r", archPath]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunRepair(repairCfg), 0)
+	t.Equal(RunTest(testCfg), 0)
+
+	let extCfg = match ParseCliArgs(["acorn", "x", "--password-env", "ACORN_TEST_PW", "-o", outDir, archPath]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunExtract(extCfg), 0)
+	let got = match fs.ReadText(outDir + "/src/secret.txt") {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Equal(got, "acorn cli encrypted + recovery e2e payload\n")
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS)
+@Test
+fun TestCliDesktopInstallDryRunAndUninstall(t: ^testing.Test) {
+	let home = t.TempDir()
+	let dryCfg = match ParseCliArgs(["acorn", "desktop", "install", "--dry-run", "--target", "uos", "-o", home]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(dryCfg.dryRun)
+	t.Equal(dryCfg.desktopTarget, "uos")
+	t.Equal(RunDesktop(dryCfg), 0)
+	t.Assert(!fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
+
+	let instCfg = match ParseCliArgs(["acorn", "desktop", "install", "--target", "uos", "-o", home]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunDesktop(instCfg), 0)
+	t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
+
+	let unCfg = match ParseCliArgs(["acorn", "desktop", "uninstall", "--target", "uos", "-o", home]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunDesktop(unCfg), 0)
+	t.Assert(!fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
+}

@@ -1,0 +1,312 @@
+//! Command-line argument parsing and validation for `acorn`.
+//!
+//! Passwords are read exclusively via `--password-env <VAR>` (never via CLI args that leak
+//! in process listings, and never echoed in logs or error diagnostics).
+
+import acorn
+import std.os
+
+/// Supported top-level CLI subcommands.
+pub enum CliCommand {
+	Pack
+	Extract
+	List
+	Test
+	Repair
+	Info
+	Desktop
+	Version
+	Help
+}
+
+/// Parsed CLI options and positional arguments.
+pub struct CliConfig {
+	pub command: CliCommand
+	pub codec: acorn.Codec = .Zstd
+	pub level: I64 = 3
+	pub solid: Bool = false
+	pub recoveryPercent: I64 = 0
+	pub passwordEnv: String = ""
+	pub hideNames: Bool = false
+	pub threads: I64 = 0
+	pub maxBytes: I64 = acorn.DEFAULT_MAX_TOTAL_BYTES
+	pub maxFiles: I64 = acorn.DEFAULT_MAX_FILES
+	pub maxRatio: I64 = acorn.DEFAULT_MAX_EXPANSION_RATIO
+	pub output: String = ""
+	pub force: Bool = false
+	pub kdfProfile: String = "standard"
+	pub dryRun: Bool = false
+	pub desktopTarget: String = "auto"
+	pub positionals: List[String] = []
+}
+
+fun ParsePositiveInt(s: String, flagName: String) -> I64 ! String {
+	if s.Len() == 0 {
+		return .Err("missing integer value for " + flagName)
+	}
+	var val: I64 = 0
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b < b'0' || b > b'9' {
+			return .Err("invalid integer for " + flagName + ": " + s)
+		}
+		let digit = (b - b'0') as I64
+		if val > (9_223_372_036_854_775_807 - digit) / 10 {
+			return .Err("integer overflow for " + flagName)
+		}
+		val = val * 10 + digit
+		i += 1
+	}
+	.Ok(val)
+}
+
+/// Parses byte counts with optional binary/decimal suffixes (`K`, `M`, `G`, `KiB`, `MiB`, `GiB`).
+pub fun ParseByteSize(raw: String, flagName: String) -> I64 ! String {
+	if raw.Len() == 0 {
+		return .Err("missing byte size for " + flagName)
+	}
+	var mult: I64 = 1
+	var numPart = raw
+	if raw.EndsWith("GiB") || raw.EndsWith("gib") {
+		mult = 1_073_741_824
+		numPart = raw[0..raw.Len() - 3]
+	} else if raw.EndsWith("MiB") || raw.EndsWith("mib") {
+		mult = 1_048_576
+		numPart = raw[0..raw.Len() - 3]
+	} else if raw.EndsWith("KiB") || raw.EndsWith("kib") {
+		mult = 1_024
+		numPart = raw[0..raw.Len() - 3]
+	} else if raw.EndsWith("G") || raw.EndsWith("g") {
+		mult = 1_073_741_824
+		numPart = raw[0..raw.Len() - 1]
+	} else if raw.EndsWith("M") || raw.EndsWith("m") {
+		mult = 1_048_576
+		numPart = raw[0..raw.Len() - 1]
+	} else if raw.EndsWith("K") || raw.EndsWith("k") {
+		mult = 1_024
+		numPart = raw[0..raw.Len() - 1]
+	}
+	let base = try ParsePositiveInt(numPart, flagName)
+	if base > 9_223_372_036_854_775_807 / mult {
+		return .Err("byte size overflow for " + flagName)
+	}
+	.Ok(base * mult)
+}
+
+fun ParseSubcommand(tok: String) -> ?CliCommand {
+	if tok == "a" || tok == "pack" || tok == "add" || tok == "compress" {
+		return .Some(.Pack)
+	}
+	if tok == "x" || tok == "extract" || tok == "decompress" {
+		return .Some(.Extract)
+	}
+	if tok == "l" || tok == "list" || tok == "ls" {
+		return .Some(.List)
+	}
+	if tok == "t" || tok == "test" || tok == "verify" {
+		return .Some(.Test)
+	}
+	if tok == "r" || tok == "repair" || tok == "heal" {
+		return .Some(.Repair)
+	}
+	if tok == "info" || tok == "inspect" {
+		return .Some(.Info)
+	}
+	if tok == "desktop" {
+		return .Some(.Desktop)
+	}
+	if tok == "version" || tok == "--version" || tok == "-V" {
+		return .Some(.Version)
+	}
+	if tok == "help" || tok == "--help" || tok == "-h" {
+		return .Some(.Help)
+	}
+	.None
+}
+
+/// Parses `os.Args()` into a validated `CliConfig`.
+pub fun ParseCliArgs(args: List[String]) -> CliConfig ! String {
+	if args.Len() < 2 {
+		return .Ok(CliConfig{ command: .Help })
+	}
+	let cmd = match ParseSubcommand(args[1]) {
+		.Some(c) => c
+		.None => return .Err("unknown command '" + args[1] + "' (run `acorn --help`)")
+	}
+	if cmd == .Version || cmd == .Help {
+		return .Ok(CliConfig{ command: cmd })
+	}
+
+	var cfg = CliConfig{ command: cmd }
+	var i: I64 = 2
+	var endOfFlags = false
+	for i < args.Len() {
+		let tok = args[i]
+		if !endOfFlags && tok == "--" {
+			endOfFlags = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && (tok == "-h" || tok == "--help") {
+			return .Ok(CliConfig{ command: .Help })
+		}
+		if !endOfFlags && tok == "--solid" {
+			cfg.solid = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--hide-names" {
+			cfg.hideNames = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && (tok == "--force" || tok == "-f") {
+			cfg.force = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--dry-run" {
+			cfg.dryRun = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--target" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --target")
+			}
+			cfg.desktopTarget = args[i + 1]
+			i += 2
+			continue
+		}
+		if !endOfFlags && (tok == "--codec" || tok == "-c") {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for " + tok)
+			}
+			let c = match acorn.Codec.Parse(args[i + 1]) {
+				.Ok(v) => v
+				.Err(e) => return .Err(e.ToString())
+			}
+			cfg.codec = c
+			i += 2
+			continue
+		}
+		if !endOfFlags && (tok == "--level" || tok == "-l") {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for " + tok)
+			}
+			let lvl = try ParsePositiveInt(args[i + 1], tok)
+			if lvl < 1 || lvl > 9 {
+				return .Err("compression level must be in 1..9")
+			}
+			cfg.level = lvl
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--recovery" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --recovery")
+			}
+			let pct = try ParsePositiveInt(args[i + 1], "--recovery")
+			if pct < 0 || pct > 50 {
+				return .Err("--recovery percentage must be in 0..50")
+			}
+			cfg.recoveryPercent = pct
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--password-env" {
+			if i + 1 >= args.Len() {
+				return .Err("missing environment variable name for --password-env")
+			}
+			cfg.passwordEnv = args[i + 1]
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--kdf" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --kdf (standard|high|fast)")
+			}
+			cfg.kdfProfile = args[i + 1]
+			i += 2
+			continue
+		}
+		if !endOfFlags && (tok == "--threads" || tok == "-j") {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for " + tok)
+			}
+			cfg.threads = try ParsePositiveInt(args[i + 1], tok)
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--max-bytes" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --max-bytes")
+			}
+			cfg.maxBytes = try ParseByteSize(args[i + 1], "--max-bytes")
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--max-files" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --max-files")
+			}
+			cfg.maxFiles = try ParsePositiveInt(args[i + 1], "--max-files")
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--max-ratio" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --max-ratio")
+			}
+			cfg.maxRatio = try ParsePositiveInt(args[i + 1], "--max-ratio")
+			i += 2
+			continue
+		}
+		if !endOfFlags && (tok == "--output" || tok == "-o") {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for " + tok)
+			}
+			cfg.output = args[i + 1]
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok.StartsWith("-") {
+			return .Err("unknown flag '" + tok + "'")
+		}
+		cfg.positionals.Push(tok)
+		i += 1
+	}
+	.Ok(cfg)
+}
+
+/// Resolves an optional password strictly from the configured environment variable.
+/// Never echoes the password value in any error string.
+pub fun ResolvePasswordFromEnv(envVar: String) -> ?String ! String {
+	if envVar.Len() == 0 {
+		return .Ok(.None)
+	}
+	match os.LookupEnv(envVar) {
+		.None => .Err("environment variable '" + envVar + "' is not set")
+		.Some(v) => {
+			if v.Len() == 0 {
+				return .Err("environment variable '" + envVar + "' is empty")
+			}
+			.Ok(.Some(v))
+		}
+	}
+}
+
+/// Resolves KDF preset from CLI `--kdf` flag.
+pub fun ResolveKdfParams(profile: String) -> acorn.KdfParams ! String {
+	if profile == "standard" || profile == "" {
+		return .Ok(acorn.KdfParams.Standard())
+	}
+	if profile == "high" {
+		return .Ok(acorn.KdfParams.High())
+	}
+	if profile == "fast" {
+		return .Ok(acorn.KdfParams.Fast())
+	}
+	.Err("invalid --kdf profile (expected standard, high, or fast)")
+}

@@ -1,0 +1,210 @@
+//! Round-trip tests across all 5 codecs, solid vs chunked mode, and multi-core parallel chunks.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MakeSamplePayload(size: I64, seed: U8) -> List[U8] {
+	let out = List[U8].WithCapacity(size)
+	let line = "acorn pure-lin archiver deterministic payload line 0123456789 abcdefghijklmnopqrstuvwxyz\n"
+	var i: I64 = 0
+	for i < size {
+		let b = line.ByteAt(i % line.Len()) ^ (((i / 257) as U8) & 0x0Fu8) ^ seed
+		out.Push(b)
+		i += 1
+	}
+	out
+}
+
+fun MakeMixedEntries() -> List[ArchiveEntry] {
+	[
+		ArchiveEntry.Dir("docs"),
+		ArchiveEntry.Text("docs/readme.md", "# Acorn\nPure-Lin 7z-class archiver.\n"),
+		ArchiveEntry.File("bin/data.bin", MakeSamplePayload(32_768, 0x11u8)),
+		ArchiveEntry.File("empty.txt", []),
+		ArchiveEntry.Text("src/main.lin", #"fun Main() { Println("hello acorn") }\#n"#),
+	]
+}
+
+fun AssertEntriesMatch(t: ^testing.Test, expected: List[ArchiveEntry], actual: List[ArchiveEntry]) {
+	t.Equal(actual.Len(), expected.Len())
+	var i: I64 = 0
+	for i < expected.Len() {
+		let e = expected[i]
+		let a = actual[i]
+		t.Equal(a.path, e.path)
+		t.Equal(a.kind.ToString(), e.kind.ToString())
+		t.Equal(a.data.Len(), e.data.Len())
+		t.Assert(a.data.AsSlice() == e.data.AsSlice())
+		i += 1
+	}
+}
+
+@Test
+fun TestAllFiveCodecsRoundTrip(t: ^testing.Test) {
+	let entries = MakeMixedEntries()
+	let codecs: List[Codec] = [.Store, .Zstd, .Lz4, .Brotli, .Gzip]
+	for codec in codecs {
+		let opts = PackOptions{
+			codec: codec
+			level: 3
+			chunkSize: 8_192
+			threads: 2
+		}
+		let packed = match Pack(entries, opts) {
+			.Ok(b) => b
+			.Err(e) => {
+				t.Fail("Pack failed for " + codec.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		let info = match Inspect(packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("Inspect failed for " + codec.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Equal(info.format.Name(), "acorn")
+		t.Equal(info.codec.Name(), codec.Name())
+		t.Equal(info.fileCount, entries.Len())
+		t.Assert(!info.solid)
+		t.Assert(!info.encrypted)
+		t.Equal(info.rootBlake3Hex.Len(), 64)
+
+		let listed = match List(packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("List failed for " + codec.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Equal(listed.Len(), entries.Len())
+
+		let verified = match Verify(packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(r) => r
+			.Err(e) => {
+				t.Fail("Verify failed for " + codec.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Assert(verified.valid)
+		t.Assert(verified.rootHashVerified)
+		t.Equal(verified.entriesChecked, entries.Len())
+
+		let extracted = match Extract(packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("Extract failed for " + codec.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		AssertEntriesMatch(t, entries, extracted)
+	}
+}
+
+@Test
+fun TestSolidModeCompressesTighterThanChunked(t: ^testing.Test) {
+	let repeatedBlock = MakeSamplePayload(4_096, 0x00u8)
+	let entries: List[ArchiveEntry] = []
+	var i: I64 = 0
+	for i < 20 {
+		entries.Push(ArchiveEntry.File("pkg/file_${i}.txt", repeatedBlock))
+		i += 1
+	}
+
+	let chunked = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: false
+		chunkSize: 4_096
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("chunked pack failed: " + e.ToString())
+			return
+		}
+	}
+	let solid = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		solidBlockSize: 262_144
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("solid pack failed: " + e.ToString())
+			return
+		}
+	}
+
+	// Solid mode shares LZ77 dictionary across all 20 similar files and must be strictly smaller.
+	t.Assert(solid.Len() < chunked.Len())
+
+	let info = match Inspect(solid.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("solid inspect failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(info.solid)
+
+	let extracted = match Extract(solid.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("solid extract failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(extracted.Len(), entries.Len())
+	for e in extracted {
+		t.Assert(e.data.AsSlice() == repeatedBlock.AsSlice())
+	}
+}
+
+@Test
+fun TestParallelMultiChunkDeterminism(t: ^testing.Test) {
+	let big = MakeSamplePayload(160_000, 0x33u8)
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.File("a.dat", big),
+		ArchiveEntry.File("b.dat", MakeSamplePayload(80_000, 0x77u8)),
+	]
+
+	let single = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		chunkSize: 8_192
+		threads: 1
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("single-thread pack failed: " + e.ToString())
+			return
+		}
+	}
+	let multi = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		chunkSize: 8_192
+		threads: 4
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("multi-thread pack failed: " + e.ToString())
+			return
+		}
+	}
+
+	// Unencrypted parallel encoding must produce byte-for-byte identical archives to single-thread.
+	t.Assert(single.AsSlice() == multi.AsSlice())
+
+	let extracted = match Extract(multi.AsSlice(), ExtractOptions{ threads: 4 }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("parallel extract failed: " + e.ToString())
+			return
+		}
+	}
+	AssertEntriesMatch(t, entries, extracted)
+}

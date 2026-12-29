@@ -1,0 +1,135 @@
+//! Pluggable Pure-Lin compression codecs with fail-closed decompression bounds.
+//!
+//! Supports `Store`, `Zstd` (`zstd-pure`), `Lz4` (`lz4`), `Brotli` (`brotli`), and `Gzip` (`gzip`).
+
+import acorn.core as acore
+import acorn.security as asec
+import brotli
+import gzip
+import lz4
+import zstd_pure
+
+fun ClampLevel(level: I64) -> I64 {
+	if level < 1 {
+		return 1
+	}
+	if level > 9 {
+		return 9
+	}
+	level
+}
+
+fun BrotliQualityForLevel(level: I64) -> I64 {
+	let lvl = ClampLevel(level)
+	if lvl <= 3 {
+		return lvl
+	}
+	if lvl <= 5 {
+		return 4
+	}
+	if lvl <= 7 {
+		return 5
+	}
+	6
+}
+
+/// Compresses `data` using the selected Pure-Lin `codec` and compression `level` (`1..9`).
+pub fun CompressBytes(codec: acore.Codec, data: Slice[U8], level: I64) -> List[U8] ! acore.AcornError {
+	let lvl = ClampLevel(level)
+	match codec {
+		.Store => {
+			let out = List[U8].WithCapacity(data.Len())
+			if data.Len() > 0 {
+				out.AppendSlice(data)
+			}
+			.Ok(out)
+		}
+		.Zstd => .Ok(zstd_pure.CompressSliceLevel(data, lvl))
+		.Lz4 => .Ok(lz4.CompressSlice(data))
+		.Brotli => {
+			let opts = brotli.CompressOptions{ quality: BrotliQualityForLevel(lvl); lgwin: 22 }
+			match brotli.CompressWithOptions(data, opts) {
+				.Ok(out) => .Ok(out)
+				.Err(e) => .Err(acore.AcornError.New(.CorruptArchive, "brotli compress failed: " + e.ToString()))
+			}
+		}
+		.Gzip => .Ok(gzip.CompressSliceLevel(data, lvl))
+	}
+}
+
+/// Decompresses `data` with fail-closed incremental output size limit and expansion ratio guard.
+pub fun DecompressBounded(
+	codec: acore.Codec,
+	data: Slice[U8],
+	maxOutputBytes: I64,
+	limits: asec.ExtractLimits,
+) -> List[U8] ! acore.AcornError {
+	if maxOutputBytes < 0 {
+		return .Err(acore.AcornError.New(.LimitExceeded, "negative decompression output limit"))
+	}
+	let cap = if maxOutputBytes > limits.maxTotalBytes {
+		limits.maxTotalBytes
+	} else {
+		maxOutputBytes
+	}
+	let out = match codec {
+		.Store => {
+			if data.Len() > cap {
+				return .Err(acore.AcornError.New(.LimitExceeded, "stored payload exceeds output limit"))
+			}
+			let buf = List[U8].WithCapacity(data.Len())
+			if data.Len() > 0 {
+				buf.AppendSlice(data)
+			}
+			buf
+		}
+		.Zstd => {
+			match zstd_pure.DecompressSliceBounded(data, cap) {
+				.Ok(b) => b
+				.Err(e) => {
+					match e {
+						.OutputLimitExceeded(_, _) => return .Err(acore.AcornError.New(.LimitExceeded, "zstd output limit exceeded"))
+						.WindowSizeTooLarge(_) => return .Err(acore.AcornError.New(.LimitExceeded, "zstd window size limit exceeded"))
+						.BlockSizeExceeded(_) => return .Err(acore.AcornError.New(.LimitExceeded, "zstd block size limit exceeded"))
+						_ => return .Err(acore.AcornError.New(.CorruptArchive, "zstd decompress failed: " + e.ToString()))
+					}
+				}
+			}
+		}
+		.Lz4 => {
+			match lz4.DecompressBoundedSlice(data, cap) {
+				.Ok(b) => b
+				.Err(e) => {
+					match e.kind {
+						.OutputTooLarge => return .Err(acore.AcornError.New(.LimitExceeded, "lz4 output limit exceeded"))
+						_ => return .Err(acore.AcornError.New(.CorruptArchive, "lz4 decompress failed: " + e.ToString()))
+					}
+				}
+			}
+		}
+		.Brotli => {
+			match brotli.DecompressBounded(data, cap) {
+				.Ok(b) => b
+				.Err(e) => {
+					match e.kind {
+						.LimitExceeded => return .Err(acore.AcornError.New(.LimitExceeded, "brotli output limit exceeded"))
+						_ => return .Err(acore.AcornError.New(.CorruptArchive, "brotli decompress failed: " + e.ToString()))
+					}
+				}
+			}
+		}
+		.Gzip => {
+			match gzip.DecompressSliceBounded(data, cap) {
+				.Ok(b) => b
+				.Err(e) => {
+					match e.kind {
+						.LimitExceeded => return .Err(acore.AcornError.New(.LimitExceeded, "gzip output limit exceeded"))
+						_ => return .Err(acore.AcornError.New(.CorruptArchive, "gzip decompress failed: " + e.ToString()))
+					}
+				}
+			}
+		}
+	}
+	try limits.CheckExpansionRatio(data.Len(), out.Len())
+	.Ok(out)
+}

@@ -1,0 +1,58 @@
+//! Single-thread chunk pipeline fallback for targets without OS threads (e.g. `wasm32-wasi`).
+
+@file:When(!BuildTarget.HAS_THREADS)
+
+import acorn.core as acore
+import acorn.crypto as acrypto
+import acorn.security as asec
+
+/// Always returns `1` on single-threaded targets (`wasm32-wasi`).
+fun EffectiveThreadsImpl(requested: I64, taskCount: I64) -> I64 {
+	_ = requested
+	_ = taskCount
+	1
+}
+
+/// Encodes chunks sequentially on single-threaded targets.
+fun ProcessEncodeChunksImpl(
+	rawChunks: List[List[U8]],
+	codec: acore.Codec,
+	level: I64,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	threads: I64,
+) -> List[EncodedChunk] ! acore.AcornError {
+	_ = threads
+	let total = rawChunks.Len()
+	let out = List[EncodedChunk].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		let enc = try EncodeSingleChunk(i, total, rawChunks[i].AsSlice(), codec, level, archiveFlags, magic, cipher)
+		out.Push(enc)
+		i += 1
+	}
+	.Ok(out)
+}
+
+/// Decodes and verifies chunks sequentially on single-threaded targets.
+fun ProcessDecodeChunksImpl(
+	tasks: List[DecodeChunkTask],
+	codec: acore.Codec,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	limits: asec.ExtractLimits,
+	threads: I64,
+) -> List[List[U8]] ! acore.AcornError {
+	_ = threads
+	let total = tasks.Len()
+	let out: List[List[U8]] = List[List[U8]].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		let plain = try DecodeSingleChunk(tasks[i], total, codec, archiveFlags, magic, cipher, limits)
+		out.Push(plain)
+		i += 1
+	}
+	.Ok(out)
+}

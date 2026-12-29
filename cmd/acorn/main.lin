@@ -1,0 +1,418 @@
+//! `acorn` (橡果) — 100% Pure-Lin modern 7z-class archiver CLI.
+//!
+//! Subcommands:
+//!   acorn a|pack    <archive> <inputs...>  Pack files/dirs (.acorn/.zip/.tar/.tar.{gz,zst,lz4,br})
+//!   acorn x|extract <archive> [-o <dir>]   Safely extract archive with fail-closed limits
+//!   acorn l|list    <archive>              List archive entries & BLAKE3 digests
+//!   acorn t|test    <archive>              Verify integrity, AEAD tags, and RS recovery health
+//!   acorn r|repair  <archive> [-o <out>]   Self-heal bit-rot via Reed-Solomon recovery record
+//!   acorn info      <archive>              Show container header, flags, codec, and BLAKE3 root
+//!   acorn --version                        Print acorn version
+
+import acorn
+import std.fs
+import std.os
+
+fun PrintUsage() {
+	Println("acorn " + acorn.VERSION + " (橡果) — 100% Pure-Lin modern 7z-class archiver")
+	Println("")
+	Println("Usage:")
+	Println("  acorn a|pack    [options] <archive> <paths...>   Pack files/directories (or use -o <archive>)")
+	Println("  acorn x|extract [options] <archive> [-o <dir>]   Extract archive safely with Zip-Slip & bomb guards")
+	Println("  acorn l|list    [options] <archive>              List archive contents")
+	Println("  acorn t|test    [options] <archive>              Verify BLAKE3 / AEAD integrity & recovery health")
+	Println("  acorn r|repair  <archive> [-o <repaired>]        Repair corrupted archive via Reed-Solomon parity")
+	Println("  acorn info      [options] <archive>              Inspect archive metadata & format details")
+	Println("  acorn desktop   install|uninstall [options]      Register/remove user-space right-click menus")
+	Println("  acorn --version                                  Print version")
+	Println("")
+	Println("Options:")
+	Println("  -c, --codec <name>      Codec: zstd (default), lz4, brotli, gzip, store")
+	Println("  -l, --level <1..9>      Compression level (default: 3)")
+	Println("      --solid             Enable solid cross-file compression (7z-style)")
+	Println("      --recovery <pct>    Embed Reed-Solomon recovery record (1..50%, e.g. 5)")
+	Println("      --password-env VAR  Read encryption/decryption password from env VAR")
+	Println("      --hide-names        Encrypt archive manifest / file-list (-mhe equivalent)")
+	Println("      --kdf <profile>     Argon2id profile: standard (default), high, fast")
+	Println("  -j, --threads <N>       Worker fiber count (0 = auto CPU cores)")
+	Println("      --max-bytes <size>  Fail-closed extract byte budget (e.g. 256MiB)")
+	Println("      --max-files <N>     Fail-closed extract entry count cap (default: 100000)")
+	Println("      --max-ratio <N>     Fail-closed expansion ratio cap (default: 100)")
+	Println("  -o, --output <path>     Output archive path or extraction directory")
+	Println("  -f, --force             Overwrite existing files during extraction")
+	Println("      --dry-run           Preview `acorn desktop` changes without writing files")
+	Println("      --target <env>      Desktop target: auto|windows|macos|uos|kylin|kde|gnome|xdg")
+}
+
+fun FormatBytes(n: I64) -> String {
+	if n >= 1_073_741_824 {
+		let whole = n / 1_073_741_824
+		let frac = n % 1_073_741_824 * 10 / 1_073_741_824
+		return "${whole}.${frac} GiB"
+	}
+	if n >= 1_048_576 {
+		let whole = n / 1_048_576
+		let frac = n % 1_048_576 * 10 / 1_048_576
+		return "${whole}.${frac} MiB"
+	}
+	if n >= 1_024 {
+		let whole = n / 1_024
+		let frac = n % 1_024 * 10 / 1_024
+		return "${whole}.${frac} KiB"
+	}
+	"${n} B"
+}
+
+fun BuildExtractOpts(cfg: CliConfig) -> acorn.ExtractOptions ! String {
+	let pw = try ResolvePasswordFromEnv(cfg.passwordEnv)
+	let limits = acorn.ExtractLimits{
+		maxTotalBytes: cfg.maxBytes
+		maxFiles: cfg.maxFiles
+		maxEntryBytes: cfg.maxBytes
+		maxExpansionRatio: cfg.maxRatio
+		maxPathLen: acorn.DEFAULT_MAX_PATH_LEN
+		maxChunkBytes: acorn.DEFAULT_MAX_CHUNK_BYTES
+		allowSymlinks: false
+		allowHardlinks: false
+	}
+	.Ok(acorn.ExtractOptions{
+		password: pw
+		limits: limits
+		threads: cfg.threads
+		overwrite: cfg.force
+	})
+}
+
+fun RunPack(cfg: CliConfig) -> I64 {
+	var outPath = cfg.output
+	let inputs: List[String] = []
+	if outPath.Len() == 0 {
+		if cfg.positionals.Len() < 2 {
+			os.WriteStderr("acorn pack: expected <archive> <paths...> (or -o <archive> <paths...>)\n")
+			return 2
+		}
+		outPath = cfg.positionals[0]
+		var i: I64 = 1
+		for i < cfg.positionals.Len() {
+			inputs.Push(cfg.positionals[i])
+			i += 1
+		}
+	} else {
+		if cfg.positionals.Len() < 1 {
+			os.WriteStderr("acorn pack: at least one input path is required\n")
+			return 2
+		}
+		for p in cfg.positionals {
+			inputs.Push(p)
+		}
+	}
+
+	let pw = match ResolvePasswordFromEnv(cfg.passwordEnv) {
+		.Ok(v) => v
+		.Err(msg) => {
+			os.WriteStderr("acorn pack: " + msg + "\n")
+			return 2
+		}
+	}
+	let kdf = match ResolveKdfParams(cfg.kdfProfile) {
+		.Ok(v) => v
+		.Err(msg) => {
+			os.WriteStderr("acorn pack: " + msg + "\n")
+			return 2
+		}
+	}
+	let opts = acorn.PackOptions{
+		codec: cfg.codec
+		level: cfg.level
+		solid: cfg.solid
+		recoveryPercent: cfg.recoveryPercent
+		password: pw
+		hideNames: cfg.hideNames
+		kdf: kdf
+		threads: cfg.threads
+	}
+	let fmt = match acorn.DetectFormatFromPath(outPath) {
+		.Some(f) => f
+		.None => .Acorn
+	}
+	let entries = match acorn.CollectEntriesFromPaths(inputs) {
+		.Ok(e) => e
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			return 1
+		}
+	}
+	let tmpPath = acorn.MakeTempOutputPath(outPath)
+	var guard = SignalCleanupGuard.Start(tmpPath)
+	defer guard.Disarm()
+
+	let encoded = match acorn.PackFormat(fmt, entries, opts) {
+		.Ok(b) => b
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			return 1
+		}
+	}
+	match acorn.WriteBytesAtomic(outPath, encoded.AsSlice(), tmpPath) {
+		.Ok(_) => {}
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			return 1
+		}
+	}
+	guard.Disarm()
+
+	var rawTotal: I64 = 0
+	for e in entries {
+		rawTotal += e.data.Len()
+	}
+	Println("packed " + outPath + " (" + fmt.Name() + ", " + cfg.codec.Name() +
+		", ${entries.Len()} entries, " + FormatBytes(rawTotal) + " -> " +
+		FormatBytes(encoded.Len()) + ")")
+	0
+}
+
+fun RunExtract(cfg: CliConfig) -> I64 {
+	if cfg.positionals.Len() < 1 {
+		os.WriteStderr("acorn extract: expected <archive> [-o <dir>]\n")
+		return 2
+	}
+	let archivePath = cfg.positionals[0]
+	let destDir = if cfg.output.Len() > 0 {
+		cfg.output
+	} else if cfg.positionals.Len() >= 2 {
+		cfg.positionals[1]
+	} else {
+		"."
+	}
+	let opts = match BuildExtractOpts(cfg) {
+		.Ok(o) => o
+		.Err(msg) => {
+			os.WriteStderr("acorn extract: " + msg + "\n")
+			return 2
+		}
+	}
+	match acorn.ExtractFileToDir(archivePath, destDir, opts) {
+		.Ok(count) => {
+			Println("extracted ${count} files from " + archivePath + " -> " + destDir)
+			0
+		}
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			1
+		}
+	}
+}
+
+fun RunList(cfg: CliConfig) -> I64 {
+	if cfg.positionals.Len() < 1 {
+		os.WriteStderr("acorn list: expected <archive>\n")
+		return 2
+	}
+	let opts = match BuildExtractOpts(cfg) {
+		.Ok(o) => o
+		.Err(msg) => {
+			os.WriteStderr("acorn list: " + msg + "\n")
+			return 2
+		}
+	}
+	let items = match acorn.ListFile(cfg.positionals[0], opts) {
+		.Ok(v) => v
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			return 1
+		}
+	}
+	for m in items {
+		let hashShort = if m.blake3Hex.Len() >= 12 {
+			m.blake3Hex[0..12]
+		} else {
+			"-"
+		}
+		Println(m.kind.ToString() + "\t" + FormatBytes(m.size) + "\t" + hashShort + "\t" + m.path)
+	}
+	0
+}
+
+fun RunTest(cfg: CliConfig) -> I64 {
+	if cfg.positionals.Len() < 1 {
+		os.WriteStderr("acorn test: expected <archive>\n")
+		return 2
+	}
+	let opts = match BuildExtractOpts(cfg) {
+		.Ok(o) => o
+		.Err(msg) => {
+			os.WriteStderr("acorn test: " + msg + "\n")
+			return 2
+		}
+	}
+	let rep = match acorn.VerifyFile(cfg.positionals[0], opts) {
+		.Ok(r) => r
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			return 1
+		}
+	}
+	if rep.valid {
+		Println("OK " + cfg.positionals[0] + " (" + rep.format.Name() +
+			", ${rep.entriesChecked} entries, ${rep.chunksVerified} chunks, " +
+			FormatBytes(rep.totalUncompressed) + ")")
+		return 0
+	}
+	os.WriteStderr("FAIL " + cfg.positionals[0] + ": " + rep.detail +
+		" (corrupted data=${rep.corruptedDataBlocks}, parity=${rep.corruptedParityBlocks}, repairable=${rep.repairable})\n")
+	1
+}
+
+fun RunRepair(cfg: CliConfig) -> I64 {
+	if cfg.positionals.Len() < 1 {
+		os.WriteStderr("acorn repair: expected <archive> [-o <output>]\n")
+		return 2
+	}
+	let archivePath = cfg.positionals[0]
+	let destPath = if cfg.output.Len() > 0 {
+		cfg.output
+	} else {
+		archivePath
+	}
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(err) => {
+			os.WriteStderr("acorn repair: failed to read archive: " + err.ToString() + "\n")
+			return 1
+		}
+	}
+	let tmpPath = acorn.MakeTempOutputPath(destPath)
+	var guard = SignalCleanupGuard.Start(tmpPath)
+	defer guard.Disarm()
+
+	let res = match acorn.RepairAcorn(data.AsSlice()) {
+		.Ok(r) => r
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			return 1
+		}
+	}
+	let healedBytes = res.0
+	let rep = res.1
+	if !rep.alreadyHealthy || destPath != archivePath {
+		match acorn.WriteBytesAtomic(destPath, healedBytes.AsSlice(), tmpPath) {
+			.Ok(_) => {}
+			.Err(err) => {
+				os.WriteStderr(err.ToString() + "\n")
+				return 1
+			}
+		}
+	}
+	guard.Disarm()
+	if rep.alreadyHealthy {
+		Println("HEALTHY " + archivePath + " (0 corrupted blocks, root=" + rep.rootBlake3Hex[0..16] + "...)")
+	} else {
+		Println("REPAIRED " + destPath +
+			" (healed ${rep.healedBlocks}/${rep.totalBlocks} blocks: data=${rep.corruptedDataBlocks}, parity=${rep.corruptedParityBlocks}, root=" +
+			rep.rootBlake3Hex[0..16] + "...)")
+	}
+	0
+}
+
+fun RunInfo(cfg: CliConfig) -> I64 {
+	if cfg.positionals.Len() < 1 {
+		os.WriteStderr("acorn info: expected <archive>\n")
+		return 2
+	}
+	let opts = match BuildExtractOpts(cfg) {
+		.Ok(o) => o
+		.Err(msg) => {
+			os.WriteStderr("acorn info: " + msg + "\n")
+			return 2
+		}
+	}
+	let info = match acorn.InspectFile(cfg.positionals[0], opts) {
+		.Ok(v) => v
+		.Err(err) => {
+			os.WriteStderr(err.ToString() + "\n")
+			return 1
+		}
+	}
+	Println("Archive:      " + cfg.positionals[0])
+	Println("Format:       " + info.format.Name() + " v${info.versionMajor}.${info.versionMinor}")
+	Println("Codec:        " + info.codec.Name())
+	Println("Mode:         " + (if info.solid { "solid" } else { "chunked" }))
+	Println("Encrypted:    ${info.encrypted} (hideNames=${info.hideNames})")
+	Println("Recovery:     ${info.hasRecovery} (${info.recoveryPercent}%, ${info.recoveryDataBlocks} data + ${info.recoveryParityBlocks} parity blocks)")
+	Println("Entries:      ${info.fileCount} (${info.chunkCount} chunks)")
+	Println("Size:         " + FormatBytes(info.totalUncompressed) + " -> " + FormatBytes(info.archiveSize))
+	Println("BLAKE3 Root:  " + info.rootBlake3Hex)
+	0
+}
+
+fun RunDesktop(cfg: CliConfig) -> I64 {
+	if cfg.positionals.Len() < 1 {
+		os.WriteStderr("acorn desktop: expected `install` or `uninstall` (optional --dry-run --target ...)\n")
+		return 2
+	}
+	let action = cfg.positionals[0]
+	if action != "install" && action != "uninstall" {
+		os.WriteStderr("acorn desktop: unknown subcommand '" + action + "' (expected install or uninstall)\n")
+		return 2
+	}
+	let target = match acorn.DesktopTarget.Parse(cfg.desktopTarget) {
+		.Ok(t) => t
+		.Err(e) => {
+			os.WriteStderr(e.ToString() + "\n")
+			return 2
+		}
+	}
+	let opts = acorn.DesktopInstallOptions{ target: target; dryRun: cfg.dryRun; homeDir: cfg.output }
+	let repRes = if action == "install" {
+		acorn.InstallDesktop(opts)
+	} else {
+		acorn.UninstallDesktop(opts)
+	}
+	let rep = match repRes {
+		.Ok(r) => r
+		.Err(e) => {
+			os.WriteStderr(e.ToString() + "\n")
+			return 1
+		}
+	}
+	let modeTag = if rep.dryRun { "[dry-run] " } else { "" }
+	Println(modeTag + "acorn desktop " + rep.action + " (target=" + rep.target.Name() + ", ${rep.paths.Len()} paths)")
+	for p in rep.paths {
+		Println("  " + p)
+	}
+	for c in rep.commands {
+		Println("  hook: " + c)
+	}
+	0
+}
+
+fun Main() {
+	let cfg = match ParseCliArgs(os.Args()) {
+		.Ok(c) => c
+		.Err(msg) => {
+			os.WriteStderr("acorn: " + msg + "\n")
+			os.Exit(2)
+		}
+	}
+	let code = match cfg.command {
+		.Version => {
+			Println("acorn " + acorn.VERSION)
+			0
+		}
+		.Help => {
+			PrintUsage()
+			0
+		}
+		.Pack => RunPack(cfg)
+		.Extract => RunExtract(cfg)
+		.List => RunList(cfg)
+		.Test => RunTest(cfg)
+		.Repair => RunRepair(cfg)
+		.Info => RunInfo(cfg)
+		.Desktop => RunDesktop(cfg)
+	}
+	if code != 0 {
+		os.Exit(code)
+	}
+}

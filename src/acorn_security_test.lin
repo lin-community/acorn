@@ -1,0 +1,244 @@
+//! Security torture suite: Zip-Slip, Windows drive/UNC/reserved names, symlink escape & pivots,
+//! decompression bombs (`LimitExceeded`), truncated/malformed containers, and `--race` concurrency.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestZipSlipAndUnsafePathTorture(t: ^testing.Test) {
+	let badPaths: List[String] = [
+		"", "..", ".", "../etc/passwd", "a/b/../../../etc/shadow", "/etc/passwd",
+		"//server/share/file.txt", #"\windows\system32\cmd.exe"#, "dir\\nested.txt",
+		"C:/Windows/System32", "C:relative.txt", "sub/foo:bar", "dir/CON", "dir/NUL.txt",
+		"dir/COM1.log", "dir/trailing.", "dir/trailing ", "bad\0nul.txt", "bad\x07ctrl.txt",
+	]
+	for p in badPaths {
+		match ValidateArchivePath(p, DEFAULT_MAX_PATH_LEN) {
+			.Ok(norm) => t.Fail("unsafe path was accepted: " + p + " -> " + norm)
+			.Err(e) => t.Equal(e.kind.ToString(), "UnsafePath")
+		}
+	}
+
+	// Overlong path fails closed with LimitExceeded.
+	match ValidateArchivePath("a/very/long/path/exceeding/limit.txt", 12) {
+		.Ok(_) => t.Fail("overlong path must fail with LimitExceeded")
+		.Err(e) => t.Equal(e.kind.ToString(), "LimitExceeded")
+	}
+
+	// Legitimate relative paths normalize cleanly.
+	let okPath = match ValidateArchivePath("./src//format/spec.lin", DEFAULT_MAX_PATH_LEN) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("valid path rejected: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(okPath, "src/format/spec.lin")
+}
+
+@Test
+fun TestSymlinkEscapeAndPivotRejection(t: ^testing.Test) {
+	let empty: Map[String, String] = [:]
+	let escapes: List[String] = [
+		"", "/etc/passwd", #"\etc\passwd"#, "C:/Windows/win.ini", "../../outside.txt",
+		"sub/../../../outside.txt",
+	]
+	for target in escapes {
+		match ValidateSymlinkTarget("dir/link", target, empty, DEFAULT_MAX_PATH_LEN) {
+			.Ok(_) => t.Fail("symlink escape target was accepted: " + target)
+			.Err(e) => t.Equal(e.kind.ToString(), "SymlinkEscape")
+		}
+	}
+
+	// Symlink pivot check rejects any entry traversing through a previously recorded symlink.
+	let links: Map[String, String] = [:]
+	links.Set("dir/pivot", "other")
+	match CheckNoSymlinkPivot("dir/pivot/evil.txt", links) {
+		.Ok(_) => t.Fail("symlink pivot traversal must be rejected")
+		.Err(e) => t.Equal(e.kind.ToString(), "SymlinkEscape")
+	}
+
+	// Symlink cycle (`a -> b`, `b -> a`) fails closed without infinite recursion.
+	let cycle: Map[String, String] = [:]
+	cycle.Set("a", "b")
+	cycle.Set("b", "a")
+	match ValidateSymlinkTarget("c", "a", cycle, DEFAULT_MAX_PATH_LEN) {
+		.Ok(_) => t.Fail("symlink cycle must be rejected")
+		.Err(e) => t.Equal(e.kind.ToString(), "SymlinkEscape")
+	}
+
+	// Default extraction policy (`allowSymlinks = false`) blocks symlinks in .acorn and .tar.
+	let symEntries: List[ArchiveEntry] = [
+		ArchiveEntry.Dir("safe"),
+		ArchiveEntry.Text("safe/target.txt", "hello"),
+		ArchiveEntry.Symlink("safe/link.txt", "target.txt"),
+	]
+	let packedAcorn = match Pack(symEntries, PackOptions{ codec: .Zstd }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	match Extract(packedAcorn.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("default ExtractOptions must reject symlink extraction")
+		.Err(e) => t.Equal(e.kind.ToString(), "SymlinkEscape")
+	}
+}
+
+@Test
+fun TestDecompressionBombAndExtractLimitsFailClosed(t: ^testing.Test) {
+	// Construct a 512 KiB all-zero payload: compresses > 1000:1 in Zstd/Gzip/Lz4/Brotli!
+	let bombData = List[U8].WithCapacity(524_288)
+	var i: I64 = 0
+	for i < 524_288 {
+		bombData.Push(0u8)
+		i += 1
+	}
+	let entries: List[ArchiveEntry] = [ArchiveEntry.File("bomb.bin", bombData)]
+	let packed = match Pack(entries, PackOptions{ codec: .Zstd; level: 3; chunkSize: 524_288 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+
+	// 1. Default maxExpansionRatio (100x) catches the >1000x zero-bomb!
+	match Extract(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("decompression ratio bomb must be rejected with LimitExceeded")
+		.Err(e) => t.Equal(e.kind.ToString(), "LimitExceeded")
+	}
+
+	// 2. maxTotalBytes catches oversized archives before decompressing.
+	let tightBytes = ExtractOptions{
+		limits: ExtractLimits{ maxTotalBytes: 65_536; maxEntryBytes: 65_536; maxExpansionRatio: 0 }
+	}
+	match Extract(packed.AsSlice(), tightBytes) {
+		.Ok(_) => t.Fail("maxTotalBytes must reject oversized payload")
+		.Err(e) => t.Equal(e.kind.ToString(), "LimitExceeded")
+	}
+
+	// 3. maxFiles cap fails closed cleanly.
+	let manyEntries: List[ArchiveEntry] = [
+		ArchiveEntry.Text("f1.txt", "1"), ArchiveEntry.Text("f2.txt", "2"),
+		ArchiveEntry.Text("f3.txt", "3"),
+	]
+	let packedMany = match Pack(manyEntries, PackOptions.Default()) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	match Extract(packedMany.AsSlice(), ExtractOptions{ limits: ExtractLimits{ maxFiles: 2 } }) {
+		.Ok(_) => t.Fail("maxFiles cap must reject 3-file archive")
+		.Err(e) => t.Equal(e.kind.ToString(), "LimitExceeded")
+	}
+}
+
+@Test
+fun TestTruncatedAndMalformedArchivesFailClosed(t: ^testing.Test) {
+	let badInputs: List[List[U8]] = [
+		[],
+		[b'A', b'C', b'R'],
+		[b'N', b'O', b'P', b'E', 0u8, 0u8, 0u8, 0u8],
+	]
+	for bad in badInputs {
+		match ExtractAcorn(bad.AsSlice(), ExtractOptions.Default()) {
+			.Ok(_) => t.Fail("malformed input must fail closed")
+			.Err(_) => {}
+		}
+	}
+
+	// Truncate a valid archive at header, payload, and footer boundaries.
+	let valid = match Pack([ArchiveEntry.Text("x.txt", "payload data 123456")], PackOptions.Default()) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let cutPoints: List[I64] = [32, 64, valid.Len() - FOOTER_LEN, valid.Len() - 4]
+	for cut in cutPoints {
+		if cut > 0 && cut < valid.Len() {
+			match ExtractAcorn(valid.AsSlice()[0..cut], ExtractOptions.Default()) {
+				.Ok(_) => t.Fail("truncated archive must fail closed")
+				.Err(_) => {}
+			}
+		}
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestConcurrentRaceStressPackEncryptVerifyRepair(t: ^testing.Test) {
+	let workerCount: I64 = 6
+	let ch = Channel[String].New(workerCount)
+	var w: I64 = 0
+	for w < workerCount {
+		let wid = w
+		_ = spawn {
+			let payload = List[U8].WithCapacity(24_576)
+			var i: I64 = 0
+			for i < 24_576 {
+				payload.Push((i * 31 + wid * 17 & 0xFF) as U8)
+				i += 1
+			}
+			let entries: List[ArchiveEntry] = [
+				ArchiveEntry.File("worker_${wid}/blob.bin", payload),
+				ArchiveEntry.Text("worker_${wid}/note.txt", "concurrent fiber ${wid}"),
+			]
+			let pw = "race-pass-${wid}"
+			let packed = match Pack(entries, PackOptions{
+				codec: .Zstd
+				level: 2
+				chunkSize: 4_096
+				recoveryPercent: 10
+				password: .Some(pw)
+				hideNames: true
+				kdf: KdfParams.Fast()
+				threads: 3
+			}) {
+				.Ok(b) => b
+				.Err(e) => {
+					_ = ch <- "pack failed: " + e.ToString()
+					return
+				}
+			}
+			// Corrupt one byte, repair, verify, and extract concurrently!
+			let damaged = List[U8].WithCapacity(packed.Len())
+			damaged.AppendSlice(packed.AsSlice())
+			damaged.Set(100, damaged[100] ^ 0xFFu8)
+			let rep = match Repair(damaged.AsSlice()) {
+				.Ok(r) => r
+				.Err(e) => {
+					_ = ch <- "repair failed: " + e.ToString()
+					return
+				}
+			}
+			let out = match Extract(rep.0.AsSlice(), ExtractOptions{ password: .Some(pw); threads: 3 }) {
+				.Ok(v) => v
+				.Err(e) => {
+					_ = ch <- "extract failed: " + e.ToString()
+					return
+				}
+			}
+			if out.Len() != 2 || !(out[0].data.AsSlice() == payload.AsSlice()) {
+				_ = ch <- "data mismatch in worker ${wid}"
+				return
+			}
+			_ = ch <- "ok"
+		}
+		w += 1
+	}
+
+	var done: I64 = 0
+	for done < workerCount {
+		if let .Some(res) = <-ch {
+			t.Equal(res, "ok")
+		}
+		done += 1
+	}
+}

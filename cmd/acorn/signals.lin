@@ -1,0 +1,80 @@
+//! Graceful `SIGINT`/`SIGTERM` cleanup guard for partial output files.
+//!
+//! Uses Pure-Lin `std.os.ShutdownSignal()` (zero FFI) on Unix and Windows so interrupted
+//! pack or repair runs automatically unlink temporary partial output files before exiting.
+
+import std.fs
+import std.os
+
+@When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS && (BuildTarget.OS == .Windows || BuildTarget.IS_UNIX)) {
+	struct PendingCleanupState {
+		tempPath: String
+		disarmed: Bool
+	}
+
+	/// Registers a pending temporary output file that is automatically unlinked on `SIGINT`/`SIGTERM`.
+	pub struct SignalCleanupGuard {
+		mu: Mutex[PendingCleanupState]
+		sub: ?os.SignalSubscription
+	}
+
+	def SignalCleanupGuard {
+		/// Installs a `SIGINT`/`SIGTERM` watcher guarding `tempPath`.
+		pub fun Start(tempPath: String) -> SignalCleanupGuard {
+			let mu = Mutex[PendingCleanupState].New(PendingCleanupState{ tempPath: tempPath; disarmed: false })
+			let subOpt: ?os.SignalSubscription = match os.ShutdownSignal() {
+				.Ok(s) => {
+					let guardMu = mu
+					let sigCh = s.ch
+					_ = spawn {
+						if let .Some(sig) = <-sigCh {
+							let toRemove = guardMu.With { st =>
+								if st.disarmed {
+									return ""
+								}
+								let p = st.tempPath
+								st.tempPath = ""
+								p
+							}
+							if toRemove.Len() > 0 {
+								_ = fs.Remove(toRemove)
+							}
+							os.WriteStderr("acorn: interrupted by " + sig.ToString() + "; cleaned up partial output\n")
+							os.Exit(130)
+						}
+					}
+					.Some(s)
+				}
+				.Err(_) => .None
+			}
+			SignalCleanupGuard{ mu: mu; sub: subOpt }
+		}
+
+		/// Disarms cleanup after atomic rename succeeds and releases the OS signal subscription.
+		pub fun Disarm(var self) {
+			self.mu.With { st =>
+				st.disarmed = true
+				st.tempPath = ""
+			}
+			if let .Some(s) = self.sub {
+				var sub = s
+				sub.Close()
+			}
+			self.sub = .None
+		}
+	}
+}
+
+@When(!BuildTarget.HAS_PROCESS || !BuildTarget.HAS_THREADS || (BuildTarget.OS != .Windows && !BuildTarget.IS_UNIX)) {
+	/// No-op cleanup guard fallback on targets without OS signal delivery (e.g. `wasm32-wasi`).
+	pub struct SignalCleanupGuard {}
+
+	def SignalCleanupGuard {
+		pub fun Start(tempPath: String) -> SignalCleanupGuard {
+			_ = tempPath
+			SignalCleanupGuard{}
+		}
+
+		pub fun Disarm(var self) {}
+	}
+}

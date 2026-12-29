@@ -1,0 +1,154 @@
+//! Tests for user-space desktop integration (`Windows`, `macOS`, `UOS`, `Kylin`, `KDE`, `GNOME`, `XDG`),
+//! `--dry-run`, full reversible `uninstall`, and strict shell/path injection rejection.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.testing
+
+@Test
+fun TestDesktopBinPathInjectionTorture(t: ^testing.Test) {
+	let malicious: List[String] = [
+		"",
+		"/usr/bin/acorn; rm -rf /",
+		"/usr/bin/acorn$(whoami)",
+		"/usr/bin/`id`",
+		"/usr/bin/acorn | cat /etc/passwd",
+		"/usr/bin/acorn & echo pwn",
+		"/usr/bin/acorn\"quoted",
+		"/usr/bin/acorn'single",
+		"/usr/bin/acorn\necho pwn",
+		"/usr/bin/acorn\0nul",
+		#"C:\Tools\%COMSPEC%\acorn.exe"#,
+	]
+	for bad in malicious {
+		match ValidateDesktopBinPath(bad) {
+			.Ok(_) => t.Fail("malicious desktop binPath was accepted: " + bad)
+			.Err(e) => t.Equal(e.kind.ToString(), "UnsafePath")
+		}
+	}
+
+	// Legitimate Unix and Windows paths pass cleanly.
+	match ValidateDesktopBinPath("/Users/demo/.local/bin/acorn") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("valid Unix path rejected: " + e.ToString())
+	}
+	match ValidateDesktopBinPath(#"C:\Users\demo\AppData\Local\acorn\bin\acorn.exe"#) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("valid Windows path rejected: " + e.ToString())
+	}
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestAllDesktopTargetsInstallDryRunAndUninstall(t: ^testing.Test) {
+	let targets: List[DesktopTarget] = [.Windows, .MacOS, .Uos, .Kylin, .Kde, .Gnome, .Xdg]
+	for target in targets {
+		let home = t.TempDir()
+		let binPath = if target == .Windows {
+			#"C:\Users\demo\AppData\Local\acorn\bin\acorn.exe"#
+		} else {
+			"/usr/local/bin/acorn"
+		}
+
+		// 1. --dry-run must NOT create any files on disk.
+		let dryRep = match InstallDesktop(DesktopInstallOptions{
+			target: target
+			dryRun: true
+			homeDir: home
+			binPath: binPath
+			runSystemHooks: false
+		}) {
+			.Ok(r) => r
+			.Err(e) => {
+				t.Fail("dry-run failed for " + target.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Assert(dryRep.dryRun)
+		t.Assert(dryRep.paths.Len() >= 2)
+		for p in dryRep.paths {
+			t.Assert(!fs.Exists(p))
+		}
+
+		// 2. Real install into isolated temp homeDir creates all files cleanly.
+		let instRep = match InstallDesktop(DesktopInstallOptions{
+			target: target
+			dryRun: false
+			homeDir: home
+			binPath: binPath
+			runSystemHooks: false
+		}) {
+			.Ok(r) => r
+			.Err(e) => {
+				t.Fail("install failed for " + target.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Assert(!instRep.dryRun)
+		t.Equal(instRep.paths.Len(), dryRep.paths.Len())
+		for p in instRep.paths {
+			t.Assert(fs.Exists(p))
+		}
+
+		// Spot-check key platform markers!
+		if target == .Windows {
+			let reg = match fs.ReadText(home + "/.acorn/desktop/acorn-install.reg") {
+				.Ok(s) => s
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			t.Assert(reg.Contains(#"HKEY_CURRENT_USER\Software\Classes\.acorn"#))
+			t.Assert(reg.Contains("Acorn.Archive"))
+			t.Assert(reg.Contains("--recovery 5"))
+		} else if target == .MacOS {
+			let plist = match fs.ReadText(home + "/Library/Services/Compress with Acorn.workflow/Contents/Info.plist") {
+				.Ok(s) => s
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			t.Assert(plist.Contains("Compress with Acorn"))
+			let wflow = match fs.ReadText(home + "/Library/Services/Extract with Acorn.workflow/Contents/document.wflow") {
+				.Ok(s) => s
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			t.Assert(wflow.Contains("com.apple.RunShellScript"))
+		} else if target == .Uos {
+			t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
+			t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-repair.desktop"))
+		} else if target == .Kylin {
+			t.Assert(fs.Exists(home + "/.local/share/peony-extensions/acorn-menu.desktop"))
+		} else if target == .Kde {
+			t.Assert(fs.Exists(home + "/.local/share/kio/servicemenus/acorn.desktop"))
+		} else if target == .Gnome {
+			t.Assert(fs.Exists(home + "/.local/share/nautilus/scripts/acorn-pack"))
+			t.Assert(fs.Exists(home + "/.local/share/nautilus/scripts/acorn-extract"))
+		}
+
+		// 3. Uninstall cleanly removes every single installed file & .workflow bundle!
+		let unRep = match UninstallDesktop(DesktopInstallOptions{
+			target: target
+			dryRun: false
+			homeDir: home
+			binPath: binPath
+			runSystemHooks: false
+		}) {
+			.Ok(r) => r
+			.Err(e) => {
+				t.Fail("uninstall failed for " + target.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Equal(unRep.action, "uninstall")
+		for p in instRep.paths {
+			t.Assert(!fs.Exists(p))
+		}
+	}
+}

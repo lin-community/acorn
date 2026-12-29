@@ -1,0 +1,98 @@
+//! Archive format auto-detection by magic bytes and filename extensions.
+
+import acorn.core as acore
+import bytes
+
+fun StartsWithMagic(data: Slice[U8], magic: Slice[U8]) -> Bool {
+	if data.Len() < magic.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < magic.Len() {
+		if data[i] != magic[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun HasUstarMagic(data: Slice[U8]) -> Bool {
+	if data.Len() < 263 {
+		return false
+	}
+	data[257] == b'u' && data[258] == b's' && data[259] == b't' && data[260] == b'a' && data[261] == b'r'
+}
+
+/// Detects archive format from filename extension alone (used when creating new archives
+/// or disambiguating magic-less streams such as `.tar.br`).
+pub fun DetectFormatFromPath(path: String) -> ?acore.ArchiveFormat {
+	let low = bytes.AsciiLower(path)
+	if low.EndsWith(".acorn") || low.EndsWith(".acrn") {
+		return .Some(.Acorn)
+	}
+	if low.EndsWith(".zip") {
+		return .Some(.Zip)
+	}
+	if low.EndsWith(".tar.gz") || low.EndsWith(".tgz") {
+		return .Some(.TarGz)
+	}
+	if low.EndsWith(".tar.zst") || low.EndsWith(".tzst") {
+		return .Some(.TarZst)
+	}
+	if low.EndsWith(".tar.lz4") || low.EndsWith(".tlz4") {
+		return .Some(.TarLz4)
+	}
+	if low.EndsWith(".tar.br") || low.EndsWith(".tbr") {
+		return .Some(.TarBr)
+	}
+	if low.EndsWith(".tar") {
+		return .Some(.Tar)
+	}
+	.None
+}
+
+/// Detects archive format from magic bytes alone (`.acorn`, `.zip`, `.tar.gz`, `.tar.zst`, `.tar.lz4`, `.tar`).
+pub fun DetectFormatFromBytes(data: Slice[U8]) -> ?acore.ArchiveFormat {
+	if StartsWithMagic(data, b"ACRN") && data.Len() >= 6 {
+		return .Some(.Acorn)
+	}
+	// Recognize .acorn archives even when leading header bytes suffered bit-rot via footer/recovery trailers.
+	if data.Len() >= 80 && StartsWithMagic(data[data.Len() - 8..data.Len()], b"ACRNEND\x01") {
+		return .Some(.Acorn)
+	}
+	if data.Len() >= 88 && StartsWithMagic(data[data.Len() - 88..data.Len() - 80], b"ACRREND\x01") {
+		return .Some(.Acorn)
+	}
+	// ZIP local header (PK\x03\x04) or empty archive EOCD (PK\x05\x06)
+	if StartsWithMagic(data, b"PK\x03\x04") || StartsWithMagic(data, b"PK\x05\x06") {
+		return .Some(.Zip)
+	}
+	// Gzip magic (0x1f 0x8b) -> tar.gz
+	if data.Len() >= 2 && data[0] == 0x1fu8 && data[1] == 0x8bu8 {
+		return .Some(.TarGz)
+	}
+	// Zstandard frame magic (0x28 0xb5 0x2f 0xfd) -> tar.zst
+	if data.Len() >= 4 && data[0] == 0x28u8 && data[1] == 0xb5u8 && data[2] == 0x2fu8 && data[3] == 0xfdu8 {
+		return .Some(.TarZst)
+	}
+	// LZ4 frame magic (0x04 0x22 0x4d 0x18) -> tar.lz4
+	if data.Len() >= 4 && data[0] == 0x04u8 && data[1] == 0x22u8 && data[2] == 0x4du8 && data[3] == 0x18u8 {
+		return .Some(.TarLz4)
+	}
+	if HasUstarMagic(data) {
+		return .Some(.Tar)
+	}
+	.None
+}
+
+/// Auto-detects an archive's format, inspecting magic bytes first and falling back to filename extension.
+pub fun DetectFormat(path: String, data: Slice[U8]) -> acore.ArchiveFormat ! acore.AcornError {
+	if let .Some(fmt) = DetectFormatFromBytes(data) {
+		return .Ok(fmt)
+	}
+	if let .Some(fmt) = DetectFormatFromPath(path) {
+		return .Ok(fmt)
+	}
+	.Err(acore.AcornError.New(.UnsupportedFormat, "unable to detect archive format"))
+}

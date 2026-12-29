@@ -1,0 +1,138 @@
+//! Fail-closed extraction limits and decompression-bomb safeguards.
+
+import acorn.core as acore
+
+/// Default maximum total uncompressed bytes extracted from one archive (256 MiB).
+pub const DEFAULT_MAX_TOTAL_BYTES: I64 = 268_435_456
+
+/// Default maximum number of entries extracted from one archive.
+pub const DEFAULT_MAX_FILES: I64 = 100_000
+
+/// Default maximum uncompressed size of any single file entry (256 MiB).
+pub const DEFAULT_MAX_ENTRY_BYTES: I64 = 268_435_456
+
+/// Default maximum allowed expansion ratio (`uncompressed / compressed`).
+pub const DEFAULT_MAX_EXPANSION_RATIO: I64 = 100
+
+/// Default maximum normalized archive path byte length.
+pub const DEFAULT_MAX_PATH_LEN: I64 = 4_096
+
+/// Default maximum uncompressed size of any single decompressed chunk (32 MiB).
+pub const DEFAULT_MAX_CHUNK_BYTES: I64 = 33_554_432
+
+/// Baseline threshold below which tiny chunks are exempt from ratio checks.
+const RATIO_MIN_UNCOMPRESSED_BYTES: I64 = 4_096
+
+/// Configurable fail-closed limits applied to every extraction, listing, and verification pass.
+pub struct ExtractLimits {
+	pub maxTotalBytes: I64 = DEFAULT_MAX_TOTAL_BYTES
+	pub maxFiles: I64 = DEFAULT_MAX_FILES
+	pub maxEntryBytes: I64 = DEFAULT_MAX_ENTRY_BYTES
+	pub maxExpansionRatio: I64 = DEFAULT_MAX_EXPANSION_RATIO
+	pub maxPathLen: I64 = DEFAULT_MAX_PATH_LEN
+	pub maxChunkBytes: I64 = DEFAULT_MAX_CHUNK_BYTES
+	pub allowSymlinks: Bool = false
+	pub allowHardlinks: Bool = false
+}
+
+def ExtractLimits {
+	/// Balanced secure defaults (256 MiB total, 100k files, 100x expansion ratio, symlinks denied).
+	pub fun Default() -> ExtractLimits {
+		ExtractLimits{}
+	}
+
+	/// Tightened limits for untrusted public uploads (32 MiB total, 2k files, 32x expansion ratio).
+	pub fun Strict() -> ExtractLimits {
+		ExtractLimits{
+			maxTotalBytes: 33_554_432
+			maxFiles: 2_000
+			maxEntryBytes: 16_777_216
+			maxExpansionRatio: 32
+			maxPathLen: 512
+			maxChunkBytes: 8_388_608
+			allowSymlinks: false
+			allowHardlinks: false
+		}
+	}
+
+	/// Validates that all configured limits are positive and well-formed.
+	pub fun Validate(self) -> Unit ! acore.AcornError {
+		if self.maxTotalBytes <= 0 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "maxTotalBytes must be positive"))
+		}
+		if self.maxFiles <= 0 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "maxFiles must be positive"))
+		}
+		if self.maxEntryBytes <= 0 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "maxEntryBytes must be positive"))
+		}
+		if self.maxExpansionRatio < 0 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "maxExpansionRatio cannot be negative"))
+		}
+		if self.maxPathLen <= 0 || self.maxPathLen > 65_536 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "maxPathLen must be in 1..65536"))
+		}
+		if self.maxChunkBytes <= 0 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "maxChunkBytes must be positive"))
+		}
+		.Ok(.())
+	}
+
+	/// Fails closed with `LimitExceeded` if `uncompressedBytes` violates the expansion ratio cap.
+	pub fun CheckExpansionRatio(self, compressedBytes: I64, uncompressedBytes: I64) -> Unit ! acore.AcornError {
+		if self.maxExpansionRatio <= 0 || uncompressedBytes <= RATIO_MIN_UNCOMPRESSED_BYTES {
+			return .Ok(.())
+		}
+		let denom = if compressedBytes <= 0 {
+			1
+		} else {
+			compressedBytes
+		}
+		// Avoid signed overflow in `denom * self.maxExpansionRatio`.
+		if uncompressedBytes / denom > self.maxExpansionRatio {
+			return .Err(acore.AcornError.New(.LimitExceeded, "decompression expansion ratio exceeded safety limit"))
+		}
+		if uncompressedBytes / denom == self.maxExpansionRatio && uncompressedBytes % denom != 0 {
+			return .Err(acore.AcornError.New(.LimitExceeded, "decompression expansion ratio exceeded safety limit"))
+		}
+		.Ok(.())
+	}
+
+	/// Checks file-count, single-entry size, and cumulative total byte budget without overflow.
+	pub fun CheckEntryBudget(self, filesSoFar: I64, totalSoFar: I64, entryBytes: I64) -> I64 ! acore.AcornError {
+		if filesSoFar >= self.maxFiles {
+			return .Err(acore.AcornError.New(.LimitExceeded, "archive entry count exceeds maxFiles limit"))
+		}
+		if entryBytes < 0 || entryBytes > self.maxEntryBytes {
+			return .Err(acore.AcornError.New(.LimitExceeded, "archive entry size exceeds maxEntryBytes limit"))
+		}
+		if entryBytes > self.maxTotalBytes - totalSoFar {
+			return .Err(acore.AcornError.New(.LimitExceeded, "total extracted bytes exceed maxTotalBytes limit"))
+		}
+		.Ok(totalSoFar + entryBytes)
+	}
+}
+
+/// Options for verifying, listing, and extracting archives.
+pub struct ExtractOptions {
+	pub password: ?String = .None
+	pub limits: ExtractLimits = ExtractLimits.Default()
+	pub threads: I64 = 0
+	pub overwrite: Bool = false
+}
+
+def ExtractOptions {
+	/// Returns default fail-closed extraction options.
+	pub fun Default() -> ExtractOptions {
+		ExtractOptions{}
+	}
+
+	/// Validates extraction options and security limits.
+	pub fun Validate(self) -> Unit ! acore.AcornError {
+		try self.limits.Validate()
+		if self.threads < 0 || self.threads > 256 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "threads must be in 0..256"))
+		}
+		.Ok(.())
+	}
+}

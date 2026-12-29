@@ -1,0 +1,313 @@
+//! Reed-Solomon self-healing Recovery Record encoder, health checker, and reconstructor
+//! built on Pure-Lin `erasure` (`GF(2^8)` Cauchy RS) and `blake3` per-block digests.
+
+import acorn.core as acore
+import blake3
+import erasure
+
+fun ChooseShardGeometry(protectedLen: I64, recoveryPercent: I64) -> struct(I64, I64, I64) ! acore.AcornError {
+	if protectedLen <= 0 {
+		return .Err(acore.AcornError.New(.InvalidArgument, "cannot build recovery record for empty payload"))
+	}
+	if recoveryPercent < 1 || recoveryPercent > 50 {
+		return .Err(acore.AcornError.New(.InvalidArgument, "recoveryPercent must be in 1..50"))
+	}
+	let k: I64 = if protectedLen >= 65_536 {
+		80
+	} else if protectedLen >= 4_096 {
+		40
+	} else {
+		20
+	}
+	var m = (k * recoveryPercent + 99) / 100
+	if recoveryPercent >= 2 && m < 2 {
+		m = 2
+	}
+	if m < 1 {
+		m = 1
+	}
+	if k + m > erasure.RS_MAX_TOTAL_SHARDS {
+		m = erasure.RS_MAX_TOTAL_SHARDS - k
+	}
+	let shardLen = (protectedLen + k - 1) / k
+	.Ok(.(k, m, shardLen))
+}
+
+fun ExtractDataShardPadded(archiveBytes: Slice[U8], protectedLen: I64, shardIdx: I64, shardLen: I64) -> List[U8] {
+	let shard = List[U8].WithCapacity(shardLen)
+	let start = shardIdx * shardLen
+	var copyLen: I64 = 0
+	if start < protectedLen && start < archiveBytes.Len() {
+		let maxAvail = if protectedLen < archiveBytes.Len() {
+			protectedLen
+		} else {
+			archiveBytes.Len()
+		}
+		let rem = maxAvail - start
+		copyLen = if rem < shardLen { rem } else { shardLen }
+		shard.AppendSlice(archiveBytes[start..start + copyLen])
+	}
+	var pad = copyLen
+	for pad < shardLen {
+		shard.Push(0u8)
+		pad += 1
+	}
+	shard
+}
+
+/// Encodes a Reed-Solomon recovery section protecting `protectedPayload` (`[Header..Manifest]`).
+/// Returns `(sectionBytes, dataShards, parityShards)`.
+pub fun EncodeRecoveryRecord(
+	protectedPayload: Slice[U8],
+	manifestOffset: I64,
+	manifestLen: I64,
+	archiveFlags: U32,
+	recoveryPercent: I64,
+) -> struct(List[U8], I64, I64) ! acore.AcornError {
+	let geom = try ChooseShardGeometry(protectedPayload.Len(), recoveryPercent)
+	let k = geom.0
+	let m = geom.1
+	let shardLen = geom.2
+	let encoder = match erasure.RsEncoder.New(k, m) {
+		.Ok(e) => e
+		.Err(err) => return .Err(acore.AcornError.New(.CryptoError, "RS encoder init failed: " + err.ToString()))
+	}
+
+	let bufs: List[List[U8]] = List[List[U8]].WithCapacity(k + m)
+	var i: I64 = 0
+	for i < k {
+		bufs.Push(ExtractDataShardPadded(protectedPayload, protectedPayload.Len(), i, shardLen))
+		i += 1
+	}
+	i = 0
+	for i < m {
+		let pShard = List[U8].WithCapacity(shardLen)
+		var z: I64 = 0
+		for z < shardLen {
+			pShard.Push(0u8)
+			z += 1
+		}
+		bufs.Push(pShard)
+		i += 1
+	}
+
+	let slices: List[Slice[U8]] = List[Slice[U8]].WithCapacity(k + m)
+	for b in bufs {
+		slices.Push(b.AsSlice())
+	}
+	match encoder.Encode(slices.AsSlice()) {
+		.Ok(_) => {}
+		.Err(err) => return .Err(acore.AcornError.New(.CryptoError, "RS parity encode failed: " + err.ToString()))
+	}
+
+	let shardHashes = List[Array[U8, 32]].WithCapacity(k + m)
+	for b in bufs {
+		shardHashes.Push(blake3.Hash(b.AsSlice()))
+	}
+	let rootHash = blake3.Hash(protectedPayload)
+	let meta = RecoveryMeta{
+		protectedLen: protectedPayload.Len()
+		manifestOffset: manifestOffset
+		manifestLen: manifestLen
+		archiveFlags: archiveFlags
+		recoveryPercent: recoveryPercent
+		dataShards: k
+		parityShards: m
+		shardLen: shardLen
+		protectedRootBlake3: rootHash
+		shardHashes: shardHashes
+	}
+
+	let parityOnly: List[List[U8]] = List[List[U8]].WithCapacity(m)
+	i = 0
+	for i < m {
+		parityOnly.Push(bufs[k + i])
+		i += 1
+	}
+	let section = AssembleSection(meta, parityOnly)
+	.Ok(.(section, k, m))
+}
+
+/// Checks every data and parity block against its BLAKE3 digest and reports exact damage & repairability.
+pub fun CheckRecoveryHealth(
+	archiveBytes: Slice[U8],
+	hintOffset: I64,
+	hintLen: I64,
+) -> RecoveryHealth ! acore.AcornError {
+	let loc = try LocateRecoverySection(archiveBytes, hintOffset, hintLen)
+	let secOff = loc.0
+	let secLen = loc.1
+	let parsed = try ParseRecoverySection(archiveBytes[secOff..secOff + secLen])
+	let meta = parsed.0
+	let parityAbsOff = secOff + parsed.1
+
+	let k = meta.dataShards
+	let m = meta.parityShards
+	let shardLen = meta.shardLen
+	var badData: I64 = 0
+	var badParity: I64 = 0
+
+	var i: I64 = 0
+	for i < k {
+		let shard = ExtractDataShardPadded(archiveBytes, meta.protectedLen, i, shardLen)
+		if !EqualArray32(blake3.Hash(shard.AsSlice()), meta.shardHashes[i]) {
+			badData += 1
+		}
+		i += 1
+	}
+	i = 0
+	for i < m {
+		let pStart = parityAbsOff + i * shardLen
+		let pEnd = pStart + shardLen
+		if pEnd > archiveBytes.Len() ||
+				!EqualArray32(blake3.Hash(archiveBytes[pStart..pEnd]), meta.shardHashes[k + i]) {
+			badParity += 1
+		}
+		i += 1
+	}
+
+	let rootMatches = meta.protectedLen <= archiveBytes.Len() &&
+		EqualArray32(blake3.Hash(archiveBytes[0..meta.protectedLen]), meta.protectedRootBlake3)
+	let presentCount = k + m - (badData + badParity)
+	.Ok(RecoveryHealth{
+		meta: meta
+		totalBlocks: k + m
+		corruptedDataBlocks: badData
+		corruptedParityBlocks: badParity
+		repairable: presentCount >= k
+		rootMatches: rootMatches
+	})
+}
+
+/// Repairs bit-rot, corrupted sectors, or lost blocks in an `.acorn` archive using
+/// Cauchy Reed-Solomon (`GF(2^8)`) reconstruction and verifies 100% BLAKE3 root equality.
+pub fun RepairArchivePayload(
+	archiveBytes: Slice[U8],
+	hintOffset: I64,
+	hintLen: I64,
+) -> RepairedPayload ! acore.AcornError {
+	let loc = try LocateRecoverySection(archiveBytes, hintOffset, hintLen)
+	let secOff = loc.0
+	let secLen = loc.1
+	let parsed = try ParseRecoverySection(archiveBytes[secOff..secOff + secLen])
+	let meta = parsed.0
+	let parityAbsOff = secOff + parsed.1
+
+	let k = meta.dataShards
+	let m = meta.parityShards
+	let shardLen = meta.shardLen
+	let total = k + m
+
+	let bufs: List[List[U8]] = List[List[U8]].WithCapacity(total)
+	let present: List[Bool] = List[Bool].WithCapacity(total)
+	var badData: I64 = 0
+	var badParity: I64 = 0
+	var presentCount: I64 = 0
+
+	var i: I64 = 0
+	for i < k {
+		let shard = ExtractDataShardPadded(archiveBytes, meta.protectedLen, i, shardLen)
+		let ok = EqualArray32(blake3.Hash(shard.AsSlice()), meta.shardHashes[i])
+		present.Push(ok)
+		if ok {
+			presentCount += 1
+		} else {
+			badData += 1
+		}
+		bufs.Push(shard)
+		i += 1
+	}
+
+	i = 0
+	for i < m {
+		let pShard = List[U8].WithCapacity(shardLen)
+		let pStart = parityAbsOff + i * shardLen
+		let pEnd = pStart + shardLen
+		var ok = false
+		if pEnd <= archiveBytes.Len() {
+			pShard.AppendSlice(archiveBytes[pStart..pEnd])
+			ok = EqualArray32(blake3.Hash(pShard.AsSlice()), meta.shardHashes[k + i])
+		} else {
+			var z: I64 = 0
+			for z < shardLen {
+				pShard.Push(0u8)
+				z += 1
+			}
+		}
+		present.Push(ok)
+		if ok {
+			presentCount += 1
+		} else {
+			badParity += 1
+		}
+		bufs.Push(pShard)
+		i += 1
+	}
+
+	if presentCount < k {
+		return .Err(acore.AcornError.New(
+			.RecoveryUnrepairable,
+			"corruption exceeds Reed-Solomon parity budget (${badData + badParity} damaged blocks > ${m} parity blocks)",
+		))
+	}
+
+	if badData > 0 || badParity > 0 {
+		let encoder = match erasure.RsEncoder.New(k, m) {
+			.Ok(e) => e
+			.Err(err) => return .Err(acore.AcornError.New(.RecoveryUnrepairable, "RS decoder init failed: " + err.ToString()))
+		}
+		let slices: List[Slice[U8]] = List[Slice[U8]].WithCapacity(total)
+		for b in bufs {
+			slices.Push(b.AsSlice())
+		}
+		match encoder.Reconstruct(slices.AsSlice(), present.AsSlice()) {
+			.Ok(_) => {}
+			.Err(err) => return .Err(acore.AcornError.New(.RecoveryUnrepairable, "RS reconstruction failed: " + err.ToString()))
+		}
+	}
+
+	let healedPayload = List[U8].WithCapacity(meta.protectedLen)
+	i = 0
+	for i < k {
+		let remaining = meta.protectedLen - healedPayload.Len()
+		if remaining <= 0 {
+			break
+		}
+		let take = if remaining < shardLen {
+			remaining
+		} else {
+			shardLen
+		}
+		healedPayload.AppendSlice(bufs[i].AsSlice()[0..take])
+		i += 1
+	}
+	let actualRoot = blake3.Hash(healedPayload.AsSlice())
+	if !EqualArray32(actualRoot, meta.protectedRootBlake3) {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "reconstructed payload failed BLAKE3 root verification"))
+	}
+
+	let parityOnly: List[List[U8]] = List[List[U8]].WithCapacity(m)
+	i = 0
+	for i < m {
+		if !EqualArray32(blake3.Hash(bufs[k + i].AsSlice()), meta.shardHashes[k + i]) {
+			return .Err(acore.AcornError.New(.IntegrityMismatch, "reconstructed parity block failed BLAKE3 verification"))
+		}
+		parityOnly.Push(bufs[k + i])
+		i += 1
+	}
+	let cleanSection = AssembleSection(meta, parityOnly)
+
+	.Ok(RepairedPayload{
+		protectedPayload: healedPayload
+		recoverySection: cleanSection
+		manifestOffset: meta.manifestOffset
+		manifestLen: meta.manifestLen
+		archiveFlags: meta.archiveFlags
+		totalBlocks: total
+		corruptedDataBlocks: badData
+		corruptedParityBlocks: badParity
+		healedBlocks: badData + badParity
+		alreadyHealthy: badData == 0 && badParity == 0
+		rootBlake3: actualRoot
+	})
+}

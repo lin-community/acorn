@@ -1,0 +1,142 @@
+//! ACRN v1 archive verification and Reed-Solomon self-healing repair entry points.
+
+import acorn.core as acore
+import acorn.recovery as arecovery
+import acorn.security as asec
+import blake3
+import bytes
+
+/// Verifies an `.acorn` archive end-to-end, including BLAKE3 root/chunk hashes, AEAD tags,
+/// and block-level Reed-Solomon recovery health diagnostics when corruption is present.
+pub fun VerifyAcorn(archiveBytes: Slice[U8], opts: asec.ExtractOptions) -> acore.VerifyReport ! acore.AcornError {
+	try opts.Validate()
+
+	// Check recovery record health first (works even when Header or Footer suffered bit-rot).
+	var recPresent = false
+	var badData: I64 = 0
+	var badParity: I64 = 0
+	var repairable = false
+	var hintOff: I64 = 0
+	var hintLen: I64 = 0
+	if let .Ok(ftr) = DecodeFooter(archiveBytes) {
+		hintOff = ftr.recoveryOffset as I64
+		hintLen = ftr.recoveryLen as I64
+	}
+	if let .Ok(health) = arecovery.CheckRecoveryHealth(archiveBytes, hintOff, hintLen) {
+		recPresent = true
+		badData = health.corruptedDataBlocks
+		badParity = health.corruptedParityBlocks
+		repairable = health.repairable
+	}
+
+	let env = match ParseEnvelope(archiveBytes) {
+		.Ok(e) => e
+		.Err(err) => {
+			if recPresent {
+				return .Ok(acore.VerifyReport{
+					format: .Acorn
+					valid: false
+					entriesChecked: 0
+					chunksVerified: 0
+					totalUncompressed: 0
+					rootHashVerified: false
+					recoveryPresent: true
+					corruptedDataBlocks: badData
+					corruptedParityBlocks: badParity
+					repairable: repairable
+					detail: err.ToString()
+				})
+			}
+			return .Err(err)
+		}
+	}
+
+	if !env.rootMatches || badData > 0 || badParity > 0 {
+		return .Ok(acore.VerifyReport{
+			format: .Acorn
+			valid: false
+			entriesChecked: 0
+			chunksVerified: 0
+			totalUncompressed: 0
+			rootHashVerified: env.rootMatches
+			recoveryPresent: recPresent
+			corruptedDataBlocks: badData
+			corruptedParityBlocks: badParity
+			repairable: repairable
+			detail: if !env.rootMatches {
+				"archive root BLAKE3 mismatch"
+			} else {
+				"recovery parity block corruption detected"
+			}
+		})
+	}
+
+	let entries = try ExtractAcorn(archiveBytes, opts)
+	var totalBytes: I64 = 0
+	for e in entries {
+		totalBytes += e.data.Len()
+	}
+	.Ok(acore.VerifyReport{
+		format: .Acorn
+		valid: true
+		entriesChecked: entries.Len()
+		chunksVerified: env.header.chunkCount as I64
+		totalUncompressed: totalBytes
+		rootHashVerified: true
+		recoveryPresent: recPresent
+		corruptedDataBlocks: 0
+		corruptedParityBlocks: 0
+		repairable: recPresent
+		detail: "all BLAKE3 integrity and authentication checks passed"
+	})
+}
+
+/// Repairs a damaged `.acorn` archive byte-for-byte using its embedded Reed-Solomon recovery record.
+/// Returns `(healedArchiveBytes, RepairReport)` verified against the 256-bit BLAKE3 archive root.
+pub fun RepairAcorn(archiveBytes: Slice[U8]) -> struct(List[U8], acore.RepairReport) ! acore.AcornError {
+	var hintOff: I64 = 0
+	var hintLen: I64 = 0
+	var footerHealthy = false
+	if let .Ok(ftr) = DecodeFooter(archiveBytes) {
+		hintOff = ftr.recoveryOffset as I64
+		hintLen = ftr.recoveryLen as I64
+		let protLen = (ftr.manifestOffset + ftr.manifestLen) as I64
+		if protLen > 0 && protLen <= archiveBytes.Len() &&
+				EqualDigest32(blake3.Hash(archiveBytes[0..protLen]), ftr.archiveRootBlake3) {
+			footerHealthy = true
+		}
+	}
+
+	let rep = try arecovery.RepairArchivePayload(archiveBytes, hintOff, hintLen)
+	let recOff = rep.protectedPayload.Len() as U64
+	let recLen = rep.recoverySection.Len() as U64
+	let cleanFooter = EncodeFooter(AcornFooter{
+		manifestOffset: rep.manifestOffset as U64
+		manifestLen: rep.manifestLen as U64
+		recoveryOffset: recOff
+		recoveryLen: recLen
+		archiveRootBlake3: rep.rootBlake3
+		flags: rep.archiveFlags
+	})
+
+	let out = List[U8].WithCapacity(rep.protectedPayload.Len() + rep.recoverySection.Len() + FOOTER_LEN)
+	out.AppendSlice(rep.protectedPayload.AsSlice())
+	out.AppendSlice(rep.recoverySection.AsSlice())
+	out.AppendSlice(cleanFooter.AsSlice())
+
+	let alreadyHealthy = rep.alreadyHealthy && footerHealthy && out.Len() == archiveBytes.Len()
+	let report = acore.RepairReport{
+		repaired: !alreadyHealthy
+		alreadyHealthy: alreadyHealthy
+		totalBlocks: rep.totalBlocks
+		corruptedDataBlocks: rep.corruptedDataBlocks
+		corruptedParityBlocks: rep.corruptedParityBlocks
+		healedBlocks: if !alreadyHealthy && rep.healedBlocks == 0 {
+			1
+		} else {
+			rep.healedBlocks
+		}
+		rootBlake3Hex: bytes.HexEncodeSlice(rep.rootBlake3.AsSlice())
+	}
+	.Ok(.(out, report))
+}

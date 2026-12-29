@@ -1,0 +1,440 @@
+//! Core domain types, codecs, archive metadata, KDF presets, and report structures for `acorn`.
+
+import bytes
+
+/// Semantic version of the `acorn` package and CLI.
+pub const VERSION: String = "0.1.0"
+
+/// ACRN container format major version (`ACRN\x01\x00`).
+pub const FORMAT_VERSION_MAJOR: U8 = 1u8
+
+/// ACRN container format minor version (`ACRN\x01\x00`).
+pub const FORMAT_VERSION_MINOR: U8 = 0u8
+
+/// Default chunk size for chunked `.acorn` archives (256 KiB).
+pub const DEFAULT_CHUNK_SIZE: I64 = 262_144
+
+/// Default solid block size for `--solid` `.acorn` archives (4 MiB).
+pub const DEFAULT_SOLID_BLOCK_SIZE: I64 = 4_194_304
+
+/// Minimum allowed chunk size (4 KiB).
+pub const MIN_CHUNK_SIZE: I64 = 4_096
+
+/// Maximum allowed chunk size (16 MiB).
+pub const MAX_CHUNK_SIZE: I64 = 16_777_216
+
+/// Maximum Argon2id memory accepted when opening an archive (256 MiB) to block KDF DoS.
+pub const MAX_KDF_MEMORY_KIB: U32 = 262_144u32
+
+/// Maximum Argon2id iterations accepted when opening an archive.
+pub const MAX_KDF_ITERATIONS: U32 = 16u32
+
+/// Maximum Argon2id parallelism accepted when opening an archive.
+pub const MAX_KDF_PARALLELISM: U32 = 16u32
+
+/// Pluggable compression codec supported by ACRN v1 containers.
+pub enum Codec {
+	Store
+	Zstd
+	Lz4
+	Brotli
+	Gzip
+}
+
+def Codec: Eq, ToString {
+	pub fun Eq(self, other: Codec) -> Bool {
+		self.Id() == other.Id()
+	}
+
+	pub fun ToString(self) -> String {
+		self.Name()
+	}
+}
+
+def Codec {
+	/// Returns the wire format identifier byte for this codec.
+	pub fun Id(self) -> U8 {
+		match self {
+			.Store => 0u8
+			.Zstd => 1u8
+			.Lz4 => 2u8
+			.Brotli => 3u8
+			.Gzip => 4u8
+		}
+	}
+
+	/// Decodes a wire format codec identifier byte.
+	pub fun FromId(id: U8) -> Codec ! AcornError {
+		if id == 0u8 {
+			return .Ok(.Store)
+		}
+		if id == 1u8 {
+			return .Ok(.Zstd)
+		}
+		if id == 2u8 {
+			return .Ok(.Lz4)
+		}
+		if id == 3u8 {
+			return .Ok(.Brotli)
+		}
+		if id == 4u8 {
+			return .Ok(.Gzip)
+		}
+		.Err(AcornError.New(.UnsupportedCodec, "unknown ACRN codec identifier"))
+	}
+
+	/// Returns the canonical lowercase CLI/API name of this codec.
+	pub fun Name(self) -> String {
+		match self {
+			.Store => "store"
+			.Zstd => "zstd"
+			.Lz4 => "lz4"
+			.Brotli => "brotli"
+			.Gzip => "gzip"
+		}
+	}
+
+	/// Parses a case-insensitive codec name (`store`, `zstd`, `lz4`, `brotli`/`br`, `gzip`/`gz`).
+	pub fun Parse(name: String) -> Codec ! AcornError {
+		let low = bytes.AsciiLower(name)
+		if low == "store" || low == "none" || low == "raw" {
+			return .Ok(.Store)
+		}
+		if low == "zstd" || low == "zst" {
+			return .Ok(.Zstd)
+		}
+		if low == "lz4" {
+			return .Ok(.Lz4)
+		}
+		if low == "brotli" || low == "br" {
+			return .Ok(.Brotli)
+		}
+		if low == "gzip" || low == "gz" {
+			return .Ok(.Gzip)
+		}
+		.Err(AcornError.New(.UnsupportedCodec, "unsupported codec: " + name))
+	}
+}
+
+/// Supported archive container formats for unified auto-detection and compatibility.
+pub enum ArchiveFormat {
+	Acorn
+	Zip
+	Tar
+	TarGz
+	TarZst
+	TarLz4
+	TarBr
+}
+
+def ArchiveFormat: Eq, ToString {
+	pub fun Eq(self, other: ArchiveFormat) -> Bool {
+		self.Name() == other.Name()
+	}
+
+	pub fun ToString(self) -> String {
+		self.Name()
+	}
+}
+
+def ArchiveFormat {
+	/// Returns the canonical lowercase format identifier.
+	pub fun Name(self) -> String {
+		match self {
+			.Acorn => "acorn"
+			.Zip => "zip"
+			.Tar => "tar"
+			.TarGz => "tar.gz"
+			.TarZst => "tar.zst"
+			.TarLz4 => "tar.lz4"
+			.TarBr => "tar.br"
+		}
+	}
+
+	/// Returns the canonical file extension (including leading dot).
+	pub fun Extension(self) -> String {
+		"." + self.Name()
+	}
+}
+
+/// Kind of an archive entry.
+pub enum EntryKind {
+	File
+	Directory
+	Symlink
+}
+
+def EntryKind: Eq, ToString {
+	pub fun Eq(self, other: EntryKind) -> Bool {
+		self.Id() == other.Id()
+	}
+
+	pub fun ToString(self) -> String {
+		match self {
+			.File => "file"
+			.Directory => "dir"
+			.Symlink => "symlink"
+		}
+	}
+}
+
+def EntryKind {
+	/// Returns the wire format identifier byte for this entry kind.
+	pub fun Id(self) -> U8 {
+		match self {
+			.File => 0u8
+			.Directory => 1u8
+			.Symlink => 2u8
+		}
+	}
+
+	/// Decodes an entry kind from a wire format byte.
+	pub fun FromId(id: U8) -> EntryKind ! AcornError {
+		if id == 0u8 {
+			return .Ok(.File)
+		}
+		if id == 1u8 {
+			return .Ok(.Directory)
+		}
+		if id == 2u8 {
+			return .Ok(.Symlink)
+		}
+		.Err(AcornError.New(.InvalidFormat, "unknown ACRN entry kind"))
+	}
+}
+
+/// A single in-memory entry to pack into or extracted from an archive.
+pub struct ArchiveEntry {
+	pub path: String
+	pub kind: EntryKind = .File
+	pub mode: U32 = 0o644u32
+	pub mtimeUnix: I64 = 0
+	pub linkTarget: String = ""
+	pub data: List[U8] = []
+}
+
+def ArchiveEntry {
+	/// Creates a regular file entry from raw bytes (default POSIX mode `0644`).
+	pub fun File(path: String, data: List[U8]) -> ArchiveEntry {
+		let copy = List[U8].WithCapacity(data.Len())
+		if data.Len() > 0 {
+			copy.AppendSlice(data.AsSlice())
+		}
+		ArchiveEntry{
+			path: path
+			kind: .File
+			mode: 0o644u32
+			mtimeUnix: 0
+			linkTarget: ""
+			data: copy
+		}
+	}
+
+	/// Creates a regular file entry from UTF-8 text.
+	pub fun Text(path: String, content: String) -> ArchiveEntry {
+		let buf = List[U8].WithCapacity(content.Len())
+		if content.Len() > 0 {
+			buf.AppendSlice(content.Bytes())
+		}
+		ArchiveEntry{
+			path: path
+			kind: .File
+			mode: 0o644u32
+			mtimeUnix: 0
+			linkTarget: ""
+			data: buf
+		}
+	}
+
+	/// Creates a directory entry (default POSIX mode `0755`).
+	pub fun Dir(path: String) -> ArchiveEntry {
+		ArchiveEntry{
+			path: path
+			kind: .Directory
+			mode: 0o755u32
+			mtimeUnix: 0
+			linkTarget: ""
+			data: []
+		}
+	}
+
+	/// Creates a symbolic link entry pointing to `target`.
+	pub fun Symlink(path: String, target: String) -> ArchiveEntry {
+		ArchiveEntry{
+			path: path
+			kind: .Symlink
+			mode: 0o777u32
+			mtimeUnix: 0
+			linkTarget: target
+			data: []
+		}
+	}
+
+	/// Returns the entry's uncompressed byte size.
+	pub fun Size(self) -> I64 {
+		self.data.Len()
+	}
+
+	/// Decodes the entry's byte payload as a UTF-8 string.
+	pub fun TextContent(self) -> String {
+		if self.data.Len() == 0 {
+			return ""
+		}
+		String.FromBytes(self.data.AsSlice())
+	}
+}
+
+/// Lightweight metadata for a single entry returned by archive listing.
+pub struct EntryMeta {
+	pub path: String
+	pub kind: EntryKind
+	pub mode: U32
+	pub mtimeUnix: I64
+	pub size: I64
+	pub compressedSize: I64
+	pub linkTarget: String
+	pub blake3Hex: String
+	pub isSolid: Bool
+}
+
+/// Argon2id key derivation parameters embedded in encrypted `.acorn` headers.
+pub struct KdfParams {
+	pub memoryKiB: U32 = 19456u32
+	pub iterations: U32 = 2u32
+	pub parallelism: U32 = 1u32
+}
+
+def KdfParams {
+	/// OWASP-recommended interactive Argon2id baseline (`19 MiB`, `t = 2`, `p = 1`).
+	pub fun Standard() -> KdfParams {
+		KdfParams{ memoryKiB: 19456u32; iterations: 2u32; parallelism: 1u32 }
+	}
+
+	/// High-security archival Argon2id profile (`64 MiB`, `t = 3`, `p = 1`).
+	pub fun High() -> KdfParams {
+		KdfParams{ memoryKiB: 65536u32; iterations: 3u32; parallelism: 1u32 }
+	}
+
+	/// Low-cost Argon2id profile (`1 MiB`, `t = 1`, `p = 1`) for unit tests and fast microbenchmarks.
+	pub fun Fast() -> KdfParams {
+		KdfParams{ memoryKiB: 1024u32; iterations: 1u32; parallelism: 1u32 }
+	}
+
+	/// Validates KDF parameters before encrypting or decrypting (blocks DoS values).
+	pub fun Validate(self) -> Unit ! AcornError {
+		if self.parallelism < 1u32 || self.parallelism > MAX_KDF_PARALLELISM {
+			return .Err(AcornError.New(.InvalidArgument, "KDF parallelism out of safe bounds (1..16)"))
+		}
+		if self.iterations < 1u32 || self.iterations > MAX_KDF_ITERATIONS {
+			return .Err(AcornError.New(.InvalidArgument, "KDF iterations out of safe bounds (1..16)"))
+		}
+		if self.memoryKiB < 8u32 * self.parallelism || self.memoryKiB > MAX_KDF_MEMORY_KIB {
+			return .Err(AcornError.New(.InvalidArgument, "KDF memoryKiB out of safe bounds"))
+		}
+		.Ok(.())
+	}
+}
+
+/// Configuration for packing `.acorn` and compatibility archives.
+pub struct PackOptions {
+	pub codec: Codec = .Zstd
+	pub level: I64 = 3
+	pub solid: Bool = false
+	pub chunkSize: I64 = DEFAULT_CHUNK_SIZE
+	pub solidBlockSize: I64 = DEFAULT_SOLID_BLOCK_SIZE
+	pub recoveryPercent: I64 = 0
+	pub password: ?String = .None
+	pub hideNames: Bool = false
+	pub kdf: KdfParams = KdfParams.Standard()
+	pub threads: I64 = 0
+}
+
+def PackOptions {
+	/// Returns balanced defaults (Zstd level 3, 256 KiB chunks, auto multi-core threads).
+	pub fun Default() -> PackOptions {
+		PackOptions{}
+	}
+
+	/// Validates pack options before creating an archive.
+	pub fun Validate(self) -> Unit ! AcornError {
+		if self.level < 1 || self.level > 9 {
+			return .Err(AcornError.New(.InvalidArgument, "compression level must be in 1..9"))
+		}
+		if self.chunkSize < MIN_CHUNK_SIZE || self.chunkSize > MAX_CHUNK_SIZE {
+			return .Err(AcornError.New(.InvalidArgument, "chunkSize must be in 4 KiB..16 MiB"))
+		}
+		if self.solidBlockSize < MIN_CHUNK_SIZE || self.solidBlockSize > 67_108_864 {
+			return .Err(AcornError.New(.InvalidArgument, "solidBlockSize must be in 4 KiB..64 MiB"))
+		}
+		if self.recoveryPercent < 0 || self.recoveryPercent > 50 {
+			return .Err(AcornError.New(.InvalidArgument, "recoveryPercent must be in 0..50"))
+		}
+		if self.threads < 0 || self.threads > 256 {
+			return .Err(AcornError.New(.InvalidArgument, "threads must be in 0..256"))
+		}
+		if self.hideNames {
+			match self.password {
+				.None => return .Err(AcornError.New(.InvalidArgument, "hideNames requires a password"))
+				.Some(pw) => {
+					if pw.Len() == 0 {
+						return .Err(AcornError.New(.InvalidArgument, "password cannot be empty"))
+					}
+				}
+			}
+		}
+		if let .Some(pw) = self.password {
+			if pw.Len() == 0 {
+				return .Err(AcornError.New(.InvalidArgument, "password cannot be empty"))
+			}
+			try self.kdf.Validate()
+		}
+		.Ok(.())
+	}
+}
+
+/// High-level container metadata returned by `InspectArchive`.
+pub struct ArchiveInfo {
+	pub format: ArchiveFormat
+	pub versionMajor: U8
+	pub versionMinor: U8
+	pub codec: Codec
+	pub solid: Bool
+	pub encrypted: Bool
+	pub hideNames: Bool
+	pub hasRecovery: Bool
+	pub recoveryPercent: I64
+	pub recoveryDataBlocks: I64
+	pub recoveryParityBlocks: I64
+	pub fileCount: I64
+	pub chunkCount: I64
+	pub totalUncompressed: I64
+	pub totalCompressed: I64
+	pub archiveSize: I64
+	pub rootBlake3Hex: String
+}
+
+/// Verification report returned by `VerifyArchive`.
+pub struct VerifyReport {
+	pub format: ArchiveFormat
+	pub valid: Bool
+	pub entriesChecked: I64
+	pub chunksVerified: I64
+	pub totalUncompressed: I64
+	pub rootHashVerified: Bool
+	pub recoveryPresent: Bool
+	pub corruptedDataBlocks: I64
+	pub corruptedParityBlocks: I64
+	pub repairable: Bool
+	pub detail: String
+}
+
+/// Self-healing report returned by `RepairArchive`.
+pub struct RepairReport {
+	pub repaired: Bool
+	pub alreadyHealthy: Bool
+	pub totalBlocks: I64
+	pub corruptedDataBlocks: I64
+	pub corruptedParityBlocks: I64
+	pub healedBlocks: I64
+	pub rootBlake3Hex: String
+}

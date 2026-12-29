@@ -1,0 +1,139 @@
+//! ACRN v1 binary container specification constants and structures.
+//!
+//! Layout:
+//! `[Header 64B] [Chunk Payloads] [Manifest + Auth/Hash] [Optional RS Recovery] [Footer 80B]`
+
+import acorn.core as acore
+
+/// 6-byte versioned container magic (`ACRN\x01\x00`).
+pub const ACRN_MAGIC: Slice[U8] = b"ACRN\x01\x00"
+
+/// 4-byte manifest block magic (`ACRM`).
+pub const MANIFEST_MAGIC: Slice[U8] = b"ACRM"
+
+/// 8-byte archive trailer magic (`ACRNEND\x01`).
+pub const FOOTER_MAGIC: Slice[U8] = b"ACRNEND\x01"
+
+/// Fixed size of the ACRN v1 file header in bytes.
+pub const HEADER_LEN: I64 = 64
+
+/// Fixed size of the ACRN v1 file footer in bytes.
+pub const FOOTER_LEN: I64 = 80
+
+/// Fixed size of each serialized chunk table record inside the manifest.
+pub const CHUNK_META_LEN: I64 = 48
+
+/// Archive feature flag: solid cross-file stream mode (`--solid`).
+pub const FLAG_SOLID: U32 = 1u32 << 0u32
+
+/// Archive feature flag: Argon2id + AES-256-GCM chunk encryption.
+pub const FLAG_ENCRYPTED: U32 = 1u32 << 1u32
+
+/// Archive feature flag: encrypted file-list / manifest (`--hide-names`, implies `FLAG_ENCRYPTED`).
+pub const FLAG_HIDE_NAMES: U32 = 1u32 << 2u32
+
+/// Archive feature flag: embedded Reed-Solomon recovery record (`--recovery`).
+pub const FLAG_HAS_RECOVERY: U32 = 1u32 << 3u32
+
+/// Mask of all recognized v1 header flag bits (unknown bits fail closed).
+pub const KNOWN_FLAGS_MASK: U32 = FLAG_SOLID | FLAG_ENCRYPTED | FLAG_HIDE_NAMES | FLAG_HAS_RECOVERY
+
+/// Fixed 64-byte ACRN v1 header.
+pub struct AcornHeader {
+	pub versionMajor: U8
+	pub versionMinor: U8
+	pub codec: acore.Codec
+	pub level: U8
+	pub flags: U32
+	pub chunkCount: U32
+	pub kdfMemoryKiB: U32
+	pub kdfIterations: U32
+	pub kdfParallelism: U32
+	pub salt: Array[U8, 16]
+	pub nonceSeed: Array[U8, 12]
+	pub chunkRegionLen: U64
+}
+
+def AcornHeader {
+	pub fun IsSolid(self) -> Bool {
+		(self.flags & FLAG_SOLID) != 0u32
+	}
+
+	pub fun IsEncrypted(self) -> Bool {
+		(self.flags & FLAG_ENCRYPTED) != 0u32
+	}
+
+	pub fun HideNames(self) -> Bool {
+		(self.flags & FLAG_HIDE_NAMES) != 0u32
+	}
+
+	pub fun HasRecovery(self) -> Bool {
+		(self.flags & FLAG_HAS_RECOVERY) != 0u32
+	}
+}
+
+/// Chunk table entry stored inside the manifest.
+pub struct ChunkRecord {
+	pub storedOffsetRel: U64
+	pub storedLen: U32
+	pub uncompressedLen: U32
+	pub plainBlake3: Array[U8, 32]
+}
+
+/// Entry descriptor stored inside the manifest.
+pub struct ManifestEntry {
+	pub kind: acore.EntryKind
+	pub path: String
+	pub linkTarget: String
+	pub mode: U32
+	pub mtimeUnix: I64
+	pub uncompressedSize: U64
+	pub firstChunkOrSolidOffset: U64
+	pub chunkCount: U32
+	pub fileBlake3: Array[U8, 32]
+}
+
+/// Decoded ACRN v1 archive manifest.
+pub struct AcornManifest {
+	pub totalUncompressed: U64
+	pub chunkTreeRootBlake3: Array[U8, 32]
+	pub chunks: List[ChunkRecord]
+	pub entries: List[ManifestEntry]
+}
+
+/// Fixed 80-byte ACRN v1 archive footer.
+pub struct AcornFooter {
+	pub manifestOffset: U64
+	pub manifestLen: U64
+	pub recoveryOffset: U64
+	pub recoveryLen: U64
+	pub archiveRootBlake3: Array[U8, 32]
+	pub flags: U32
+}
+
+/// Checks if `buf[off..]` begins with `expected`.
+pub fun BytesMatchAt(buf: Slice[U8], off: I64, expected: Slice[U8]) -> Bool {
+	if off < 0 || off + expected.Len() > buf.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < expected.Len() {
+		if buf[off + i] != expected[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+/// Constant-time equality comparison for two 32-byte digests.
+@NoGC
+pub fun EqualDigest32(a: Array[U8, 32], b: Array[U8, 32]) -> Bool {
+	var diff: U8 = 0u8
+	var i: I64 = 0
+	for i < 32 {
+		diff |= a[i] ^ b[i]
+		i += 1
+	}
+	diff == 0u8
+}

@@ -1,0 +1,293 @@
+//! Real bit-rot & multi-sector corruption self-healing tests for Reed-Solomon Recovery Records.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MakeRecoveryCorpus() -> List[ArchiveEntry] {
+	let big1 = List[U8].WithCapacity(90_000)
+	var state: U64 = 0x123456789ABCDEF0u64
+	var i: I64 = 0
+	for i < 90_000 {
+		state = state ^ (state << 13u64)
+		state = state ^ (state >> 7u64)
+		state = state ^ (state << 17u64)
+		big1.Push((state & 0xFFu64) as U8)
+		i += 1
+	}
+	let big2 = List[U8].WithCapacity(50_000)
+	i = 0
+	for i < 50_000 {
+		state = state ^ (state << 13u64)
+		state = state ^ (state >> 7u64)
+		state = state ^ (state << 17u64)
+		big2.Push((state & 0xFFu64) as U8)
+		i += 1
+	}
+	[
+		ArchiveEntry.File("assets/payload_a.bin", big1),
+		ArchiveEntry.File("assets/payload_b.bin", big2),
+		ArchiveEntry.Text("manifest.txt", "acorn self-healing reed-solomon test\n"),
+	]
+}
+
+fun CloneBytes(src: List[U8]) -> List[U8] {
+	let out = List[U8].WithCapacity(src.Len())
+	out.AppendSlice(src.AsSlice())
+	out
+}
+
+@Test
+fun TestMultiBlockBitRotSelfHealExactByteForByte(t: ^testing.Test) {
+	let entries = MakeRecoveryCorpus()
+	let packed = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		chunkSize: 16_384
+		recoveryPercent: 5
+		threads: 2
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("pack with 5% recovery failed: " + e.ToString())
+			return
+		}
+	}
+
+	let info = match Inspect(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("inspect failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(info.hasRecovery)
+	t.Equal(info.recoveryPercent, 5)
+	t.Assert(info.recoveryParityBlocks >= 3)
+
+	let shardLen = packed.Len() / (info.recoveryDataBlocks + info.recoveryParityBlocks + 2)
+	let corrupted = CloneBytes(packed)
+
+	// Destroy 3 distinct sectors: Header (block 0), middle chunk data, and late data/manifest!
+	var b: I64 = 0
+	for b < 32 {
+		corrupted.Set(b, corrupted[b] ^ 0xFFu8)
+		b += 1
+	}
+	let midOff = shardLen * 15 + 10
+	b = 0
+	for b < 64 {
+		corrupted.Set(midOff + b, corrupted[midOff + b] ^ 0xAAu8)
+		b += 1
+	}
+	let lateOff = shardLen * 40 + 5
+	b = 0
+	for b < 48 {
+		corrupted.Set(lateOff + b, corrupted[lateOff + b] ^ 0x55u8)
+		b += 1
+	}
+
+	// Verify must detect exact corruption and report repairable = true.
+	let badVerify = match Verify(corrupted.AsSlice(), ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Verify on damaged archive with recovery should return VerifyReport, got err: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(!badVerify.valid)
+	t.Assert(badVerify.recoveryPresent)
+	t.Assert(badVerify.corruptedDataBlocks >= 3)
+	t.Assert(badVerify.repairable)
+
+	// Extract must fail closed BEFORE repair.
+	match Extract(corrupted.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("Extract must fail closed on corrupted archive")
+		.Err(_) => {}
+	}
+
+	// Repair heals 100% byte-for-byte!
+	let repRes = match Repair(corrupted.AsSlice()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Repair failed: " + e.ToString())
+			return
+		}
+	}
+	let healed = repRes.0
+	let repReport = repRes.1
+	t.Assert(repReport.repaired)
+	t.Assert(!repReport.alreadyHealthy)
+	t.Assert(repReport.healedBlocks >= 3)
+	t.Equal(repReport.rootBlake3Hex, info.rootBlake3Hex)
+	t.Assert(healed.AsSlice() == packed.AsSlice())
+
+	// Verify + Extract after repair succeed 100%.
+	let okVerify = match Verify(healed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Verify after repair failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(okVerify.valid)
+	t.Assert(okVerify.rootHashVerified)
+	t.Equal(okVerify.corruptedDataBlocks, 0)
+	t.Equal(okVerify.corruptedParityBlocks, 0)
+
+	let extracted = match Extract(healed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Extract after repair failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(extracted.Len(), entries.Len())
+	t.Assert(extracted[0].data.AsSlice() == entries[0].data.AsSlice())
+	t.Assert(extracted[1].data.AsSlice() == entries[1].data.AsSlice())
+	t.Assert(extracted[2].data.AsSlice() == entries[2].data.AsSlice())
+}
+
+@Test
+fun TestRepairSurvivesCorruptedFooterAndPrimaryRecoveryHeader(t: ^testing.Test) {
+	let entries = MakeRecoveryCorpus()
+	let packed = match Pack(entries, PackOptions{ codec: .Lz4; level: 1; recoveryPercent: 10 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("pack failed: " + e.ToString())
+			return
+		}
+	}
+
+	let corrupted = CloneBytes(packed)
+	// Corrupt 2 data blocks + destroy the 80-byte Footer magic completely!
+	let mid = corrupted.Len() / 3
+	corrupted.Set(100, corrupted[100] ^ 0xFFu8)
+	corrupted.Set(mid, corrupted[mid] ^ 0xFFu8)
+	let ftrStart = corrupted.Len() - FOOTER_LEN
+	var i: I64 = 0
+	for i < FOOTER_LEN {
+		corrupted.Set(ftrStart + i, 0xDEu8)
+		i += 1
+	}
+
+	let repRes = match Repair(corrupted.AsSlice()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Repair should heal even when Footer is destroyed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(repRes.1.repaired)
+	t.Assert(repRes.0.AsSlice() == packed.AsSlice())
+}
+
+@Test
+fun TestRepairFailsClosedWhenDamageExceedsParityBudget(t: ^testing.Test) {
+	let entries = MakeRecoveryCorpus()
+	let packed = match Pack(entries, PackOptions{ codec: .Zstd; level: 3; recoveryPercent: 5 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("pack failed: " + e.ToString())
+			return
+		}
+	}
+	let info = match Inspect(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("inspect failed: " + e.ToString())
+			return
+		}
+	}
+	let corrupted = CloneBytes(packed)
+	let stride = packed.Len() / (info.recoveryDataBlocks + info.recoveryParityBlocks + 4)
+	// Corrupt (parityBlocks + 3) distinct data blocks — strictly exceeds RS recovery budget.
+	var j: I64 = 0
+	for j < info.recoveryParityBlocks + 3 {
+		let off = j * stride + 3
+		if off < corrupted.Len() - FOOTER_LEN {
+			corrupted.Set(off, corrupted[off] ^ 0xFFu8)
+		}
+		j += 1
+	}
+
+	let verifyRep = match Verify(corrupted.AsSlice(), ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Verify failed unexpectedly: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(!verifyRep.valid)
+	t.Assert(!verifyRep.repairable)
+
+	match Repair(corrupted.AsSlice()) {
+		.Ok(_) => t.Fail("Repair must fail closed when damage exceeds RS parity budget")
+		.Err(e) => t.Equal(e.kind.ToString(), "RecoveryUnrepairable")
+	}
+}
+
+@Test
+fun TestRepairWithoutRecoveryRecordReturnsRecoveryUnavailable(t: ^testing.Test) {
+	let entries: List[ArchiveEntry] = [ArchiveEntry.Text("hello.txt", "no recovery record here")]
+	let packed = match Pack(entries, PackOptions{ codec: .Zstd; recoveryPercent: 0 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("pack failed: " + e.ToString())
+			return
+		}
+	}
+	match Repair(packed.AsSlice()) {
+		.Ok(_) => t.Fail("Repair must fail when archive has no recovery record")
+		.Err(e) => t.Equal(e.kind.ToString(), "RecoveryUnavailable")
+	}
+}
+
+@Test
+fun TestSolidEncryptedArchiveWithMixedDataAndParityHealing(t: ^testing.Test) {
+	let entries = MakeRecoveryCorpus()
+	let pw = "solid-encrypted-recovery-2026"
+	let packed = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		recoveryPercent: 10
+		password: .Some(pw)
+		hideNames: true
+		kdf: KdfParams.Fast()
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("pack solid encrypted recovery failed: " + e.ToString())
+			return
+		}
+	}
+	let corrupted = CloneBytes(packed)
+	// Corrupt 2 data sectors AND 1 parity sector simultaneously inside the 10% budget.
+	corrupted.Set(128, corrupted[128] ^ 0xFFu8)
+	corrupted.Set(corrupted.Len() / 2, corrupted[corrupted.Len() / 2] ^ 0xFFu8)
+	let parityProbe = corrupted.Len() - FOOTER_LEN - 4_000
+	if parityProbe > 0 {
+		corrupted.Set(parityProbe, corrupted[parityProbe] ^ 0xAAu8)
+	}
+
+	let rep = match Repair(corrupted.AsSlice()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("mixed data+parity repair failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(rep.1.repaired)
+	t.Assert(rep.1.corruptedDataBlocks >= 2)
+	t.Assert(rep.0.AsSlice() == packed.AsSlice())
+
+	let out = match Extract(rep.0.AsSlice(), ExtractOptions{ password: .Some(pw) }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("extract after encrypted repair failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(out.Len(), entries.Len())
+}

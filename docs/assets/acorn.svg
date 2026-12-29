@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <defs>
+    <linearGradient id="acornBg" x1="3" y1="2" x2="37" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#065f46"/>
+      <stop offset="58%" stop-color="#047857"/>
+      <stop offset="100%" stop-color="#78350f"/>
+    </linearGradient>
+    <linearGradient id="acornNut" x1="20" y1="15" x2="20" y2="33" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="acornCap" x1="11" y1="11" x2="29" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef3c7"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="36" height="36" rx="10" fill="url(#acornBg)"/>
+  <path d="M20 7.2c0 2.2 0 3.3 0 4.3" stroke="#d1fae5" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M20 9.6c2.6-2.4 6.5-2.6 8.2-.4-1.7 2.2-5.4 2.4-8.2.4Z" fill="#34d399"/>
+  <path d="M11.6 17.6c0 7.1 3.7 12.6 8.4 14.9 4.7-2.3 8.4-7.8 8.4-14.9H11.6Z" fill="url(#acornNut)"/>
+  <path d="M15.4 20.6c.4 3.5 1.8 6.4 3.6 8.1" stroke="#fffbeb" stroke-opacity="0.55" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M10.4 17.8c0-3.8 4.3-6.6 9.6-6.6s9.6 2.8 9.6 6.6c0 .9-.7 1.6-1.6 1.6H12c-.9 0-1.6-.7-1.6-1.6Z" fill="url(#acornCap)"/>
+  <path d="M13.5 15.2h13M15.5 12.9l2.4 4.8M20 12.2v5.8M24.5 12.9l-2.4 4.8" stroke="#78350f" stroke-opacity="0.45" stroke-width="1.15" stroke-linecap="round"/>
+</svg>

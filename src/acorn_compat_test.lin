@@ -1,0 +1,166 @@
+//! Multi-format compatibility tests across `.acorn`, `.zip`, `.tar`, `.tar.gz`/`.tgz`,
+//! `.tar.zst`, `.tar.lz4`, and `.tar.br`, plus end-to-end filesystem round-trip & repair.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.os
+import std.testing
+
+@Test
+fun TestAllSevenCompatFormatsRoundTrip(t: ^testing.Test) {
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.Dir("project"),
+		ArchiveEntry.Text(
+			"project/hello.txt",
+			"Hello from acorn multi-format compatibility!\n",
+		),
+		ArchiveEntry.Text(
+			"project/nested/config.toml",
+			#"[acorn]\#nversion = "0.1.0"\#n"#,
+		),
+	]
+	let formats: List[ArchiveFormat] = [.Acorn, .Zip, .Tar, .TarGz, .TarZst, .TarLz4, .TarBr]
+	for fmt in formats {
+		let packed = match PackFormat(fmt, entries, PackOptions{ codec: .Zstd; level: 3 }) {
+			.Ok(b) => b
+			.Err(e) => {
+				t.Fail("PackFormat(" + fmt.Name() + ") failed: " + e.ToString())
+				return
+			}
+		}
+
+		// Auto-detect with filename hint (required for magic-less .tar.br, verified for all).
+		let detected = match DetectFormat("bundle" + fmt.Extension(), packed.AsSlice()) {
+			.Ok(f) => f
+			.Err(e) => {
+				t.Fail("DetectFormat failed for " + fmt.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Equal(detected.Name(), fmt.Name())
+
+		// Magic-only auto-detect works for all non-Brotli formats.
+		if fmt != .TarBr {
+			let byMagic = match DetectFormatFromBytes(packed.AsSlice()) {
+				.Some(f) => f
+				.None => {
+					t.Fail("DetectFormatFromBytes returned None for " + fmt.Name())
+					return
+				}
+			}
+			t.Equal(byMagic.Name(), fmt.Name())
+		}
+
+		let listed = match ListFormat(fmt, packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("ListFormat(" + fmt.Name() + ") failed: " + e.ToString())
+				return
+			}
+		}
+		t.Equal(listed.Len(), entries.Len())
+
+		let verified = match VerifyFormat(fmt, packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(r) => r
+			.Err(e) => {
+				t.Fail("VerifyFormat(" + fmt.Name() + ") failed: " + e.ToString())
+				return
+			}
+		}
+		t.Assert(verified.valid)
+
+		let extracted = match ExtractFormat(fmt, packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("ExtractFormat(" + fmt.Name() + ") failed: " + e.ToString())
+				return
+			}
+		}
+		t.Equal(extracted.Len(), entries.Len())
+		t.Equal(extracted[1].TextContent(), entries[1].TextContent())
+		t.Equal(extracted[2].TextContent(), entries[2].TextContent())
+	}
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS)
+@Test
+fun TestFilesystemPackExtractVerifyAndRepair(t: ^testing.Test) {
+	let baseDir = os.TempDir() + "/acorn_fs_test_suite"
+	_ = fs.RemoveAll(baseDir)
+	defer {
+		_ = fs.RemoveAll(baseDir)
+	}
+
+	let srcDir = baseDir + "/input"
+	let outDir = baseDir + "/extracted"
+	let archPath = baseDir + "/bundle.acorn"
+	_ = fs.EnsureDir(srcDir + "/sub")
+	_ = fs.WriteText(srcDir + "/alpha.txt", "acorn filesystem alpha payload\n")
+	_ = fs.WriteText(srcDir + "/sub/beta.txt", "acorn filesystem beta payload 0123456789\n")
+
+	let packedBytes = match PackPathsToFile([srcDir], archPath, PackOptions{ codec: .Zstd; level: 3; recoveryPercent: 10 }) {
+		.Ok(n) => n
+		.Err(e) => {
+			t.Fail("PackPathsToFile failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(packedBytes > HEADER_LEN + FOOTER_LEN)
+
+	let v1 = match VerifyFile(archPath, ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("VerifyFile failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(v1.valid)
+
+	// Simulate real on-disk bit-rot and heal in place with RepairFile!
+	let raw = match fs.ReadBytes(archPath) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	raw.Set(80, raw[80] ^ 0xFFu8)
+	_ = fs.WriteBytes(archPath, raw.AsSlice())
+
+	let vBad = match VerifyFile(archPath, ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("VerifyFile on bit-rot file failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(!vBad.valid)
+	t.Assert(vBad.repairable)
+
+	let rep = match RepairFile(archPath, "") {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("RepairFile failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(rep.repaired)
+
+	let count = match ExtractFileToDir(archPath, outDir, ExtractOptions.Default()) {
+		.Ok(n) => n
+		.Err(e) => {
+			t.Fail("ExtractFileToDir failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(count, 2)
+	let gotA = match fs.ReadText(outDir + "/input/alpha.txt") {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Equal(gotA, "acorn filesystem alpha payload\n")
+}

@@ -1,0 +1,270 @@
+//! Filesystem archive operations (`@file:When(BuildTarget.HAS_FS)`).
+//!
+//! Supports recursive directory packing, atomic temp-file output with graceful
+//! cancellation cleanup, fail-closed extraction (refusing symlinks & Zip-Slip),
+//! listing, verifying, inspecting, and in-place Reed-Solomon self-healing repair.
+
+@file:When(BuildTarget.HAS_FS)
+
+import acorn.core as acore
+import acorn.format as aformat
+import acorn.security as asec
+import bytes
+import std.fs
+import std.rand
+
+fun BaseNameOf(path: String) -> String {
+	var end = path.Len()
+	for end > 1 && (path.ByteAt(end - 1) == b'/' || path.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	var i = end - 1
+	for i >= 0 {
+		if path.ByteAt(i) == b'/' || path.ByteAt(i) == b'\\' {
+			return path[i + 1..end]
+		}
+		i -= 1
+	}
+	path[0..end]
+}
+
+fun TrimTrailingSlash(path: String) -> String {
+	var end = path.Len()
+	for end > 1 && (path.ByteAt(end - 1) == b'/' || path.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	path[0..end]
+}
+
+fun SortStrings(items: List[String]) {
+	var i: I64 = 1
+	for i < items.Len() {
+		let cur = items[i]
+		var j = i - 1
+		for j >= 0 && items[j] > cur {
+			items.Set(j + 1, items[j])
+			j -= 1
+		}
+		items.Set(j + 1, cur)
+		i += 1
+	}
+}
+
+fun WalkCollect(fsPath: String, archivePrefix: String, out: List[acore.ArchiveEntry]) -> Unit ! acore.AcornError {
+	let meta = match fs.Lstat(fsPath) {
+		.Ok(m) => m
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "stat failed for " + fsPath + ": " + e.ToString()))
+	}
+	if meta.isSymlink {
+		// Fail closed on symlinks during default directory packing to prevent host file leaks.
+		return .Ok(.())
+	}
+	if meta.isDir {
+		if archivePrefix.Len() > 0 {
+			let safeDir = try asec.ValidateArchivePath(archivePrefix, asec.DEFAULT_MAX_PATH_LEN)
+			out.Push(acore.ArchiveEntry.Dir(safeDir))
+		}
+		let children = match fs.ListEntries(fsPath) {
+			.Ok(c) => c
+			.Err(e) => return .Err(acore.AcornError.New(.IoError, "list dir failed for " + fsPath + ": " + e.ToString()))
+		}
+		SortStrings(children)
+		for name in children {
+			if name == "." || name == ".." {
+				continue
+			}
+			let childFs = fsPath + "/" + name
+			let childArch = if archivePrefix.Len() == 0 {
+				name
+			} else {
+				archivePrefix + "/" + name
+			}
+			try WalkCollect(childFs, childArch, out)
+		}
+		return .Ok(.())
+	}
+	if meta.isFile {
+		let data = match fs.ReadBytes(fsPath) {
+			.Ok(b) => b
+			.Err(e) => return .Err(acore.AcornError.New(.IoError, "read failed for " + fsPath + ": " + e.ToString()))
+		}
+		let safeFile = try asec.ValidateArchivePath(archivePrefix, asec.DEFAULT_MAX_PATH_LEN)
+		out.Push(acore.ArchiveEntry.File(safeFile, data))
+	}
+	.Ok(.())
+}
+
+/// Recursively collects regular files and directories from `inputPaths` in deterministic sorted order.
+pub fun CollectEntriesFromPaths(inputPaths: List[String]) -> List[acore.ArchiveEntry] ! acore.AcornError {
+	if inputPaths.Len() == 0 {
+		return .Err(acore.AcornError.New(.InvalidArgument, "at least one input path is required"))
+	}
+	let out: List[acore.ArchiveEntry] = []
+	for raw in inputPaths {
+		let trimmed = TrimTrailingSlash(raw)
+		let base = BaseNameOf(trimmed)
+		if base.Len() == 0 || base == "." || base == ".." || base == "/" {
+			try WalkCollect(trimmed, "", out)
+		} else {
+			try WalkCollect(trimmed, base, out)
+		}
+	}
+	.Ok(out)
+}
+
+/// Generates a randomized sibling temp path for atomic archive writes (cleaned up on SIGINT/SIGTERM).
+pub fun MakeTempOutputPath(targetPath: String) -> String {
+	let tag = match rand.Bytes(6) {
+		.Ok(b) => bytes.HexEncodeSlice(b.AsSlice())
+		.Err(_) => "tmp"
+	}
+	targetPath + ".acorn-tmp-" + tag
+}
+
+/// Atomically writes `data` to `targetPath` via a sibling temp file + `fs.Rename`.
+pub fun WriteBytesAtomic(targetPath: String, data: Slice[U8], tempPath: String) -> Unit ! acore.AcornError {
+	let parent = asec.ParentDirOf(targetPath)
+	if parent.Len() > 0 && parent != "." {
+		match fs.EnsureDir(parent) {
+			.Ok(_) => {}
+			.Err(e) => return .Err(acore.AcornError.New(.IoError, "mkdir failed: " + e.ToString()))
+		}
+	}
+	match fs.WriteBytes(tempPath, data) {
+		.Ok(_) => {}
+		.Err(e) => {
+			_ = fs.Remove(tempPath)
+			return .Err(acore.AcornError.New(.IoError, "write temp output failed: " + e.ToString()))
+		}
+	}
+	match fs.Rename(tempPath, targetPath) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => {
+			_ = fs.Remove(tempPath)
+			.Err(acore.AcornError.New(.IoError, "rename atomic output failed: " + e.ToString()))
+		}
+	}
+}
+
+/// Packs `inputPaths` into `outputPath`, inferring container format from `outputPath` (defaults to `.acorn`).
+pub fun PackPathsToFile(
+	inputPaths: List[String],
+	outputPath: String,
+	opts: acore.PackOptions,
+) -> I64 ! acore.AcornError {
+	let fmt = match DetectFormatFromPath(outputPath) {
+		.Some(f) => f
+		.None => .Acorn
+	}
+	let entries = try CollectEntriesFromPaths(inputPaths)
+	let encoded = try PackFormat(fmt, entries, opts)
+	let tmp = MakeTempOutputPath(outputPath)
+	try WriteBytesAtomic(outputPath, encoded.AsSlice(), tmp)
+	.Ok(encoded.Len())
+}
+
+/// Extracts `archivePath` into `destDir` with full fail-closed path, symlink, and bomb checks.
+pub fun ExtractFileToDir(archivePath: String, destDir: String, opts: asec.ExtractOptions) -> I64 ! acore.AcornError {
+	try opts.Validate()
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let fmt = try DetectFormat(archivePath, data.AsSlice())
+	let entries = try ExtractFormat(fmt, data.AsSlice(), opts)
+	match fs.EnsureDir(destDir) {
+		.Ok(_) => {}
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to create destination directory: " + e.ToString()))
+	}
+	var extractedFiles: I64 = 0
+	for e in entries {
+		let safeRel = try asec.ValidateArchivePath(e.path, opts.limits.maxPathLen)
+		let fullPath = asec.JoinSafeDestPath(destDir, safeRel)
+		// Verify no existing symlink sits at any ancestor component on disk.
+		if let .Ok(st) = fs.Lstat(fullPath) {
+			if st.isSymlink {
+				return .Err(acore.AcornError.New(.SymlinkEscape, "refusing to overwrite existing symlink on disk: " + safeRel))
+			}
+			if !opts.overwrite && e.kind == .File && st.isFile {
+				return .Err(acore.AcornError.New(.IoError, "destination file already exists (pass overwrite): " + safeRel))
+			}
+		}
+		match e.kind {
+			.Directory => {
+				match fs.EnsureDir(fullPath) {
+					.Ok(_) => {}
+					.Err(err) => return .Err(acore.AcornError.New(.IoError, "failed to create dir: " + err.ToString()))
+				}
+			}
+			.File => {
+				let parent = asec.ParentDirOf(fullPath)
+				if parent.Len() > 0 {
+					match fs.EnsureDir(parent) {
+						.Ok(_) => {}
+						.Err(err) => return .Err(acore.AcornError.New(.IoError, "failed to create parent dir: " + err.ToString()))
+					}
+				}
+				match fs.WriteBytes(fullPath, e.data.AsSlice()) {
+					.Ok(_) => extractedFiles += 1
+					.Err(err) => return .Err(acore.AcornError.New(.IoError, "failed to write extracted file: " + err.ToString()))
+				}
+			}
+			.Symlink => {
+				return .Err(acore.AcornError.New(.SymlinkEscape, "symlink materialization on disk is blocked by fail-closed policy"))
+			}
+		}
+	}
+	.Ok(extractedFiles)
+}
+
+/// Lists all entries in an archive file on disk.
+pub fun ListFile(archivePath: String, opts: asec.ExtractOptions) -> List[acore.EntryMeta] ! acore.AcornError {
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let fmt = try DetectFormat(archivePath, data.AsSlice())
+	ListFormat(fmt, data.AsSlice(), opts)
+}
+
+/// Verifies an archive file on disk.
+pub fun VerifyFile(archivePath: String, opts: asec.ExtractOptions) -> acore.VerifyReport ! acore.AcornError {
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let fmt = try DetectFormat(archivePath, data.AsSlice())
+	VerifyFormat(fmt, data.AsSlice(), opts)
+}
+
+/// Inspects metadata of an archive file on disk.
+pub fun InspectFile(archivePath: String, opts: asec.ExtractOptions) -> acore.ArchiveInfo ! acore.AcornError {
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let fmt = try DetectFormat(archivePath, data.AsSlice())
+	InspectFormat(fmt, data.AsSlice(), opts)
+}
+
+/// Repairs a corrupted `.acorn` file on disk using its Reed-Solomon recovery record,
+/// writing the healed archive atomically to `outputPath` (or overwriting `archivePath` if empty).
+pub fun RepairFile(archivePath: String, outputPath: String) -> acore.RepairReport ! acore.AcornError {
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let res = try aformat.RepairAcorn(data.AsSlice())
+	let healedBytes = res.0
+	let report = res.1
+	let dest = if outputPath.Len() == 0 {
+		archivePath
+	} else {
+		outputPath
+	}
+	if !report.alreadyHealthy || dest != archivePath {
+		let tmp = MakeTempOutputPath(dest)
+		try WriteBytesAtomic(dest, healedBytes.AsSlice(), tmp)
+	}
+	.Ok(report)
+}

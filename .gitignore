@@ -1,0 +1,5 @@
+.lin/
+_site/
+*.out
+*.exe
+.DS_Store

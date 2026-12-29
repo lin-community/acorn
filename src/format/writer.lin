@@ -1,0 +1,389 @@
+//! ACRN v1 archive writer supporting chunked & solid modes, multi-core parallel chunks,
+//! Argon2id + hardware AES-256-GCM encryption (`hideNames`), BLAKE3 tree hashing, and
+//! optional Reed-Solomon self-healing recovery records.
+
+import acorn.core as acore
+import acorn.crypto as acrypto
+import acorn.parallel as aparallel
+import acorn.recovery as arecovery
+import acorn.security as asec
+import blake3
+
+fun ExtensionOf(path: String) -> String {
+	var i = path.Len() - 1
+	for i >= 0 {
+		let b = path.ByteAt(i)
+		if b == b'/' {
+			return ""
+		}
+		if b == b'.' {
+			return path[i..path.Len()]
+		}
+		i -= 1
+	}
+	""
+}
+
+fun CompareSolidOrder(a: acore.ArchiveEntry, b: acore.ArchiveEntry) -> I64 {
+	let extA = ExtensionOf(a.path)
+	let extB = ExtensionOf(b.path)
+	if extA < extB {
+		return -1
+	}
+	if extA > extB {
+		return 1
+	}
+	if a.path < b.path {
+		return -1
+	}
+	if a.path > b.path {
+		return 1
+	}
+	0
+}
+
+fun SortEntriesForSolid(entries: List[acore.ArchiveEntry]) -> List[acore.ArchiveEntry] {
+	let out: List[acore.ArchiveEntry] = List[acore.ArchiveEntry].WithCapacity(entries.Len())
+	for e in entries {
+		out.Push(e)
+	}
+	// Insertion sort preserves determinism and groups files by extension for maximal LZ77 ratio.
+	var i: I64 = 1
+	for i < out.Len() {
+		let cur = out[i]
+		var j = i - 1
+		for j >= 0 && CompareSolidOrder(out[j], cur) > 0 {
+			out.Set(j + 1, out[j])
+			j -= 1
+		}
+		out.Set(j + 1, cur)
+		i += 1
+	}
+	out
+}
+
+/// Computes the Merkle-style chunk tree root BLAKE3 over all chunk plaintext digests.
+pub fun ComputeChunkTreeRoot(chunks: List[ChunkRecord]) -> Array[U8, 32] {
+	let buf = List[U8].WithCapacity(chunks.Len() * 32)
+	for c in chunks {
+		buf.AppendSlice(c.plainBlake3.AsSlice())
+	}
+	blake3.Hash(buf.AsSlice())
+}
+
+/// Packs `entries` into a complete ACRN v1 `.acorn` binary container.
+pub fun PackAcorn(entries: List[acore.ArchiveEntry], opts: acore.PackOptions) -> List[U8] ! acore.AcornError {
+	try opts.Validate()
+
+	// Validate all entry paths and check for duplicate normalized paths before encoding.
+	let normalized: List[acore.ArchiveEntry] = List[acore.ArchiveEntry].WithCapacity(entries.Len())
+	let seenPaths: Map[String, Bool] = [:]
+	for e in entries {
+		let safePath = try asec.ValidateArchivePath(e.path, asec.DEFAULT_MAX_PATH_LEN)
+		if seenPaths.Get(safePath) != .None {
+			return .Err(acore.AcornError.New(.InvalidArgument, "duplicate archive entry path: " + safePath))
+		}
+		seenPaths.Set(safePath, true)
+		if e.kind == .Symlink {
+			let emptyLinks: Map[String, String] = [:]
+			_ = try asec.ValidateSymlinkTarget(safePath, e.linkTarget, emptyLinks, asec.DEFAULT_MAX_PATH_LEN)
+		}
+		if e.kind != .File && e.data.Len() > 0 {
+			return .Err(acore.AcornError.New(.InvalidArgument, "non-file entry cannot carry byte payload"))
+		}
+		normalized.Push(acore.ArchiveEntry{
+			path: safePath
+			kind: e.kind
+			mode: e.mode
+			mtimeUnix: e.mtimeUnix
+			linkTarget: e.linkTarget
+			data: e.data
+		})
+	}
+
+	let orderedEntries = if opts.solid {
+		SortEntriesForSolid(normalized)
+	} else {
+		normalized
+	}
+
+	var flags: U32 = 0u32
+	if opts.solid {
+		flags = flags | FLAG_SOLID
+	}
+	let isEncrypted = opts.password != .None
+	if isEncrypted {
+		flags = flags | FLAG_ENCRYPTED
+	}
+	if opts.hideNames {
+		flags = flags | FLAG_HIDE_NAMES
+	}
+	if opts.recoveryPercent > 0 {
+		flags = flags | FLAG_HAS_RECOVERY
+	}
+
+	// Build raw chunks and entry manifest skeleton.
+	let rawChunks: List[List[U8]] = []
+	let manifestEntries: List[ManifestEntry] = List[ManifestEntry].WithCapacity(orderedEntries.Len())
+	var totalUncompressed: U64 = 0u64
+
+	if opts.solid {
+		var solidStreamSize: I64 = 0
+		for e in orderedEntries {
+			if e.kind == .File {
+				solidStreamSize += e.data.Len()
+			}
+		}
+		let solidBuf = List[U8].WithCapacity(solidStreamSize)
+		var solidOffset: U64 = 0u64
+		for e in orderedEntries {
+			if e.kind == .File {
+				let fHash = blake3.Hash(e.data.AsSlice())
+				let fLen = e.data.Len() as U64
+				if e.data.Len() > 0 {
+					solidBuf.AppendSlice(e.data.AsSlice())
+				}
+				manifestEntries.Push(ManifestEntry{
+					kind: .File
+					path: e.path
+					linkTarget: ""
+					mode: e.mode
+					mtimeUnix: e.mtimeUnix
+					uncompressedSize: fLen
+					firstChunkOrSolidOffset: solidOffset
+					chunkCount: 0u32
+					fileBlake3: fHash
+				})
+				solidOffset += fLen
+				totalUncompressed += fLen
+			} else {
+				manifestEntries.Push(ManifestEntry{
+					kind: e.kind
+					path: e.path
+					linkTarget: e.linkTarget
+					mode: e.mode
+					mtimeUnix: e.mtimeUnix
+					uncompressedSize: 0u64
+					firstChunkOrSolidOffset: 0u64
+					chunkCount: 0u32
+					fileBlake3: Array.Zero()
+				})
+			}
+		}
+		var off: I64 = 0
+		for off < solidBuf.Len() {
+			let rem = solidBuf.Len() - off
+			let take = if rem < opts.solidBlockSize {
+				rem
+			} else {
+				opts.solidBlockSize
+			}
+			let blk = List[U8].WithCapacity(take)
+			blk.AppendSlice(solidBuf.AsSlice()[off..off + take])
+			rawChunks.Push(blk)
+			off += take
+		}
+	} else {
+		for e in orderedEntries {
+			if e.kind == .File {
+				let fHash = blake3.Hash(e.data.AsSlice())
+				let fLen = e.data.Len() as U64
+				let firstChunk = rawChunks.Len() as U64
+				var count: U32 = 0u32
+				var off: I64 = 0
+				for off < e.data.Len() {
+					let rem = e.data.Len() - off
+					let take = if rem < opts.chunkSize {
+						rem
+					} else {
+						opts.chunkSize
+					}
+					let chunk = List[U8].WithCapacity(take)
+					chunk.AppendSlice(e.data.AsSlice()[off..off + take])
+					rawChunks.Push(chunk)
+					count += 1u32
+					off += take
+				}
+				manifestEntries.Push(ManifestEntry{
+					kind: .File
+					path: e.path
+					linkTarget: ""
+					mode: e.mode
+					mtimeUnix: e.mtimeUnix
+					uncompressedSize: fLen
+					firstChunkOrSolidOffset: firstChunk
+					chunkCount: count
+					fileBlake3: fHash
+				})
+				totalUncompressed += fLen
+			} else {
+				manifestEntries.Push(ManifestEntry{
+					kind: e.kind
+					path: e.path
+					linkTarget: e.linkTarget
+					mode: e.mode
+					mtimeUnix: e.mtimeUnix
+					uncompressedSize: 0u64
+					firstChunkOrSolidOffset: 0u64
+					chunkCount: 0u32
+					fileBlake3: Array.Zero()
+				})
+			}
+		}
+	}
+
+	// Derive encryption context (CSPRNG salt/nonceSeed + Argon2id + hardware AES-256-GCM).
+	var salt: Array[U8, 16] = Array.Zero()
+	var nonceSeed: Array[U8, 12] = Array.Zero()
+	var kdfMem: U32 = 0u32
+	var kdfIter: U32 = 0u32
+	var kdfPar: U32 = 0u32
+	var cipherOpt: ?acrypto.ArchiveCipher = .None
+
+	if let .Some(pw) = opts.password {
+		salt = try acrypto.GenerateSalt()
+		nonceSeed = try acrypto.GenerateNonceSeed()
+		kdfMem = opts.kdf.memoryKiB
+		kdfIter = opts.kdf.iterations
+		kdfPar = opts.kdf.parallelism
+		var keys = try acrypto.DeriveArchiveKeys(pw, salt.AsSlice(), opts.kdf)
+		defer {
+			keys.Zeroize()
+		}
+		let c = try acrypto.ArchiveCipher.New(keys, nonceSeed, salt.AsSlice())
+		cipherOpt = .Some(c)
+	}
+	defer {
+		if let .Some(c) = cipherOpt {
+			c.Zeroize()
+		}
+	}
+
+	// Compress, hash, and optionally seal chunks using the multi-core fiber pipeline.
+	let encodedChunks = try aparallel.ProcessEncodeChunks(
+		rawChunks,
+		opts.codec,
+		opts.level,
+		flags,
+		ACRN_MAGIC,
+		cipherOpt,
+		opts.threads,
+	)
+
+	let chunkRecords = List[ChunkRecord].WithCapacity(encodedChunks.Len())
+	var chunkRegionLen: U64 = 0u64
+	for ec in encodedChunks {
+		chunkRecords.Push(ChunkRecord{
+			storedOffsetRel: chunkRegionLen
+			storedLen: ec.storedPayload.Len() as U32
+			uncompressedLen: ec.uncompressedLen as U32
+			plainBlake3: ec.plainBlake3
+		})
+		chunkRegionLen += ec.storedPayload.Len() as U64
+	}
+
+	let chunkTreeRoot = ComputeChunkTreeRoot(chunkRecords)
+	let manifest = AcornManifest{
+		totalUncompressed: totalUncompressed
+		chunkTreeRootBlake3: chunkTreeRoot
+		chunks: chunkRecords
+		entries: manifestEntries
+	}
+	let plainManifest = try EncodeManifest(manifest)
+
+	let manifestWire: List[U8] = if opts.hideNames {
+		match cipherOpt {
+			.Some(c) => try c.SealManifest(
+				ACRN_MAGIC,
+				opts.codec.Id(),
+				flags,
+				encodedChunks.Len() as U32,
+				chunkRegionLen,
+				plainManifest.AsSlice(),
+			)
+			.None => return .Err(acore.AcornError.New(.CryptoError, "missing cipher for hideNames manifest"))
+		}
+	} else if isEncrypted {
+		match cipherOpt {
+			.Some(c) => {
+				let mac = c.ComputeManifestMac(
+					ACRN_MAGIC,
+					opts.codec.Id(),
+					flags,
+					encodedChunks.Len() as U32,
+					chunkRegionLen,
+					plainManifest.AsSlice(),
+				)
+				let buf = List[U8].WithCapacity(plainManifest.Len() + 32)
+				buf.AppendSlice(plainManifest.AsSlice())
+				buf.AppendSlice(mac.AsSlice())
+				buf
+			}
+			.None => return .Err(acore.AcornError.New(.CryptoError, "missing cipher for manifest MAC"))
+		}
+	} else {
+		let mHash = blake3.Hash(plainManifest.AsSlice())
+		let buf = List[U8].WithCapacity(plainManifest.Len() + 32)
+		buf.AppendSlice(plainManifest.AsSlice())
+		buf.AppendSlice(mHash.AsSlice())
+		buf
+	}
+
+	let header = AcornHeader{
+		versionMajor: acore.FORMAT_VERSION_MAJOR
+		versionMinor: acore.FORMAT_VERSION_MINOR
+		codec: opts.codec
+		level: opts.level as U8
+		flags: flags
+		chunkCount: encodedChunks.Len() as U32
+		kdfMemoryKiB: kdfMem
+		kdfIterations: kdfIter
+		kdfParallelism: kdfPar
+		salt: salt
+		nonceSeed: nonceSeed
+		chunkRegionLen: chunkRegionLen
+	}
+	let headerBytes = EncodeHeader(header)
+
+	let manifestOffset = HEADER_LEN + chunkRegionLen as I64
+	let manifestLen = manifestWire.Len()
+	let protectedLen = manifestOffset + manifestLen
+
+	let out = List[U8].WithCapacity(protectedLen + FOOTER_LEN + 4096)
+	out.AppendSlice(headerBytes.AsSlice())
+	for ec in encodedChunks {
+		if ec.storedPayload.Len() > 0 {
+			out.AppendSlice(ec.storedPayload.AsSlice())
+		}
+	}
+	out.AppendSlice(manifestWire.AsSlice())
+
+	let archiveRoot = blake3.Hash(out.AsSlice())
+	var recOff: U64 = 0u64
+	var recLen: U64 = 0u64
+	if opts.recoveryPercent > 0 {
+		let rec = try arecovery.EncodeRecoveryRecord(
+			out.AsSlice(),
+			manifestOffset,
+			manifestLen,
+			flags,
+			opts.recoveryPercent,
+		)
+		let recSection = rec.0
+		recOff = out.Len() as U64
+		recLen = recSection.Len() as U64
+		out.AppendSlice(recSection.AsSlice())
+	}
+
+	let footer = AcornFooter{
+		manifestOffset: manifestOffset as U64
+		manifestLen: manifestLen as U64
+		recoveryOffset: recOff
+		recoveryLen: recLen
+		archiveRootBlake3: archiveRoot
+		flags: flags
+	}
+	let footerBytes = EncodeFooter(footer)
+	out.AppendSlice(footerBytes.AsSlice())
+	.Ok(out)
+}

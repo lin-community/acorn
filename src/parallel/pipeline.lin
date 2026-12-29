@@ -1,0 +1,250 @@
+//! Multi-core Lin fiber chunk pipeline (`@file:When(BuildTarget.HAS_THREADS)`).
+//!
+//! Distributes chunk compression/decompression, AES-256-GCM AEAD, and BLAKE3 hashing
+//! across M:N worker fibers using atomic work claiming and isolated per-worker output
+//! batches (zero shared mutable state, `--race` clean by construction).
+
+@file:When(BuildTarget.HAS_THREADS)
+
+import acorn.core as acore
+import acorn.crypto as acrypto
+import acorn.security as asec
+import core.atomic
+import std.runtime
+
+struct EncodeBatchOut {
+	items: List[EncodedChunk]
+	err: ?acore.AcornError
+}
+
+struct DecodeBatchOut {
+	indices: List[I64]
+	chunks: List[List[U8]]
+	err: ?acore.AcornError
+}
+
+/// Resolves the effective worker fiber count (`threads == 0` auto-detects `runtime.NumCpu()`).
+fun EffectiveThreadsImpl(requested: I64, taskCount: I64) -> I64 {
+	if taskCount <= 1 {
+		return 1
+	}
+	var n = requested
+	if n <= 0 {
+		n = runtime.NumCpu()
+	}
+	if n < 1 {
+		n = 1
+	}
+	if n > taskCount {
+		n = taskCount
+	}
+	if n > 64 {
+		n = 64
+	}
+	n
+}
+
+/// Encodes all chunks in parallel across worker fibers, preserving exact chunk index ordering.
+fun ProcessEncodeChunksImpl(
+	rawChunks: List[List[U8]],
+	codec: acore.Codec,
+	level: I64,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	threads: I64,
+) -> List[EncodedChunk] ! acore.AcornError {
+	let total = rawChunks.Len()
+	if total == 0 {
+		return .Ok([])
+	}
+	let workers = EffectiveThreadsImpl(threads, total)
+	if workers <= 1 {
+		let out = List[EncodedChunk].WithCapacity(total)
+		var i: I64 = 0
+		for i < total {
+			let enc = try EncodeSingleChunk(i, total, rawChunks[i].AsSlice(), codec, level, archiveFlags, magic, cipher)
+			out.Push(enc)
+			i += 1
+		}
+		return .Ok(out)
+	}
+
+	let magicCopy = List[U8].WithCapacity(magic.Len())
+	magicCopy.AppendSlice(magic)
+	let nextIdx = box atomic.I64.New(0)
+	let failed = box atomic.Bool.New(false)
+	let ch = Channel[EncodeBatchOut].New(workers)
+
+	var w: I64 = 0
+	for w < workers {
+		_ = spawn {
+			let local: List[EncodedChunk] = []
+			var firstErr: ?acore.AcornError = .None
+			for true {
+				if failed.Load() {
+					break
+				}
+				let idx = nextIdx.FetchAdd(1)
+				if idx >= total {
+					break
+				}
+				match EncodeSingleChunk(
+					idx,
+					total,
+					rawChunks[idx].AsSlice(),
+					codec,
+					level,
+					archiveFlags,
+					magicCopy.AsSlice(),
+					cipher,
+				) {
+					.Ok(enc) => local.Push(enc)
+					.Err(e) => {
+						failed.Store(true)
+						firstErr = .Some(e)
+						break
+					}
+				}
+			}
+			ch <- EncodeBatchOut{ items: local; err: firstErr }
+		}
+		w += 1
+	}
+
+	let ordered: List[?EncodedChunk] = List[?EncodedChunk].WithCapacity(total)
+	var z: I64 = 0
+	for z < total {
+		ordered.Push(.None)
+		z += 1
+	}
+	var errOut: ?acore.AcornError = .None
+	var done: I64 = 0
+	for done < workers {
+		if let .Some(batch) = <-ch {
+			if let .Some(e) = batch.err {
+				if errOut == .None {
+					errOut = .Some(e)
+				}
+			}
+			for item in batch.items {
+				ordered.Set(item.index, .Some(item))
+			}
+		}
+		done += 1
+	}
+	if let .Some(e) = errOut {
+		return .Err(e)
+	}
+	let result = List[EncodedChunk].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		match ordered[i] {
+			.Some(enc) => result.Push(enc)
+			.None => return .Err(acore.AcornError.New(.CorruptArchive, "parallel encoder missing chunk result"))
+		}
+		i += 1
+	}
+	.Ok(result)
+}
+
+/// Decodes and verifies all chunks in parallel across worker fibers, preserving exact index order.
+fun ProcessDecodeChunksImpl(
+	tasks: List[DecodeChunkTask],
+	codec: acore.Codec,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	limits: asec.ExtractLimits,
+	threads: I64,
+) -> List[List[U8]] ! acore.AcornError {
+	let total = tasks.Len()
+	if total == 0 {
+		return .Ok([])
+	}
+	let workers = EffectiveThreadsImpl(threads, total)
+	if workers <= 1 {
+		let out: List[List[U8]] = List[List[U8]].WithCapacity(total)
+		var i: I64 = 0
+		for i < total {
+			let plain = try DecodeSingleChunk(tasks[i], total, codec, archiveFlags, magic, cipher, limits)
+			out.Push(plain)
+			i += 1
+		}
+		return .Ok(out)
+	}
+
+	let magicCopy = List[U8].WithCapacity(magic.Len())
+	magicCopy.AppendSlice(magic)
+	let nextIdx = box atomic.I64.New(0)
+	let failed = box atomic.Bool.New(false)
+	let ch = Channel[DecodeBatchOut].New(workers)
+
+	var w: I64 = 0
+	for w < workers {
+		_ = spawn {
+			let localIdx: List[I64] = []
+			let localChunks: List[List[U8]] = []
+			var firstErr: ?acore.AcornError = .None
+			for true {
+				if failed.Load() {
+					break
+				}
+				let idx = nextIdx.FetchAdd(1)
+				if idx >= total {
+					break
+				}
+				match DecodeSingleChunk(tasks[idx], total, codec, archiveFlags, magicCopy.AsSlice(), cipher, limits) {
+					.Ok(plain) => {
+						localIdx.Push(idx)
+						localChunks.Push(plain)
+					}
+					.Err(e) => {
+						failed.Store(true)
+						firstErr = .Some(e)
+						break
+					}
+				}
+			}
+			ch <- DecodeBatchOut{ indices: localIdx; chunks: localChunks; err: firstErr }
+		}
+		w += 1
+	}
+
+	let ordered: List[?List[U8]] = List[?List[U8]].WithCapacity(total)
+	var z: I64 = 0
+	for z < total {
+		ordered.Push(.None)
+		z += 1
+	}
+	var errOut: ?acore.AcornError = .None
+	var done: I64 = 0
+	for done < workers {
+		if let .Some(batch) = <-ch {
+			if let .Some(e) = batch.err {
+				if errOut == .None {
+					errOut = .Some(e)
+				}
+			}
+			var k: I64 = 0
+			for k < batch.indices.Len() {
+				ordered.Set(batch.indices[k], .Some(batch.chunks[k]))
+				k += 1
+			}
+		}
+		done += 1
+	}
+	if let .Some(e) = errOut {
+		return .Err(e)
+	}
+	let result: List[List[U8]] = List[List[U8]].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		match ordered[i] {
+			.Some(buf) => result.Push(buf)
+			.None => return .Err(acore.AcornError.New(.CorruptArchive, "parallel decoder missing chunk result"))
+		}
+		i += 1
+	}
+	.Ok(result)
+}

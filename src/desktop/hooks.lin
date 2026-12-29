@@ -1,0 +1,41 @@
+//! Host process hook helpers (`chmod +x`, `reg.exe`, `update-mime-database`) via `std.process`.
+
+@file:When(BuildTarget.HAS_FS)
+
+@When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS) {
+	import std.os
+	import std.process
+
+	fun RunChmodExecutable(path: String) {
+		if os.HostOs() == "windows" {
+			return
+		}
+		var cmd = process.Command.New("chmod")
+		cmd.Arg("0755")
+		cmd.Arg(path)
+		_ = cmd.Output()
+	}
+
+	fun RunBestEffortCommand(argv: List[String]) {
+		if argv.Len() == 0 {
+			return
+		}
+		var cmd = process.Command.New(argv[0])
+		var i: I64 = 1
+		for i < argv.Len() {
+			cmd.Arg(argv[i])
+			i += 1
+		}
+		_ = cmd.Output()
+	}
+}
+
+@When(!BuildTarget.HAS_PROCESS || !BuildTarget.HAS_THREADS) {
+	fun RunChmodExecutable(path: String) {
+		_ = path
+	}
+
+	fun RunBestEffortCommand(argv: List[String]) {
+		_ = argv
+	}
+}

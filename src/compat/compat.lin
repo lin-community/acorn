@@ -1,0 +1,411 @@
+//! Unified multi-format archive operations across `.acorn`, `.zip`, `.tar`,
+//! `.tar.gz`/`.tgz`, `.tar.zst`, `.tar.lz4`, and `.tar.br`.
+//!
+//! Every format enforces `security.ValidateArchivePath`, symlink escape checks,
+//! and `security.ExtractLimits` fail-closed.
+
+import acorn.codec as acodec
+import acorn.core as acore
+import acorn.format as aformat
+import acorn.security as asec
+import blake3
+import bytes
+import tar
+import zip
+
+fun MapZipError(e: zip.ZipError) -> acore.AcornError {
+	match e.kind {
+		.UnsafePath => acore.AcornError.New(.UnsafePath, e.ToString())
+		.ZipBomb => acore.AcornError.New(.LimitExceeded, e.ToString())
+		.SizeMismatch => acore.AcornError.New(.LimitExceeded, e.ToString())
+		.CrcMismatch => acore.AcornError.New(.IntegrityMismatch, e.ToString())
+		.UnsupportedMethod => acore.AcornError.New(.UnsupportedCodec, e.ToString())
+		.InvalidFormat => acore.AcornError.New(.InvalidFormat, e.ToString())
+		_ => acore.AcornError.New(.CorruptArchive, e.ToString())
+	}
+}
+
+fun MapTarError(e: tar.TarError) -> acore.AcornError {
+	match e.kind {
+		.UnsafePath => acore.AcornError.New(.UnsafePath, e.ToString())
+		.LimitExceeded => acore.AcornError.New(.LimitExceeded, e.ToString())
+		.InvalidChecksum => acore.AcornError.New(.IntegrityMismatch, e.ToString())
+		.InvalidHeader => acore.AcornError.New(.InvalidFormat, e.ToString())
+		_ => acore.AcornError.New(.CorruptArchive, e.ToString())
+	}
+}
+
+fun ZipLimitsFrom(limits: asec.ExtractLimits) -> zip.SecurityLimits {
+	zip.SecurityLimits{
+		maxEntries: limits.maxFiles
+		maxEntryBytes: limits.maxEntryBytes
+		maxTotalBytes: limits.maxTotalBytes
+		maxCompressionRatio: limits.maxExpansionRatio
+		minRatioCheckBytes: 4_096
+		allowSymlinks: limits.allowSymlinks
+	}
+}
+
+fun ToTarEntries(entries: List[acore.ArchiveEntry]) -> List[tar.Entry] ! acore.AcornError {
+	let out = List[tar.Entry].WithCapacity(entries.Len())
+	for e in entries {
+		let safePath = try asec.ValidateArchivePath(e.path, asec.DEFAULT_MAX_PATH_LEN)
+		let kind: tar.EntryKind = match e.kind {
+			.File => .Regular
+			.Directory => .Directory
+			.Symlink => .Symlink
+		}
+		if e.kind == .Symlink {
+			let empty: Map[String, String] = [:]
+			_ = try asec.ValidateSymlinkTarget(safePath, e.linkTarget, empty, asec.DEFAULT_MAX_PATH_LEN)
+		}
+		let payload = List[U8].WithCapacity(e.data.Len())
+		if e.data.Len() > 0 {
+			payload.AppendSlice(e.data.AsSlice())
+		}
+		out.Push(tar.Entry{
+			path: safePath
+			kind: kind
+			mode: e.mode as I64
+			mtime: if e.mtimeUnix < 0 { 0 } else { e.mtimeUnix }
+			linkname: e.linkTarget
+			data: payload
+		})
+	}
+	.Ok(out)
+}
+
+fun FromTarEntries(raw: List[tar.Entry], limits: asec.ExtractLimits) -> List[acore.ArchiveEntry] ! acore.AcornError {
+	let out = List[acore.ArchiveEntry].WithCapacity(raw.Len())
+	let knownSymlinks: Map[String, String] = [:]
+	var totalBytes: I64 = 0
+	var count: I64 = 0
+	for te in raw {
+		let safePath = try asec.ValidateArchivePath(te.path, limits.maxPathLen)
+		try asec.CheckNoSymlinkPivot(safePath, knownSymlinks)
+		let kind: acore.EntryKind = match te.kind {
+			.Regular => .File
+			.Directory => .Directory
+			.Symlink => .Symlink
+		}
+		if kind == .Symlink {
+			if !limits.allowSymlinks {
+				return .Err(acore.AcornError.New(.SymlinkEscape, "symlink extraction disabled by security policy: " + safePath))
+			}
+			_ = try asec.ValidateSymlinkTarget(safePath, te.linkname, knownSymlinks, limits.maxPathLen)
+			knownSymlinks.Set(safePath, te.linkname)
+		}
+		totalBytes = try limits.CheckEntryBudget(count, totalBytes, te.data.Len())
+		count += 1
+		out.Push(acore.ArchiveEntry{
+			path: safePath
+			kind: kind
+			mode: te.mode as U32
+			mtimeUnix: te.mtime
+			linkTarget: te.linkname
+			data: te.data
+		})
+	}
+	.Ok(out)
+}
+
+fun TarCodecForFormat(fmt: acore.ArchiveFormat) -> ?acore.Codec {
+	match fmt {
+		.TarGz => .Some(.Gzip)
+		.TarZst => .Some(.Zstd)
+		.TarLz4 => .Some(.Lz4)
+		.TarBr => .Some(.Brotli)
+		_ => .None
+	}
+}
+
+/// Packs `entries` into any supported format (`.acorn`, `.zip`, `.tar`, `.tar.gz`, `.tar.zst`, `.tar.lz4`, `.tar.br`).
+pub fun PackFormat(
+	fmt: acore.ArchiveFormat,
+	entries: List[acore.ArchiveEntry],
+	opts: acore.PackOptions,
+) -> List[U8] ! acore.AcornError {
+	try opts.Validate()
+	match fmt {
+		.Acorn => aformat.PackAcorn(entries, opts)
+		.Zip => {
+			if opts.password != .None || opts.recoveryPercent > 0 {
+				return .Err(acore.AcornError.New(.UnsupportedFormat, "encryption and recovery records require native .acorn format"))
+			}
+			var w = zip.Writer.New()
+			let method = if opts.codec == .Store {
+				zip.METHOD_STORE
+			} else {
+				zip.METHOD_DEFLATE
+			}
+			for e in entries {
+				let safePath = try asec.ValidateArchivePath(e.path, asec.DEFAULT_MAX_PATH_LEN)
+				match e.kind {
+					.File => {
+						match w.AddBytes(safePath, e.data, method) {
+							.Ok(_) => {}
+							.Err(err) => return .Err(MapZipError(err))
+						}
+					}
+					.Directory => {
+						match w.AddDir(safePath) {
+							.Ok(_) => {}
+							.Err(err) => return .Err(MapZipError(err))
+						}
+					}
+					.Symlink => {
+						return .Err(acore.AcornError.New(.UnsupportedFormat, "symlink packing is not supported in .zip compat mode"))
+					}
+				}
+			}
+			match w.Finish() {
+				.Ok(b) => .Ok(b)
+				.Err(err) => .Err(MapZipError(err))
+			}
+		}
+		.Tar | .TarGz | .TarZst | .TarLz4 | .TarBr => {
+			if opts.password != .None || opts.recoveryPercent > 0 {
+				return .Err(acore.AcornError.New(.UnsupportedFormat, "encryption and recovery records require native .acorn format"))
+			}
+			let tarEntries = try ToTarEntries(entries)
+			let tarBytes = match tar.Encode(tarEntries) {
+				.Ok(b) => b
+				.Err(err) => return .Err(MapTarError(err))
+			}
+			match TarCodecForFormat(fmt) {
+				.Some(c) => acodec.CompressBytes(c, tarBytes.AsSlice(), opts.level)
+				.None => .Ok(tarBytes)
+			}
+		}
+	}
+}
+
+/// Extracts and validates all entries from any supported archive format in memory.
+pub fun ExtractFormat(
+	fmt: acore.ArchiveFormat,
+	archiveBytes: Slice[U8],
+	opts: asec.ExtractOptions,
+) -> List[acore.ArchiveEntry] ! acore.AcornError {
+	try opts.Validate()
+	match fmt {
+		.Acorn => aformat.ExtractAcorn(archiveBytes, opts)
+		.Zip => {
+			let buf = List[U8].WithCapacity(archiveBytes.Len())
+			buf.AppendSlice(archiveBytes)
+			let zLimits = ZipLimitsFrom(opts.limits)
+			let arch = match zip.Archive.OpenWithLimits(buf, zLimits) {
+				.Ok(a) => a
+				.Err(err) => return .Err(MapZipError(err))
+			}
+			let rawEntries = arch.Entries()
+			let out = List[acore.ArchiveEntry].WithCapacity(rawEntries.Len())
+			let knownSymlinks: Map[String, String] = [:]
+			var totalBytes: I64 = 0
+			var count: I64 = 0
+			for ze in rawEntries {
+				let safePath = try asec.ValidateArchivePath(ze.name, opts.limits.maxPathLen)
+				try asec.CheckNoSymlinkPivot(safePath, knownSymlinks)
+				if ze.IsSymlink() {
+					if !opts.limits.allowSymlinks {
+						return .Err(acore.AcornError.New(
+							.SymlinkEscape,
+							"zip symlink extraction disabled by security policy: " + safePath,
+						))
+					}
+					let targetBytes = match arch.ReadEntrySecure(ze, zLimits) {
+						.Ok(b) => b
+						.Err(err) => return .Err(MapZipError(err))
+					}
+					let target = if targetBytes.Len() > 0 {
+						String.FromBytes(targetBytes.AsSlice())
+					} else {
+						""
+					}
+					_ = try asec.ValidateSymlinkTarget(safePath, target, knownSymlinks, opts.limits.maxPathLen)
+					knownSymlinks.Set(safePath, target)
+					totalBytes = try opts.limits.CheckEntryBudget(count, totalBytes, 0)
+					count += 1
+					out.Push(acore.ArchiveEntry.Symlink(safePath, target))
+				} else if ze.IsDir() {
+					totalBytes = try opts.limits.CheckEntryBudget(count, totalBytes, 0)
+					count += 1
+					out.Push(acore.ArchiveEntry.Dir(safePath))
+				} else {
+					let payload = match arch.ReadEntrySecure(ze, zLimits) {
+						.Ok(b) => b
+						.Err(err) => return .Err(MapZipError(err))
+					}
+					try opts.limits.CheckExpansionRatio(ze.CompressedSize64(), payload.Len())
+					totalBytes = try opts.limits.CheckEntryBudget(count, totalBytes, payload.Len())
+					count += 1
+					out.Push(acore.ArchiveEntry{
+						path: safePath
+						kind: .File
+						mode: 0o644u32
+						mtimeUnix: 0
+						linkTarget: ""
+						data: payload
+					})
+				}
+			}
+			.Ok(out)
+		}
+		.Tar | .TarGz | .TarZst | .TarLz4 | .TarBr => {
+			// Allow tar framing overhead (512B header per entry + 1 KiB EOF) bounded by maxTotalBytes.
+			let tarCap = opts.limits.maxTotalBytes + 16_777_216
+			let tarBytes: List[U8] = match TarCodecForFormat(fmt) {
+				.Some(c) => try acodec.DecompressBounded(c, archiveBytes, tarCap, opts.limits)
+				.None => {
+					if archiveBytes.Len() > tarCap {
+						return .Err(acore.AcornError.New(.LimitExceeded, "tar stream exceeds maximum allowed size"))
+					}
+					let b = List[U8].WithCapacity(archiveBytes.Len())
+					b.AppendSlice(archiveBytes)
+					b
+				}
+			}
+			let raw = match tar.DecodeWithLimits(tarBytes, opts.limits.maxFiles, opts.limits.maxEntryBytes, opts.limits.maxTotalBytes) {
+				.Ok(e) => e
+				.Err(err) => return .Err(MapTarError(err))
+			}
+			FromTarEntries(raw, opts.limits)
+		}
+	}
+}
+
+/// Lists entries for any supported archive format.
+pub fun ListFormat(
+	fmt: acore.ArchiveFormat,
+	archiveBytes: Slice[U8],
+	opts: asec.ExtractOptions,
+) -> List[acore.EntryMeta] ! acore.AcornError {
+	try opts.Validate()
+	if fmt == .Acorn {
+		return aformat.ListAcorn(archiveBytes, opts)
+	}
+	if fmt == .Zip {
+		let buf = List[U8].WithCapacity(archiveBytes.Len())
+		buf.AppendSlice(archiveBytes)
+		let arch = match zip.Archive.OpenWithLimits(buf, ZipLimitsFrom(opts.limits)) {
+			.Ok(a) => a
+			.Err(err) => return .Err(MapZipError(err))
+		}
+		let out = List[acore.EntryMeta].WithCapacity(arch.Entries().Len())
+		for ze in arch.Entries() {
+			let safePath = try asec.ValidateArchivePath(ze.name, opts.limits.maxPathLen)
+			let kind: acore.EntryKind = if ze.IsSymlink() {
+				.Symlink
+			} else if ze.IsDir() {
+				.Directory
+			} else {
+				.File
+			}
+			out.Push(acore.EntryMeta{
+				path: safePath
+				kind: kind
+				mode: 0o644u32
+				mtimeUnix: 0
+				size: ze.UncompressedSize64()
+				compressedSize: ze.CompressedSize64()
+				linkTarget: ""
+				blake3Hex: ""
+				isSolid: false
+			})
+		}
+		return .Ok(out)
+	}
+	let entries = try ExtractFormat(fmt, archiveBytes, opts)
+	let out = List[acore.EntryMeta].WithCapacity(entries.Len())
+	for e in entries {
+		out.Push(acore.EntryMeta{
+			path: e.path
+			kind: e.kind
+			mode: e.mode
+			mtimeUnix: e.mtimeUnix
+			size: e.data.Len()
+			compressedSize: 0
+			linkTarget: e.linkTarget
+			blake3Hex: if e.kind == .File {
+				bytes.HexEncodeSlice(blake3.Hash(e.data.AsSlice()).AsSlice())
+			} else {
+				""
+			}
+			isSolid: true
+		})
+	}
+	.Ok(out)
+}
+
+/// Verifies integrity and security constraints for any supported archive format.
+pub fun VerifyFormat(
+	fmt: acore.ArchiveFormat,
+	archiveBytes: Slice[U8],
+	opts: asec.ExtractOptions,
+) -> acore.VerifyReport ! acore.AcornError {
+	try opts.Validate()
+	if fmt == .Acorn {
+		return aformat.VerifyAcorn(archiveBytes, opts)
+	}
+	let entries = try ExtractFormat(fmt, archiveBytes, opts)
+	var totalBytes: I64 = 0
+	for e in entries {
+		totalBytes += e.data.Len()
+	}
+	.Ok(acore.VerifyReport{
+		format: fmt
+		valid: true
+		entriesChecked: entries.Len()
+		chunksVerified: entries.Len()
+		totalUncompressed: totalBytes
+		rootHashVerified: false
+		recoveryPresent: false
+		corruptedDataBlocks: 0
+		corruptedParityBlocks: 0
+		repairable: false
+		detail: "compatibility format verified cleanly (" + fmt.Name() + ")"
+	})
+}
+
+/// Inspects metadata for any supported archive format.
+pub fun InspectFormat(
+	fmt: acore.ArchiveFormat,
+	archiveBytes: Slice[U8],
+	opts: asec.ExtractOptions,
+) -> acore.ArchiveInfo ! acore.AcornError {
+	try opts.Validate()
+	if fmt == .Acorn {
+		return aformat.InspectAcorn(archiveBytes, opts)
+	}
+	let listed = try ListFormat(fmt, archiveBytes, opts)
+	var totalUncomp: I64 = 0
+	for m in listed {
+		totalUncomp += m.size
+	}
+	let codec: acore.Codec = match fmt {
+		.TarGz => .Gzip
+		.TarZst => .Zstd
+		.TarLz4 => .Lz4
+		.TarBr => .Brotli
+		.Zip => .Gzip
+		_ => .Store
+	}
+	.Ok(acore.ArchiveInfo{
+		format: fmt
+		versionMajor: 0u8
+		versionMinor: 0u8
+		codec: codec
+		solid: fmt != .Zip
+		encrypted: false
+		hideNames: false
+		hasRecovery: false
+		recoveryPercent: 0
+		recoveryDataBlocks: 0
+		recoveryParityBlocks: 0
+		fileCount: listed.Len()
+		chunkCount: listed.Len()
+		totalUncompressed: totalUncomp
+		totalCompressed: archiveBytes.Len()
+		archiveSize: archiveBytes.Len()
+		rootBlake3Hex: bytes.HexEncodeSlice(blake3.Hash(archiveBytes).AsSlice())
+	})
+}

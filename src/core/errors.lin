@@ -1,0 +1,78 @@
+//! Structured error taxonomy for `acorn`.
+//!
+//! Error messages are strictly sanitized and never include passwords,
+//! raw key bytes, or sensitive cryptographic material.
+
+/// Categorized error kinds returned by `acorn` operations.
+pub enum AcornErrorKind {
+	InvalidArgument
+	InvalidFormat
+	UnsupportedFormat
+	UnsupportedCodec
+	CorruptArchive
+	IntegrityMismatch
+	AuthenticationFailed
+	PasswordRequired
+	CryptoError
+	UnsafePath
+	SymlinkEscape
+	LimitExceeded
+	RecoveryUnavailable
+	RecoveryUnrepairable
+	IoError
+	Interrupted
+}
+
+def AcornErrorKind: Eq, ToString {
+	pub fun Eq(self, other: AcornErrorKind) -> Bool {
+		self.ToString() == other.ToString()
+	}
+
+	pub fun ToString(self) -> String {
+		match self {
+			.InvalidArgument => "InvalidArgument"
+			.InvalidFormat => "InvalidFormat"
+			.UnsupportedFormat => "UnsupportedFormat"
+			.UnsupportedCodec => "UnsupportedCodec"
+			.CorruptArchive => "CorruptArchive"
+			.IntegrityMismatch => "IntegrityMismatch"
+			.AuthenticationFailed => "AuthenticationFailed"
+			.PasswordRequired => "PasswordRequired"
+			.CryptoError => "CryptoError"
+			.UnsafePath => "UnsafePath"
+			.SymlinkEscape => "SymlinkEscape"
+			.LimitExceeded => "LimitExceeded"
+			.RecoveryUnavailable => "RecoveryUnavailable"
+			.RecoveryUnrepairable => "RecoveryUnrepairable"
+			.IoError => "IoError"
+			.Interrupted => "Interrupted"
+		}
+	}
+}
+
+/// Structured error returned by all fallible `acorn` library APIs.
+pub struct AcornError {
+	pub kind: AcornErrorKind
+	pub message: String
+}
+
+def AcornError {
+	/// Constructs a new `AcornError` with `kind` and human-readable `message`.
+	pub fun New(kind: AcornErrorKind, message: String) -> AcornError {
+		AcornError{ kind: kind; message: message }
+	}
+
+	/// Returns the structured error kind.
+	pub fun Kind(self) -> AcornErrorKind {
+		self.kind
+	}
+}
+
+def AcornError: ToString {
+	pub fun ToString(self) -> String {
+		if self.message.Len() == 0 {
+			return "acorn: " + self.kind.ToString()
+		}
+		"acorn: " + self.kind.ToString() + ": " + self.message
+	}
+}

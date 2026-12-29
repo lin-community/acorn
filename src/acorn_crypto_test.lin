@@ -1,0 +1,250 @@
+//! Cryptographic security tests: Argon2id + AES-256-GCM AEAD, AAD binding,
+//! chunk-reordering/truncation rejection, `hideNames` secrecy, and volatile `Zeroize`.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun BytesContainAscii(haystack: Slice[U8], needle: String) -> Bool {
+	let nLen = needle.Len()
+	if nLen == 0 || nLen > haystack.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i + nLen <= haystack.Len() {
+		var matched = true
+		var j: I64 = 0
+		for j < nLen {
+			if haystack[i + j] != needle.ByteAt(j) {
+				matched = false
+				break
+			}
+			j += 1
+		}
+		if matched {
+			return true
+		}
+		i += 1
+	}
+	false
+}
+
+@Test
+fun TestEncryptedHideNamesHidesFilenamesAndRejectsWrongPassword(t: ^testing.Test) {
+	let secretPath = "vault/top-secret-payroll-2026.csv"
+	let secretBody = "employee,salary\nalice,250000\nbob,240000\n"
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.Text(secretPath, secretBody),
+		ArchiveEntry.Text(
+			"vault/private-key-backup.txt",
+			"do-not-expose-in-cleartext",
+		),
+	]
+	let pw = "correct-horse-battery-staple-2026"
+	let packed = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		password: .Some(pw)
+		hideNames: true
+		kdf: KdfParams.Fast()
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("encrypted hideNames pack failed: " + e.ToString())
+			return
+		}
+	}
+
+	// Raw archive bytes must NOT contain any plaintext filename or secret body substrings.
+	t.Assert(!BytesContainAscii(packed.AsSlice(), "payroll"))
+	t.Assert(!BytesContainAscii(packed.AsSlice(), "private-key-backup"))
+	t.Assert(!BytesContainAscii(packed.AsSlice(), "alice"))
+
+	// Listing without password must fail closed with PasswordRequired.
+	match List(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("List with hideNames must require password")
+		.Err(e) => t.Equal(e.kind.ToString(), "PasswordRequired")
+	}
+
+	// Wrong password must fail closed with AuthenticationFailed and NEVER leak the password.
+	let wrongPw = "super-secret-wrong-attempt-999"
+	match Extract(packed.AsSlice(), ExtractOptions{ password: .Some(wrongPw) }) {
+		.Ok(_) => t.Fail("Extract with wrong password must fail closed")
+		.Err(e) => {
+			t.Equal(e.kind.ToString(), "AuthenticationFailed")
+			t.Assert(!e.ToString().Contains(wrongPw))
+		}
+	}
+
+	// Correct password lists, verifies, and extracts cleanly.
+	let listed = match List(packed.AsSlice(), ExtractOptions{ password: .Some(pw) }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("List with correct password failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(listed.Len(), 2)
+	t.Equal(listed[0].path, secretPath)
+
+	let extracted = match Extract(packed.AsSlice(), ExtractOptions{ password: .Some(pw) }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Extract with correct password failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(extracted[0].TextContent(), secretBody)
+}
+
+@Test
+fun TestChunkAadRejectsReorderingTruncationAndFlagTampering(t: ^testing.Test) {
+	let salt = match GenerateSalt() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let nonceSeed = match GenerateNonceSeed() {
+		.Ok(n) => n
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	var keys = match DeriveArchiveKeys("aad-test-passphrase", salt.AsSlice(), KdfParams.Fast()) {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let cipher = match ArchiveCipher.New(keys, nonceSeed, salt.AsSlice()) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	defer cipher.Zeroize()
+
+	let pt0 = b"chunk-zero-payload-bytes"
+	let ct0 = match cipher.SealChunk(ACRN_MAGIC, Codec.Zstd.Id(), FLAG_ENCRYPTED, 0u32, 3u32, pt0.Len() as U64, pt0) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+
+	// Valid open succeeds.
+	let opened = match cipher.OpenChunk(ACRN_MAGIC, Codec.Zstd.Id(), FLAG_ENCRYPTED, 0u32, 3u32, pt0.Len() as U64, ct0.AsSlice()) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("valid OpenChunk failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(opened.AsSlice() == pt0)
+
+	// Reordering: opening chunk 0 as chunk 1 must fail closed.
+	match cipher.OpenChunk(ACRN_MAGIC, Codec.Zstd.Id(), FLAG_ENCRYPTED, 1u32, 3u32, pt0.Len() as U64, ct0.AsSlice()) {
+		.Ok(_) => t.Fail("chunk reorder must fail AAD/nonce auth")
+		.Err(e) => t.Equal(e.kind.ToString(), "AuthenticationFailed")
+	}
+
+	// Truncation: opening with totalChunks=2 instead of 3 must fail closed.
+	match cipher.OpenChunk(ACRN_MAGIC, Codec.Zstd.Id(), FLAG_ENCRYPTED, 0u32, 2u32, pt0.Len() as U64, ct0.AsSlice()) {
+		.Ok(_) => t.Fail("chunk truncation (totalChunks mismatch) must fail AAD auth")
+		.Err(e) => t.Equal(e.kind.ToString(), "AuthenticationFailed")
+	}
+
+	// Flag tampering: flipping FLAG_SOLID in AAD must fail closed.
+	match cipher.OpenChunk(
+		ACRN_MAGIC,
+		Codec.Zstd.Id(),
+		FLAG_ENCRYPTED | FLAG_SOLID,
+		0u32,
+		3u32,
+		pt0.Len() as U64,
+		ct0.AsSlice(),
+	) {
+		.Ok(_) => t.Fail("tampered flags must fail AAD auth")
+		.Err(e) => t.Equal(e.kind.ToString(), "AuthenticationFailed")
+	}
+
+	// Codec substitution in AAD must fail closed.
+	match cipher.OpenChunk(ACRN_MAGIC, Codec.Lz4.Id(), FLAG_ENCRYPTED, 0u32, 3u32, pt0.Len() as U64, ct0.AsSlice()) {
+		.Ok(_) => t.Fail("tampered codecId must fail AAD auth")
+		.Err(e) => t.Equal(e.kind.ToString(), "AuthenticationFailed")
+	}
+
+	// Bit flip in ciphertext must fail closed.
+	let flipped = List[U8].WithCapacity(ct0.Len())
+	flipped.AppendSlice(ct0.AsSlice())
+	flipped.Set(0, flipped[0] ^ 0x01u8)
+	match cipher.OpenChunk(ACRN_MAGIC, Codec.Zstd.Id(), FLAG_ENCRYPTED, 0u32, 3u32, pt0.Len() as U64, flipped.AsSlice()) {
+		.Ok(_) => t.Fail("bit-flipped ciphertext must fail GCM tag auth")
+		.Err(e) => t.Equal(e.kind.ToString(), "AuthenticationFailed")
+	}
+
+	// KeyBundle volatile zeroization wipes all 3 subkeys completely to 0.
+	keys.Zeroize()
+	var i: I64 = 0
+	for i < 32 {
+		t.Equal(keys.chunkKey[i], 0u8)
+		t.Equal(keys.manifestKey[i], 0u8)
+		t.Equal(keys.manifestMacKey[i], 0u8)
+		i += 1
+	}
+}
+
+@Test
+fun TestEncryptedVisibleNamesAllowsListWithoutPassword(t: ^testing.Test) {
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.Text("public/report.txt", "confidential contents"),
+	]
+	let pw = "visible-names-password"
+	let packed = match Pack(entries, PackOptions{
+		codec: .Zstd
+		password: .Some(pw)
+		hideNames: false
+		kdf: KdfParams.Fast()
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+
+	// Listing works without password when hideNames == false.
+	let listed = match List(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("List should work without password when hideNames=false: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(listed.Len(), 1)
+	t.Equal(listed[0].path, "public/report.txt")
+
+	// Extraction still requires password and fails closed on wrong password.
+	match Extract(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("Extract must require password")
+		.Err(e) => t.Equal(e.kind.ToString(), "PasswordRequired")
+	}
+	match Extract(packed.AsSlice(), ExtractOptions{ password: .Some("wrong-pw") }) {
+		.Ok(_) => t.Fail("Extract must reject wrong password")
+		.Err(e) => t.Equal(e.kind.ToString(), "AuthenticationFailed")
+	}
+	let extracted = match Extract(packed.AsSlice(), ExtractOptions{ password: .Some(pw) }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Equal(extracted[0].TextContent(), "confidential contents")
+}

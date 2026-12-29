@@ -1,0 +1,150 @@
+//! Argon2id key derivation, fail-closed OS CSPRNG entropy, and volatile key zeroization.
+//!
+//! Entropy generation strictly delegates to `std.rand.Bytes` and fails closed on any OS CSPRNG
+//! failure — it never degrades to a non-cryptographic PRNG or clock seed.
+
+import acorn.core as acore
+import argon2
+import blake3
+import std.crypto
+import std.rand
+
+/// Length in bytes of the Argon2id salt stored in encrypted ACRN headers.
+pub const SALT_LEN: I64 = 16
+
+/// Length in bytes of the base AES-256-GCM nonce seed stored in encrypted ACRN headers.
+pub const NONCE_SEED_LEN: I64 = 12
+
+/// Length in bytes of derived AES-256 and MAC keys.
+pub const KEY_LEN: I64 = 32
+
+/// Length in bytes of AES-GCM authentication tags.
+pub const GCM_TAG_LEN: I64 = 16
+
+/// Length in bytes of BLAKE3 integrity digests.
+pub const BLAKE3_LEN: I64 = 32
+
+const CTX_CHUNK_KEY: String = "acorn v1 2026 chunk aes-256-gcm key"
+const CTX_MANIFEST_KEY: String = "acorn v1 2026 manifest aes-256-gcm key"
+const CTX_MANIFEST_MAC: String = "acorn v1 2026 manifest blake3 mac key"
+
+/// Domain-separated 256-bit subkeys derived from an Argon2id master key.
+pub struct KeyBundle {
+	pub chunkKey: Array[U8, 32]
+	pub manifestKey: Array[U8, 32]
+	pub manifestMacKey: Array[U8, 32]
+}
+
+def KeyBundle {
+	/// Overwrites all derived subkeys in memory using volatile writes.
+	@NoGC
+	pub fun Zeroize(var self) {
+		crypto.Zeroize(self.chunkKey.AsSlice())
+		crypto.Zeroize(self.manifestKey.AsSlice())
+		crypto.Zeroize(self.manifestMacKey.AsSlice())
+	}
+}
+
+/// Securely overwrites every byte of `buf` with `0` using volatile stores.
+@NoGC
+pub fun ZeroizeSlice(buf: Slice[U8]) {
+	crypto.Zeroize(buf)
+}
+
+/// Securely overwrites every byte of `buf` with `0` in place using volatile stores.
+@NoGC
+pub fun ZeroizeBytes(buf: List[U8]) {
+	crypto.Zeroize(buf.AsSlice())
+}
+
+/// Constant-time equality comparison for digests, tags, and MACs.
+@NoGC
+pub fun ConstantTimeEq(a: Slice[U8], b: Slice[U8]) -> Bool {
+	crypto.ConstantTimeEq(a, b)
+}
+
+/// Draws `count` cryptographically secure random bytes from the OS CSPRNG.
+/// Fails closed with `AcornErrorKind.CryptoError` if OS entropy is unavailable.
+pub fun RandomBytes(count: I64) -> List[U8] ! acore.AcornError {
+	if count < 0 {
+		return .Err(acore.AcornError.New(.InvalidArgument, "random byte count cannot be negative"))
+	}
+	match rand.Bytes(count) {
+		.Ok(b) => {
+			if b.Len() != count {
+				return .Err(acore.AcornError.New(.CryptoError, "OS CSPRNG returned short entropy read"))
+			}
+			.Ok(b)
+		}
+		.Err(_) => .Err(acore.AcornError.New(.CryptoError, "OS CSPRNG entropy generation failed"))
+	}
+}
+
+/// Generates a fresh 16-byte OS CSPRNG Argon2id salt (fail-closed).
+pub fun GenerateSalt() -> Array[U8, 16] ! acore.AcornError {
+	let raw = try RandomBytes(SALT_LEN)
+	var out: Array[U8, 16] = Array.Zero()
+	var i: I64 = 0
+	for i < SALT_LEN {
+		out[i] = raw[i]
+		i += 1
+	}
+	ZeroizeBytes(raw)
+	.Ok(out)
+}
+
+/// Generates a fresh 12-byte OS CSPRNG AES-256-GCM base nonce seed (fail-closed).
+pub fun GenerateNonceSeed() -> Array[U8, 12] ! acore.AcornError {
+	let raw = try RandomBytes(NONCE_SEED_LEN)
+	var out: Array[U8, 12] = Array.Zero()
+	var i: I64 = 0
+	for i < NONCE_SEED_LEN {
+		out[i] = raw[i]
+		i += 1
+	}
+	ZeroizeBytes(raw)
+	.Ok(out)
+}
+
+/// Derives domain-separated AES-256-GCM and BLAKE3 MAC keys from `password` + `salt`
+/// using RFC 9106 Argon2id and BLAKE3 KDF mode, zeroizing all temporary buffers.
+pub fun DeriveArchiveKeys(password: String, salt: Slice[U8], params: acore.KdfParams) -> KeyBundle ! acore.AcornError {
+	if password.Len() == 0 {
+		return .Err(acore.AcornError.New(.PasswordRequired, "password is required"))
+	}
+	if salt.Len() != SALT_LEN {
+		return .Err(acore.AcornError.New(.InvalidFormat, "invalid KDF salt length"))
+	}
+	try params.Validate()
+
+	let pwBytes = List[U8].WithCapacity(password.Len())
+	pwBytes.AppendSlice(password.Bytes())
+	defer {
+		ZeroizeBytes(pwBytes)
+	}
+
+	let a2Params = argon2.Params{
+		variant: .Argon2id
+		memoryKiB: params.memoryKiB
+		iterations: params.iterations
+		parallelism: params.parallelism
+		tagLen: KEY_LEN as U32
+		saltLen: SALT_LEN as U32
+	}
+	let masterKey = match argon2.DeriveKeySlice(pwBytes.AsSlice(), salt, a2Params) {
+		.Ok(k) => k
+		.Err(_) => return .Err(acore.AcornError.New(.CryptoError, "Argon2id key derivation failed"))
+	}
+	defer {
+		ZeroizeBytes(masterKey)
+	}
+
+	let chunkKey = blake3.DeriveKey(CTX_CHUNK_KEY, masterKey.AsSlice())
+	let manifestKey = blake3.DeriveKey(CTX_MANIFEST_KEY, masterKey.AsSlice())
+	let manifestMacKey = blake3.DeriveKey(CTX_MANIFEST_MAC, masterKey.AsSlice())
+	.Ok(KeyBundle{
+		chunkKey: chunkKey
+		manifestKey: manifestKey
+		manifestMacKey: manifestMacKey
+	})
+}

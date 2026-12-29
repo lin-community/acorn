@@ -1,0 +1,295 @@
+//! Wire format, metadata serialization, mirrored fallback parsing, and footer-independent
+//! scanning for ACRN v1 Reed-Solomon recovery records.
+
+import acorn.core as acore
+import blake3
+import bytes
+import erasure
+
+/// Primary recovery section magic bytes (`"ACRR"`).
+pub const RECOVERY_MAGIC: Slice[U8] = b"ACRR"
+
+/// Recovery trailer magic bytes (`"ACRREND\x01"`).
+pub const RECOVERY_END_MAGIC: Slice[U8] = b"ACRREND\x01"
+
+const RECOVERY_VERSION: U16 = 1u16
+const META_FIXED_LEN: I64 = 76
+const HASH_LEN: I64 = 32
+const TRAILER_LEN: I64 = 12
+
+/// Decoded metadata for an `.acorn` Reed-Solomon recovery section.
+pub struct RecoveryMeta {
+	pub protectedLen: I64
+	pub manifestOffset: I64
+	pub manifestLen: I64
+	pub archiveFlags: U32
+	pub recoveryPercent: I64
+	pub dataShards: I64
+	pub parityShards: I64
+	pub shardLen: I64
+	pub protectedRootBlake3: Array[U8, 32]
+	pub shardHashes: List[Array[U8, 32]]
+}
+
+/// Block-level health diagnosis produced by scanning data and parity shards against BLAKE3 digests.
+pub struct RecoveryHealth {
+	pub meta: RecoveryMeta
+	pub totalBlocks: I64
+	pub corruptedDataBlocks: I64
+	pub corruptedParityBlocks: I64
+	pub repairable: Bool
+	pub rootMatches: Bool
+}
+
+/// Output of `RepairArchivePayload`: byte-for-byte healed protected payload plus rebuilt recovery section.
+pub struct RepairedPayload {
+	pub protectedPayload: List[U8]
+	pub recoverySection: List[U8]
+	pub manifestOffset: I64
+	pub manifestLen: I64
+	pub archiveFlags: U32
+	pub totalBlocks: I64
+	pub corruptedDataBlocks: I64
+	pub corruptedParityBlocks: I64
+	pub healedBlocks: I64
+	pub alreadyHealthy: Bool
+	pub rootBlake3: Array[U8, 32]
+}
+
+fun ReadArray32(buf: Slice[U8], off: I64) -> Array[U8, 32] {
+	var out: Array[U8, 32] = Array.Zero()
+	var i: I64 = 0
+	for i < 32 {
+		out[i] = buf[off + i]
+		i += 1
+	}
+	out
+}
+
+@NoGC
+fun EqualArray32(a: Array[U8, 32], b: Array[U8, 32]) -> Bool {
+	var diff: U8 = 0u8
+	var i: I64 = 0
+	for i < 32 {
+		diff |= a[i] ^ b[i]
+		i += 1
+	}
+	diff == 0u8
+}
+
+fun SliceEqualsAt(buf: Slice[U8], off: I64, expected: Slice[U8]) -> Bool {
+	if off < 0 || off + expected.Len() > buf.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < expected.Len() {
+		if buf[off + i] != expected[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun SerializeMeta(meta: RecoveryMeta) -> List[U8] {
+	let totalShards = meta.dataShards + meta.parityShards
+	let out = List[U8].WithCapacity(META_FIXED_LEN + totalShards * HASH_LEN)
+	out.AppendSlice(RECOVERY_MAGIC)
+	bytes.AppendU16Le(out, RECOVERY_VERSION)
+	bytes.AppendU16Le(out, meta.recoveryPercent as U16)
+	bytes.AppendU64Le(out, meta.protectedLen as U64)
+	bytes.AppendU64Le(out, meta.manifestOffset as U64)
+	bytes.AppendU64Le(out, meta.manifestLen as U64)
+	bytes.AppendU32Le(out, meta.archiveFlags)
+	bytes.AppendU16Le(out, meta.dataShards as U16)
+	bytes.AppendU16Le(out, meta.parityShards as U16)
+	bytes.AppendU32Le(out, meta.shardLen as U32)
+	out.AppendSlice(meta.protectedRootBlake3.AsSlice())
+	for h in meta.shardHashes {
+		out.AppendSlice(h.AsSlice())
+	}
+	out
+}
+
+fun ParseMetaBlock(metaSlice: Slice[U8], expectedHash: Slice[U8]) -> RecoveryMeta ! acore.AcornError {
+	if metaSlice.Len() < META_FIXED_LEN || expectedHash.Len() != HASH_LEN {
+		return .Err(acore.AcornError.New(.CorruptArchive, "truncated recovery metadata block"))
+	}
+	let actualHash = blake3.Hash(metaSlice)
+	if !EqualArray32(actualHash, ReadArray32(expectedHash, 0)) {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "recovery metadata BLAKE3 mismatch"))
+	}
+	if !SliceEqualsAt(metaSlice, 0, RECOVERY_MAGIC) {
+		return .Err(acore.AcornError.New(.InvalidFormat, "invalid recovery metadata magic"))
+	}
+	let ver = match bytes.ReadU16LeSlice(metaSlice, 4) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated recovery version"))
+	}
+	if ver != RECOVERY_VERSION {
+		return .Err(acore.AcornError.New(.UnsupportedFormat, "unsupported recovery record version"))
+	}
+	let recPct = match bytes.ReadU16LeSlice(metaSlice, 6) {
+		.Ok(v) => v as I64
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated recoveryPercent"))
+	}
+	let protLen = match bytes.ReadU64LeSlice(metaSlice, 8) {
+		.Ok(v) => v as I64
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated protectedLen"))
+	}
+	let manOff = match bytes.ReadU64LeSlice(metaSlice, 16) {
+		.Ok(v) => v as I64
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated manifestOffset"))
+	}
+	let manLen = match bytes.ReadU64LeSlice(metaSlice, 24) {
+		.Ok(v) => v as I64
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated manifestLen"))
+	}
+	let flags = match bytes.ReadU32LeSlice(metaSlice, 32) {
+		.Ok(v) => v
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated archiveFlags"))
+	}
+	let k = match bytes.ReadU16LeSlice(metaSlice, 36) {
+		.Ok(v) => v as I64
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated dataShards"))
+	}
+	let m = match bytes.ReadU16LeSlice(metaSlice, 38) {
+		.Ok(v) => v as I64
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated parityShards"))
+	}
+	let shardLen = match bytes.ReadU32LeSlice(metaSlice, 40) {
+		.Ok(v) => v as I64
+		.Err(_) => return .Err(acore.AcornError.New(.CorruptArchive, "truncated shardLen"))
+	}
+	if k <= 0 || m <= 0 || k + m > erasure.RS_MAX_TOTAL_SHARDS || shardLen <= 0 || protLen <= 0 {
+		return .Err(acore.AcornError.New(.CorruptArchive, "invalid recovery shard geometry"))
+	}
+	let expectedMetaLen = META_FIXED_LEN + (k + m) * HASH_LEN
+	if metaSlice.Len() != expectedMetaLen {
+		return .Err(acore.AcornError.New(.CorruptArchive, "recovery metadata length mismatch"))
+	}
+	let rootHash = ReadArray32(metaSlice, 44)
+	let shardHashes = List[Array[U8, 32]].WithCapacity(k + m)
+	var i: I64 = 0
+	for i < k + m {
+		shardHashes.Push(ReadArray32(metaSlice, META_FIXED_LEN + i * HASH_LEN))
+		i += 1
+	}
+	.Ok(RecoveryMeta{
+		protectedLen: protLen
+		manifestOffset: manOff
+		manifestLen: manLen
+		archiveFlags: flags
+		recoveryPercent: recPct
+		dataShards: k
+		parityShards: m
+		shardLen: shardLen
+		protectedRootBlake3: rootHash
+		shardHashes: shardHashes
+	})
+}
+
+fun AssembleSection(meta: RecoveryMeta, parityShardsData: List[List[U8]]) -> List[U8] {
+	let metaBytes = SerializeMeta(meta)
+	let metaHash = blake3.Hash(metaBytes.AsSlice())
+	let parityTotal = meta.parityShards * meta.shardLen
+	let totalLen = metaBytes.Len() + HASH_LEN + parityTotal + metaBytes.Len() + HASH_LEN + TRAILER_LEN
+	let out = List[U8].WithCapacity(totalLen)
+	out.AppendSlice(metaBytes.AsSlice())
+	out.AppendSlice(metaHash.AsSlice())
+	for ps in parityShardsData {
+		out.AppendSlice(ps.AsSlice())
+	}
+	out.AppendSlice(metaBytes.AsSlice())
+	out.AppendSlice(metaHash.AsSlice())
+	bytes.AppendU32Le(out, metaBytes.Len() as U32)
+	out.AppendSlice(RECOVERY_END_MAGIC)
+	out
+}
+
+/// Parses a recovery section using the primary metadata block first, automatically falling
+/// back to the mirrored tail metadata block if primary metadata suffered bit-rot.
+pub fun ParseRecoverySection(section: Slice[U8]) -> struct(RecoveryMeta, I64) ! acore.AcornError {
+	if section.Len() < META_FIXED_LEN + HASH_LEN * 2 + TRAILER_LEN {
+		return .Err(acore.AcornError.New(.RecoveryUnavailable, "recovery section too short"))
+	}
+	if SliceEqualsAt(section, 0, RECOVERY_MAGIC) && section.Len() >= META_FIXED_LEN {
+		if let .Ok(kVal) = bytes.ReadU16LeSlice(section, 36) {
+			if let .Ok(mVal) = bytes.ReadU16LeSlice(section, 38) {
+				let totalShards = kVal as I64 + mVal as I64
+				let metaLen = META_FIXED_LEN + totalShards * HASH_LEN
+				if totalShards >= 2 && totalShards <= erasure.RS_MAX_TOTAL_SHARDS &&
+						metaLen + HASH_LEN <= section.Len() {
+					if let .Ok(meta) = ParseMetaBlock(section[0..metaLen], section[metaLen..metaLen + HASH_LEN]) {
+						let parityOff = metaLen + HASH_LEN
+						let parityBytes = meta.parityShards * meta.shardLen
+						if parityOff + parityBytes <= section.Len() {
+							return .Ok(.(meta, parityOff))
+						}
+					}
+				}
+			}
+		}
+	}
+
+	let endPos = section.Len()
+	if SliceEqualsAt(section, endPos - 8, RECOVERY_END_MAGIC) {
+		if let .Ok(mirrorLenU32) = bytes.ReadU32LeSlice(section, endPos - TRAILER_LEN) {
+			let mirrorLen = mirrorLenU32 as I64
+			let mirrorHashOff = endPos - TRAILER_LEN - HASH_LEN
+			let mirrorStart = mirrorHashOff - mirrorLen
+			if mirrorLen >= META_FIXED_LEN && mirrorStart >= 0 {
+				if let .Ok(meta) = ParseMetaBlock(section[mirrorStart..mirrorHashOff], section[mirrorHashOff..mirrorHashOff + HASH_LEN]) {
+					let parityOff = mirrorLen + HASH_LEN
+					let parityBytes = meta.parityShards * meta.shardLen
+					if parityOff + parityBytes <= mirrorStart {
+						return .Ok(.(meta, parityOff))
+					}
+				}
+			}
+		}
+	}
+	.Err(acore.AcornError.New(.RecoveryUnrepairable, "both primary and mirrored recovery headers are corrupted"))
+}
+
+/// Scans an archive buffer backward for the mirrored `ACRREND\x01` recovery trailer when the
+/// outer archive footer itself has been damaged by bit-rot.
+pub fun LocateRecoverySection(
+	archiveBytes: Slice[U8],
+	hintOffset: I64,
+	hintLen: I64,
+) -> struct(I64, I64) ! acore.AcornError {
+	if hintOffset > 0 && hintLen > 0 && hintOffset + hintLen <= archiveBytes.Len() {
+		if let .Ok(_) = ParseRecoverySection(archiveBytes[hintOffset..hintOffset + hintLen]) {
+			return .Ok(.(hintOffset, hintLen))
+		}
+	}
+	if archiveBytes.Len() < TRAILER_LEN + META_FIXED_LEN + HASH_LEN {
+		return .Err(acore.AcornError.New(.RecoveryUnavailable, "no recovery record present in archive"))
+	}
+	var endPos = archiveBytes.Len()
+	for endPos >= TRAILER_LEN + META_FIXED_LEN + HASH_LEN {
+		if SliceEqualsAt(archiveBytes, endPos - 8, RECOVERY_END_MAGIC) {
+			if let .Ok(mirrorLenU32) = bytes.ReadU32LeSlice(archiveBytes, endPos - TRAILER_LEN) {
+				let mirrorLen = mirrorLenU32 as I64
+				let mirrorHashOff = endPos - TRAILER_LEN - HASH_LEN
+				let mirrorStart = mirrorHashOff - mirrorLen
+				if mirrorLen >= META_FIXED_LEN && mirrorStart >= 0 {
+					if let .Ok(meta) = ParseMetaBlock(
+						archiveBytes[mirrorStart..mirrorHashOff],
+						archiveBytes[mirrorHashOff..mirrorHashOff + HASH_LEN],
+					) {
+						let secLen = mirrorLen + HASH_LEN + meta.parityShards * meta.shardLen + mirrorLen +
+							HASH_LEN + TRAILER_LEN
+						let secOff = endPos - secLen
+						if secOff >= 0 && secOff == meta.protectedLen {
+							return .Ok(.(secOff, secLen))
+						}
+					}
+				}
+			}
+		}
+		endPos -= 1
+	}
+	.Err(acore.AcornError.New(.RecoveryUnavailable, "no valid recovery record found in archive"))
+}
