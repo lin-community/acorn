@@ -33,7 +33,18 @@ acorn a --password-env ACORN_PW --hide-names --recovery 5 vault.acorn secrets/
 acorn t --password-env ACORN_PW vault.acorn
 acorn r damaged.acorn -o healed.acorn
 acorn x --password-env ACORN_PW --max-bytes 256MiB -o restored/ vault.acorn
+
+# 启动 100% 纯 Lin 零 FFI 桌面图形界面（自动以独立窗口打开，严格绑定 127.0.0.1）
+acorn gui                         # 或别名 acorn ui
+acorn gui vault.acorn             # 启动并直接预览指定归档（支持 -mhe 密码解锁）
+acorn gui --port 41234 --no-open  # 指定回环端口且仅打印带令牌 URL，不自动弹窗
 ```
+
+### 纯 Lin 桌面图形界面（`acorn gui` / `acorn ui`）
+
+单二进制内置 **森林橡果极简风（Forest Acorn）** 离线桌面工作台，零外部 CDN、零 C FFI、零 `unsafe`：
+- **默认拒止本地安全**：严格绑定 `127.0.0.1`，每次启动生成 256-bit CSPRNG 一次性会话令牌（通过 `#token=<hex>` 传入后立即 `history.replaceState` 擦除，请求统一校验 `Host` / `Origin` / 恒定时间 `X-Acorn-Token` 与 `<= 1 MiB` 请求体上限，绝不回显密码）。
+- **全功能可视化操作**：中英文与浅色/深色主题切换、内置文件/目录选择器（支持多选打包、单选打开、目录解压及 Windows 盘符快捷跳转）、归档详情与 BLAKE3 根哈希面板、`-mhe` 隐藏文件名解锁、压缩/安全解压/校验/Reed-Solomon 一键自愈修复与安全退出。
 
 ## 一键安装与桌面右键菜单（零 Root / 零管理员提权）
 
@@ -60,7 +71,7 @@ irm https://raw.githubusercontent.com/lin-community/acorn/main/scripts/install.p
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.1.0" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.1.1" }
 ```
 
 ```lin

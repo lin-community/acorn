@@ -1,0 +1,357 @@
+//! Security, CLI argument, static asset, and end-to-end API tests for `acorn gui`.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.json
+import std.os
+import std.testing
+
+fun MakeTestGuiCtx(port: I64, token: String, workDir: String) -> GuiApiContext {
+	GuiApiContext{
+		security: GuiSecurityConfig{ port: port; token: token }
+		initialArchive: ""
+		hostOs: os.HostOs()
+		cwd: workDir
+		homeDir: workDir
+	}
+}
+
+@Test
+fun TestGuiCliArgsParsing(t: ^testing.Test) {
+	let c1 = match ParseCliArgs(["acorn", "gui", "--port", "41234", "--no-open", "backup.acorn"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ParseCliArgs gui failed: " + e)
+			return
+		}
+	}
+	match c1.command {
+		.Gui => {}
+		_ => t.Fail("expected Gui command")
+	}
+	t.Equal(c1.guiPort, 41234)
+	t.Assert(c1.guiNoOpen)
+	t.Equal(c1.positionals.Len(), 1)
+	t.Equal(c1.positionals[0], "backup.acorn")
+
+	let c2 = match ParseCliArgs(["acorn", "ui"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ParseCliArgs ui alias failed: " + e)
+			return
+		}
+	}
+	match c2.command {
+		.Gui => {}
+		_ => t.Fail("expected Gui command for ui alias")
+	}
+	t.Equal(c2.guiPort, 0)
+	t.Assert(!c2.guiNoOpen)
+
+	match ParseCliArgs(["acorn", "gui", "--port", "70000"]) {
+		.Ok(_) => t.Fail("port > 65535 must be rejected")
+		.Err(_) => {}
+	}
+}
+
+@Test
+fun TestGuiSecurityHostOriginTokenAndBodyCap(t: ^testing.Test) {
+	let tok1 = match GenerateSessionToken() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let tok2 = match GenerateSessionToken() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(tok1.Len(), 64)
+	t.Assert(tok1 != tok2)
+	t.Assert(VerifyTokenConstantTime(tok1, tok1))
+	t.Assert(!VerifyTokenConstantTime(tok1, tok2))
+	t.Assert(!VerifyTokenConstantTime(tok1, "short"))
+
+	t.Assert(ValidateHostHeader(.Some("127.0.0.1:8765"), 8765))
+	t.Assert(ValidateHostHeader(.Some("localhost:8765"), 8765))
+	t.Assert(ValidateHostHeader(.Some("LOCALHOST:8765"), 8765))
+	t.Assert(!ValidateHostHeader(.Some("127.0.0.1:9999"), 8765))
+	t.Assert(!ValidateHostHeader(.Some("evil.example:8765"), 8765))
+	t.Assert(!ValidateHostHeader(.None, 8765))
+
+	t.Assert(ValidateOriginHeader(.None, 8765))
+	t.Assert(ValidateOriginHeader(.Some("http://127.0.0.1:8765"), 8765))
+	t.Assert(ValidateOriginHeader(.Some("http://localhost:8765"), 8765))
+	t.Assert(!ValidateOriginHeader(.Some("http://127.0.0.1:8765/"), 8765))
+	t.Assert(!ValidateOriginHeader(.Some("https://evil.example"), 8765))
+	t.Assert(!ValidateOriginHeader(.Some("null"), 8765))
+
+	let sec = GuiSecurityConfig{ port: 8765; token: tok1 }
+	let okDec = AuthorizeApiRequest(sec, .Some("127.0.0.1:8765"), .Some("http://127.0.0.1:8765"), .Some(tok1), 128)
+	t.Assert(okDec.allowed)
+	t.Equal(okDec.status, 200)
+
+	let badTok = AuthorizeApiRequest(sec, .Some("127.0.0.1:8765"), .None, .None, 0)
+	t.Assert(!badTok.allowed)
+	t.Equal(badTok.status, 403)
+
+	let badHost = AuthorizeApiRequest(sec, .Some("attacker.local:8765"), .None, .Some(tok1), 0)
+	t.Assert(!badHost.allowed)
+	t.Equal(badHost.status, 403)
+
+	let badOrig = AuthorizeApiRequest(sec, .Some("127.0.0.1:8765"), .Some("http://evil.local"), .Some(tok1), 0)
+	t.Assert(!badOrig.allowed)
+	t.Equal(badOrig.status, 403)
+
+	let tooBig = AuthorizeApiRequest(sec, .Some("127.0.0.1:8765"), .None, .Some(tok1), GUI_MAX_BODY_BYTES + 1)
+	t.Assert(!tooBig.allowed)
+	t.Equal(tooBig.status, 413)
+}
+
+@Test
+fun TestGuiStaticAssetsAndHostCheck(t: ^testing.Test) {
+	let tok = match GenerateSessionToken() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let ctx = MakeTestGuiCtx(45123, tok, ".")
+	let host: ?String = .Some("127.0.0.1:45123")
+
+	let page = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/"; host: host })
+	t.Equal(page.status, 200)
+	t.Assert(page.contentType.StartsWith("text/html"))
+	t.Assert(page.body.Contains("/app.css"))
+	t.Assert(page.body.Contains("/app.js"))
+
+	let css = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/app.css"; host: host })
+	t.Equal(css.status, 200)
+	t.Assert(css.body.Contains("--paper"))
+
+	let js = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/app.js"; host: host })
+	t.Equal(js.status, 200)
+	t.Assert(js.body.Contains("history.replaceState"))
+	t.Assert(js.body.Contains("X-Acorn-Token"))
+
+	let svg = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/acorn.svg"; host: host })
+	t.Equal(svg.status, 200)
+	t.Assert(svg.body.Contains("<svg"))
+
+	let badHostPage = HandleGuiRequest(
+		ctx,
+		GuiHttpRequest{ method: "GET"; path: "/"; host: .Some("evil.example:45123") },
+	)
+	t.Equal(badHostPage.status, 403)
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Test) {
+	let root = t.TempDir()
+	let srcDir = root + "/docs"
+	let archPath = root + "/vault.acorn"
+	let extDir = root + "/restored"
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.WriteText(srcDir + "/readme.txt", "Forest Acorn pure-Lin GUI end-to-end payload!\n")
+	_ = fs.WriteText(srcDir + "/notes.md", "# Notes\nReed-Solomon self-healing test.\n")
+
+	let tok = match GenerateSessionToken() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let ctx = MakeTestGuiCtx(45124, tok, root)
+	let host: ?String = .Some("127.0.0.1:45124")
+	let origin: ?String = .Some("http://127.0.0.1:45124")
+
+	// 1. Unauthorized status check fails closed (403)
+	let unauth = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/api/status"; host: host })
+	t.Equal(unauth.status, 403)
+
+	// 2. Authorized status returns version 0.1.1
+	let st = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "GET"
+		path: "/api/status"
+		host: host
+		origin: origin
+		token: .Some(tok)
+	})
+	t.Equal(st.status, 200)
+	t.Assert(st.body.Contains(#""version":"0.1.1""#))
+
+	// 3. FS browser lists temp root and sees docs dir
+	let fsBody: Map[String, json.Value] = [:]
+	fsBody.Set("path", .Str(root))
+	let fsResp = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/fs/list"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(fsBody).Stringify()
+	})
+	t.Equal(fsResp.status, 200)
+	t.Assert(fsResp.body.Contains(#""name":"docs""#))
+
+	// 4. Pack encrypted + hideNames (-mhe) + 10% RS recovery archive
+	let secretPw = "gui-super-secret-pass-2026"
+	let packMap: Map[String, json.Value] = [:]
+	packMap.Set("output", .Str(archPath))
+	packMap.Set("inputs", .Arr([.Str(srcDir)]))
+	packMap.Set("format", .Str("acorn"))
+	packMap.Set("codec", .Str("zstd"))
+	packMap.Set("level", .Int(3))
+	packMap.Set("solid", .Bool(true))
+	packMap.Set("recoveryPercent", .Int(10))
+	packMap.Set("password", .Str(secretPw))
+	packMap.Set("hideNames", .Bool(true))
+	packMap.Set("kdf", .Str("fast"))
+	let packResp = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/pack"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(packMap).Stringify()
+	})
+	t.Equal(packResp.status, 200)
+	t.Assert(!packResp.body.Contains(secretPw))
+
+	// 5. List without password returns locked=true + hideNames=true (for -mhe prompt)
+	let listLockedMap: Map[String, json.Value] = [:]
+	listLockedMap.Set("path", .Str(archPath))
+	let listLocked = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/list"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(listLockedMap).Stringify()
+	})
+	t.Equal(listLocked.status, 200)
+	t.Assert(listLocked.body.Contains(#""locked":true"#))
+	t.Assert(listLocked.body.Contains(#""needsPassword":true"#))
+
+	// 6. List with wrong password returns 401 and does not echo password
+	let wrongPw = "wrong-pw-never-echo"
+	let listBadMap: Map[String, json.Value] = [:]
+	listBadMap.Set("path", .Str(archPath))
+	listBadMap.Set("password", .Str(wrongPw))
+	let listBad = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/list"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(listBadMap).Stringify()
+	})
+	t.Equal(listBad.status, 401)
+	t.Assert(!listBad.body.Contains(wrongPw))
+
+	// 7. List with correct password unlocks manifest entries
+	let listOkMap: Map[String, json.Value] = [:]
+	listOkMap.Set("path", .Str(archPath))
+	listOkMap.Set("password", .Str(secretPw))
+	let listOk = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/list"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(listOkMap).Stringify()
+	})
+	t.Equal(listOk.status, 200)
+	t.Assert(listOk.body.Contains(#""locked":false"#))
+	t.Assert(listOk.body.Contains("docs/readme.txt"))
+
+	// 8. Corrupt a byte -> /api/archive/test reports repairable -> /api/archive/repair heals!
+	let raw = match fs.ReadBytes(archPath) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	raw.Set(75, raw[75] ^ 0xFFu8)
+	_ = fs.WriteBytes(archPath, raw.AsSlice())
+
+	let testBad = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/test"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(listOkMap).Stringify()
+	})
+	t.Equal(testBad.status, 200)
+	t.Assert(testBad.body.Contains(#""valid":false"#))
+	t.Assert(testBad.body.Contains(#""repairable":true"#))
+
+	let repMap: Map[String, json.Value] = [:]
+	repMap.Set("path", .Str(archPath))
+	let repResp = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/repair"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(repMap).Stringify()
+	})
+	t.Equal(repResp.status, 200)
+	t.Assert(repResp.body.Contains(#""repaired":true"#))
+
+	let testOk = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/test"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(listOkMap).Stringify()
+	})
+	t.Equal(testOk.status, 200)
+	t.Assert(testOk.body.Contains(#""valid":true"#))
+
+	// 9. Extract to destination dir and verify restored file
+	let extMap: Map[String, json.Value] = [:]
+	extMap.Set("path", .Str(archPath))
+	extMap.Set("dest", .Str(extDir))
+	extMap.Set("password", .Str(secretPw))
+	let extResp = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/extract"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(extMap).Stringify()
+	})
+	t.Equal(extResp.status, 200)
+	let restored = match fs.ReadText(extDir + "/docs/readme.txt") {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Equal(restored, "Forest Acorn pure-Lin GUI end-to-end payload!\n")
+
+	// 10. Shutdown endpoint sets shouldShutdown=true
+	let shut = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/shutdown"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: "{}"
+	})
+	t.Equal(shut.status, 200)
+	t.Assert(shut.shouldShutdown)
+}

@@ -1,0 +1,380 @@
+//! Target-agnostic HTTP API router, status, and filesystem browser handlers for `acorn gui`.
+//!
+//! Compiles on all targets (macOS, Linux, Windows, and `wasm32-wasi`) without `std.http` or FFI.
+//! Every `/api/*` endpoint enforces fail-closed `AuthorizeApiRequest` (`Host`, `Origin`,
+//! constant-time `X-Acorn-Token`, and `<= 1 MiB` body cap) and never logs/echoes passwords.
+
+import acorn
+import std.fs
+import std.json
+import std.path
+
+/// Portable HTTP request abstraction passed from the OS server or unit tests.
+pub struct GuiHttpRequest {
+	pub method: String
+	pub path: String
+	pub host: ?String = .None
+	pub origin: ?String = .None
+	pub token: ?String = .None
+	pub body: String = ""
+}
+
+/// Portable HTTP response returned by `HandleGuiRequest`.
+pub struct GuiHttpResponse {
+	pub status: I64
+	pub statusText: String
+	pub contentType: String
+	pub body: String
+	pub shouldShutdown: Bool = false
+}
+
+/// Immutable runtime context shared across GUI request handlers.
+pub struct GuiApiContext {
+	pub security: GuiSecurityConfig
+	pub initialArchive: String = ""
+	pub hostOs: String = ""
+	pub cwd: String = "."
+	pub homeDir: String = ""
+}
+
+fun StripQuery(rawPath: String) -> String {
+	var i: I64 = 0
+	for i < rawPath.Len() {
+		if rawPath.ByteAt(i) == b'?' {
+			return rawPath[0..i]
+		}
+		i += 1
+	}
+	rawPath
+}
+
+fun JsonResp(status: I64, statusText: String, obj: Map[String, json.Value]) -> GuiHttpResponse {
+	GuiHttpResponse{
+		status: status
+		statusText: statusText
+		contentType: "application/json; charset=utf-8"
+		body: json.Value.Obj(obj).Stringify()
+		shouldShutdown: false
+	}
+}
+
+fun JsonErr(status: I64, statusText: String, code: String, msg: String) -> GuiHttpResponse {
+	let m: Map[String, json.Value] = [:]
+	m.Set("ok", .Bool(false))
+	m.Set("code", .Str(code))
+	m.Set("error", .Str(msg))
+	if code == "PasswordRequired" || code == "AuthenticationFailed" {
+		m.Set("needsPassword", .Bool(true))
+	}
+	JsonResp(status, statusText, m)
+}
+
+fun JsonAcornErr(err: acorn.AcornError) -> GuiHttpResponse {
+	let kind = err.Kind()
+	let code = kind.ToString()
+	if kind == .PasswordRequired || kind == .AuthenticationFailed {
+		return JsonErr(401, "Unauthorized", code, err.ToString())
+	}
+	if kind == .InvalidArgument || kind == .InvalidFormat || kind == .UnsupportedFormat ||
+			kind == .UnsupportedCodec || kind == .UnsafePath || kind == .SymlinkEscape ||
+			kind == .LimitExceeded {
+		return JsonErr(400, "Bad Request", code, err.ToString())
+	}
+	JsonErr(422, "Unprocessable Entity", code, err.ToString())
+}
+
+fun ParseJsonObjBody(body: String, allowEmpty: Bool) -> Map[String, json.Value] ! GuiHttpResponse {
+	if body.Len() == 0 {
+		if allowEmpty {
+			let empty: Map[String, json.Value] = [:]
+			return .Ok(empty)
+		}
+		return .Err(JsonErr(400, "Bad Request", "InvalidJson", "empty JSON request body"))
+	}
+	let val = match json.Parse(body) {
+		.Ok(v) => v
+		.Err(_) => return .Err(JsonErr(400, "Bad Request", "InvalidJson", "malformed JSON request body"))
+	}
+	match val.AsObj() {
+		.Some(o) => .Ok(o)
+		.None => .Err(JsonErr(400, "Bad Request", "InvalidJson", "JSON body must be an object"))
+	}
+}
+
+fun ObjStr(obj: Map[String, json.Value], key: String, fallback: String) -> String {
+	match obj.Get(key) {
+		.Some(v) => v.AsStr() ?? fallback
+		.None => fallback
+	}
+}
+
+fun ObjBool(obj: Map[String, json.Value], key: String, fallback: Bool) -> Bool {
+	match obj.Get(key) {
+		.Some(v) => v.AsBool() ?? fallback
+		.None => fallback
+	}
+}
+
+fun ObjInt(obj: Map[String, json.Value], key: String, fallback: I64) -> I64 {
+	match obj.Get(key) {
+		.Some(v) => v.AsInt() ?? fallback
+		.None => fallback
+	}
+}
+
+fun ObjOptPassword(obj: Map[String, json.Value]) -> ?String {
+	let pw = ObjStr(obj, "password", "")
+	if pw.Len() == 0 {
+		return .None
+	}
+	.Some(pw)
+}
+
+fun HandleStatus(ctx: GuiApiContext) -> GuiHttpResponse {
+	let m: Map[String, json.Value] = [:]
+	m.Set("ok", .Bool(true))
+	m.Set("version", .Str(acorn.VERSION))
+	m.Set("os", .Str(ctx.hostOs))
+	m.Set("cwd", .Str(ctx.cwd))
+	m.Set("home", .Str(ctx.homeDir))
+	m.Set("initialArchive", .Str(ctx.initialArchive))
+	let fmts: List[json.Value] = [
+		.Str("acorn"), .Str("zip"), .Str("tar.zst"), .Str("tar.gz"), .Str("tar.lz4"),
+		.Str("tar.br"), .Str("tar"),
+	]
+	let codecs: List[json.Value] = [
+		.Str("zstd"), .Str("lz4"), .Str("brotli"), .Str("gzip"), .Str("store"),
+	]
+	m.Set("formats", .Arr(fmts))
+	m.Set("codecs", .Arr(codecs))
+	JsonResp(200, "OK", m)
+}
+
+struct FsListItem {
+	pub name: String
+	pub fullPath: String
+	pub isDir: Bool
+	pub size: I64
+	pub isArchive: Bool
+}
+
+fun SortFsItems(items: List[FsListItem]) {
+	var i: I64 = 1
+	for i < items.Len() {
+		let cur = items[i]
+		var j = i - 1
+		for j >= 0 {
+			let prev = items[j]
+			let prevAfter = (!prev.isDir && cur.isDir) || (prev.isDir == cur.isDir && prev.name > cur.name)
+			if !prevAfter {
+				break
+			}
+			items.Set(j + 1, prev)
+			j -= 1
+		}
+		items.Set(j + 1, cur)
+		i += 1
+	}
+}
+
+fun PushQuickJump(out: List[json.Value], label: String, target: String) {
+	let j: Map[String, json.Value] = [:]
+	j.Set("label", .Str(label))
+	j.Set("path", .Str(target))
+	out.Push(.Obj(j))
+}
+
+fun BuildQuickJumps(ctx: GuiApiContext) -> List[json.Value] {
+	let out: List[json.Value] = []
+	if ctx.homeDir.Len() > 0 && fs.IsDir(ctx.homeDir) {
+		PushQuickJump(out, "Home", ctx.homeDir)
+		let desk = path.Path.New(ctx.homeDir).Join("Desktop").AsString()
+		if fs.IsDir(desk) {
+			PushQuickJump(out, "Desktop", desk)
+		}
+	}
+	if ctx.cwd.Len() > 0 && fs.IsDir(ctx.cwd) && ctx.cwd != ctx.homeDir {
+		PushQuickJump(out, "Workspace", ctx.cwd)
+	}
+	if ctx.hostOs == "windows" {
+		let letters = "CDEFGHIJKLMNOPQRSTUVWXYZ"
+		var i: I64 = 0
+		for i < letters.Len() {
+			let drv = letters[i..i + 1] + ":/"
+			if fs.IsDir(drv) {
+				PushQuickJump(out, letters[i..i + 1] + ":", drv)
+			}
+			i += 1
+		}
+	} else if fs.IsDir("/") {
+		PushQuickJump(out, "/", "/")
+	}
+	out
+}
+
+fun HandleFsList(ctx: GuiApiContext, body: String) -> GuiHttpResponse {
+	let obj = match ParseJsonObjBody(body, true) {
+		.Ok(o) => o
+		.Err(resp) => return resp
+	}
+	var target = TrimAsciiWs(ObjStr(obj, "path", ""))
+	if target.Len() == 0 {
+		target = if ctx.cwd.Len() > 0 {
+			ctx.cwd
+		} else if ctx.homeDir.Len() > 0 {
+			ctx.homeDir
+		} else {
+			"."
+		}
+	}
+	let cleanPath = path.Path.New(target).Clean().AsString()
+	if !fs.IsDir(cleanPath) {
+		return JsonErr(400, "Bad Request", "NotDirectory", "directory not found: " + cleanPath)
+	}
+	let names = match fs.ListEntries(cleanPath) {
+		.Ok(v) => v
+		.Err(e) => return JsonErr(400, "Bad Request", "IoError", "failed to list directory: " + e.ToString())
+	}
+	let items: List[FsListItem] = []
+	for name in names {
+		if name == "." || name == ".." {
+			continue
+		}
+		let childPath = path.Path.New(cleanPath).Join(name).AsString()
+		let meta = match fs.Lstat(childPath) {
+			.Ok(m) => m
+			.Err(_) => continue
+		}
+		if meta.isSymlink {
+			continue
+		}
+		let isArch = !meta.isDir && acorn.DetectFormatFromPath(name) != .None
+		items.Push(FsListItem{
+			name: name
+			fullPath: childPath
+			isDir: meta.isDir
+			size: meta.size
+			isArchive: isArch
+		})
+	}
+	SortFsItems(items)
+
+	let entriesJson = List[json.Value].WithCapacity(items.Len())
+	for it in items {
+		let em: Map[String, json.Value] = [:]
+		em.Set("name", .Str(it.name))
+		em.Set("path", .Str(it.fullPath))
+		em.Set("isDir", .Bool(it.isDir))
+		em.Set("size", .Int(it.size))
+		em.Set("isArchive", .Bool(it.isArchive))
+		entriesJson.Push(.Obj(em))
+	}
+	let parentStr = path.Path.New(cleanPath).Dir().AsString()
+	let m: Map[String, json.Value] = [:]
+	m.Set("ok", .Bool(true))
+	m.Set("path", .Str(cleanPath))
+	m.Set("parent", .Str(parentStr))
+	m.Set("quickJumps", .Arr(BuildQuickJumps(ctx)))
+	m.Set("entries", .Arr(entriesJson))
+	JsonResp(200, "OK", m)
+}
+
+/// Dispatches an incoming GUI HTTP request (static assets and authenticated `/api/*` routes).
+pub fun HandleGuiRequest(ctx: GuiApiContext, req: GuiHttpRequest) -> GuiHttpResponse {
+	let route = StripQuery(req.path)
+
+	if route.StartsWith("/api/") {
+		let auth = AuthorizeApiRequest(ctx.security, req.host, req.origin, req.token, req.body.Len())
+		if !auth.allowed {
+			return JsonErr(auth.status, auth.statusText, auth.code, auth.message)
+		}
+		if route == "/api/status" && req.method == "GET" {
+			return HandleStatus(ctx)
+		}
+		if route == "/api/fs/list" && req.method == "POST" {
+			return HandleFsList(ctx, req.body)
+		}
+		if route == "/api/archive/inspect" && req.method == "POST" {
+			return HandleArchiveInspect(req.body)
+		}
+		if route == "/api/archive/list" && req.method == "POST" {
+			return HandleArchiveList(req.body)
+		}
+		if route == "/api/archive/pack" && req.method == "POST" {
+			return HandleArchivePack(req.body)
+		}
+		if route == "/api/archive/extract" && req.method == "POST" {
+			return HandleArchiveExtract(req.body)
+		}
+		if route == "/api/archive/test" && req.method == "POST" {
+			return HandleArchiveTest(req.body)
+		}
+		if route == "/api/archive/repair" && req.method == "POST" {
+			return HandleArchiveRepair(req.body)
+		}
+		if route == "/api/shutdown" && req.method == "POST" {
+			let m: Map[String, json.Value] = [:]
+			m.Set("ok", .Bool(true))
+			m.Set("shuttingDown", .Bool(true))
+			var resp = JsonResp(200, "OK", m)
+			resp.shouldShutdown = true
+			return resp
+		}
+		return JsonErr(404, "Not Found", "NotFound", "unknown API endpoint")
+	}
+
+	if !ValidatePageHost(req.host, ctx.security.port) {
+		return GuiHttpResponse{
+			status: 403
+			statusText: "Forbidden"
+			contentType: "text/plain; charset=utf-8"
+			body: "forbidden host\n"
+		}
+	}
+	if req.method != "GET" && req.method != "HEAD" {
+		return GuiHttpResponse{
+			status: 405
+			statusText: "Method Not Allowed"
+			contentType: "text/plain; charset=utf-8"
+			body: "method not allowed\n"
+		}
+	}
+	if route == "/" || route == "/index.html" {
+		return GuiHttpResponse{
+			status: 200
+			statusText: "OK"
+			contentType: "text/html; charset=utf-8"
+			body: GuiHtmlPage()
+		}
+	}
+	if route == "/app.css" {
+		return GuiHttpResponse{
+			status: 200
+			statusText: "OK"
+			contentType: "text/css; charset=utf-8"
+			body: GuiCssStyles()
+		}
+	}
+	if route == "/app.js" {
+		return GuiHttpResponse{
+			status: 200
+			statusText: "OK"
+			contentType: "application/javascript; charset=utf-8"
+			body: GuiJsApp()
+		}
+	}
+	if route == "/acorn.svg" {
+		return GuiHttpResponse{
+			status: 200
+			statusText: "OK"
+			contentType: "image/svg+xml; charset=utf-8"
+			body: GuiLogoSvg()
+		}
+	}
+	GuiHttpResponse{
+		status: 404
+		statusText: "Not Found"
+		contentType: "text/plain; charset=utf-8"
+		body: "not found\n"
+	}
+}

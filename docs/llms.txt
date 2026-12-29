@@ -1,4 +1,4 @@
-# acorn (v0.1.0) — Pure-Lin Modern 7z-Class Archiver, Library & CLI
+# acorn (v0.1.1) — Pure-Lin Modern 7z-Class Archiver, Library, CLI & Desktop GUI
 
 > 4th flagship in the Lin Forest Universe (`Lin` -> `grove` -> `arbor` -> `acorn`).
 > 100% Pure-Lin (`0` FFI), Apache-2.0, requires `Lin >= 0.22.0-rc.1`.
@@ -46,8 +46,9 @@
   - `DesktopTarget` (`Auto`, `Windows`, `MacOS`, `Uos`, `Kylin`, `Kde`, `Gnome`, `Xdg`), `ValidateDesktopBinPath`, `BuildDesktopPlan`, `InstallDesktop`, `UninstallDesktop`.
 
 ## 4. CLI Usage (`cmd/acorn`)
-- Subcommands: `a|pack`, `x|extract`, `l|list`, `t|test`, `r|repair`, `info`, `desktop install|uninstall`, `--version`.
-- Flags: `--codec zstd|lz4|brotli|gzip|store`, `--level 1..9`, `--solid`, `--recovery <0..50>`, `--password-env <VAR>`, `--hide-names`, `--kdf standard|high|fast`, `--threads <N>`, `--max-bytes <size>`, `--max-files <N>`, `--max-ratio <N>`, `-o/--output <path>`, `-f/--force`, `--dry-run`, `--target auto|windows|macos|uos|kylin|kde|gnome|xdg`.
+- Subcommands: `a|pack`, `x|extract`, `l|list`, `t|test`, `r|repair`, `info`, `desktop install|uninstall`, `gui|ui`, `--version`.
+- Flags: `--codec zstd|lz4|brotli|gzip|store`, `--level 1..9`, `--solid`, `--recovery <0..50>`, `--password-env <VAR>`, `--hide-names`, `--kdf standard|high|fast`, `--threads <N>`, `--max-bytes <size>`, `--max-files <N>`, `--max-ratio <N>`, `-o/--output <path>`, `-f/--force`, `--dry-run`, `--target auto|windows|macos|uos|kylin|kde|gnome|xdg`, `--port <0..65535>`, `--no-open`.
+- Desktop GUI (`acorn gui [archive] [--port N] [--no-open]`): 100% Pure-Lin (`std.http`/`std.net`/`std.json`/`std.fs`/`std.path`/`std.process`, `0` FFI, `0` unsafe, `0` CDN) loopback web GUI (`127.0.0.1`) with `--app=` standalone window launcher + OS browser fallback, 256-bit CSPRNG `#token=<hex>` + constant-time `X-Acorn-Token` + strict `Host`/`Origin` + `<= 1 MiB` JSON cap, bilingual zh/EN + light/dark Forest Acorn theme, built-in FS browser, `-mhe` unlock, and Pack/Extract/Test/Repair/Shutdown APIs. Non-desktop targets (`wasm32-wasi`) compile cleanly with a stub.
 - Install scripts: `scripts/install.sh` (macOS/Linux/UOS/Kylin, zero root) and `scripts/install.ps1` (Windows HKCU, zero UAC).
 - Graceful `SIGINT`/`SIGTERM` cleanup unlinks temporary partial output files automatically.
 

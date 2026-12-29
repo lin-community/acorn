@@ -1,0 +1,201 @@
+//! Fail-closed localhost security primitives for `acorn gui`.
+//!
+//! 100% target-agnostic (compiles on native + `wasm32-wasi`):
+//! - 256-bit CSPRNG one-time session token (64 lowercase hex chars)
+//! - Constant-time `X-Acorn-Token` comparison via `acorn.ConstantTimeEq`
+//! - Strict `Host` validation (`127.0.0.1:<port>` / `localhost:<port>`) blocking DNS rebinding
+//! - Strict `Origin` validation (absent or exact `http://127.0.0.1:<port>` / `http://localhost:<port>`)
+//! - Strict JSON request body cap (`<= 1 MiB`)
+//! - Never logs or echoes secrets or passwords.
+
+import acorn
+
+/// Maximum JSON request body size accepted by `/api/*` endpoints (1 MiB).
+pub const GUI_MAX_BODY_BYTES: I64 = 1_048_576
+
+/// Session token entropy size in bytes (256-bit = 32 bytes = 64 hex chars).
+pub const GUI_TOKEN_BYTES: I64 = 32
+
+/// Strict CSP header value for the offline self-contained GUI (zero CDNs, zero inline scripts).
+pub const GUI_CSP_HEADER: String = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+/// Active session security parameters for the loopback GUI server.
+pub struct GuiSecurityConfig {
+	pub port: I64
+	pub token: String
+}
+
+/// Authorization decision produced by `AuthorizeApiRequest`.
+pub struct GuiAuthDecision {
+	pub allowed: Bool
+	pub status: I64
+	pub statusText: String
+	pub code: String
+	pub message: String
+}
+
+fun HexCharLower(nibble: U8) -> U8 {
+	if nibble < 10u8 {
+		b'0' + nibble
+	} else {
+		b'a' + (nibble - 10u8)
+	}
+}
+
+/// Encodes raw bytes into lowercase ASCII hexadecimal.
+pub fun EncodeHexLower(raw: Slice[U8]) -> String {
+	let sb = StringBuilder.WithCapacity(raw.Len() * 2)
+	var i: I64 = 0
+	for i < raw.Len() {
+		let b = raw[i]
+		sb.AppendByte(HexCharLower((b >> 4u8) & 0x0Fu8))
+		sb.AppendByte(HexCharLower(b & 0x0Fu8))
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Generates a 256-bit CSPRNG one-time session token (64 lowercase hex characters).
+pub fun GenerateSessionToken() -> String ! String {
+	let raw = match acorn.RandomBytes(GUI_TOKEN_BYTES) {
+		.Ok(b) => b
+		.Err(e) => return .Err("failed to generate GUI session token: " + e.ToString())
+	}
+	let tok = EncodeHexLower(raw.AsSlice())
+	if tok.Len() != GUI_TOKEN_BYTES * 2 {
+		return .Err("invalid GUI session token length")
+	}
+	.Ok(tok)
+}
+
+fun AsciiLowerString(s: String) -> String {
+	let sb = StringBuilder.WithCapacity(s.Len())
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			sb.AppendByte(b + 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun TrimAsciiWs(s: String) -> String {
+	var a: I64 = 0
+	var b = s.Len()
+	for a < b && (s.ByteAt(a) == b' ' || s.ByteAt(a) == b'\t') {
+		a += 1
+	}
+	for b > a && (s.ByteAt(b - 1) == b' ' || s.ByteAt(b - 1) == b'\t') {
+		b -= 1
+	}
+	s.Slice(a, b)
+}
+
+/// Constant-time verification of the 64-char hex session token.
+pub fun VerifyTokenConstantTime(expected: String, provided: String) -> Bool {
+	if expected.Len() != GUI_TOKEN_BYTES * 2 {
+		return false
+	}
+	if provided.Len() != expected.Len() {
+		return false
+	}
+	acorn.ConstantTimeEq(expected.Bytes(), provided.Bytes())
+}
+
+/// Validates HTTP `Host` header against exact `127.0.0.1:<port>` or `localhost:<port>`.
+pub fun ValidateHostHeader(hostOpt: ?String, port: I64) -> Bool {
+	if port <= 0 || port > 65535 {
+		return false
+	}
+	let raw = match hostOpt {
+		.Some(v) => TrimAsciiWs(v)
+		.None => return false
+	}
+	let low = AsciiLowerString(raw)
+	let pStr = "${port}"
+	low == "127.0.0.1:" + pStr || low == "localhost:" + pStr
+}
+
+/// Validates HTTP `Origin` header: absent is allowed; if present must exactly match
+/// `http://127.0.0.1:<port>` or `http://localhost:<port>`.
+pub fun ValidateOriginHeader(originOpt: ?String, port: I64) -> Bool {
+	if port <= 0 || port > 65535 {
+		return false
+	}
+	let raw = match originOpt {
+		.Some(v) => TrimAsciiWs(v)
+		.None => return true
+	}
+	if raw.Len() == 0 {
+		return false
+	}
+	let low = AsciiLowerString(raw)
+	let pStr = "${port}"
+	low == "http://127.0.0.1:" + pStr || low == "http://localhost:" + pStr
+}
+
+/// Validates `Host` header for static page/asset requests (`/`, `/app.css`, `/app.js`, `/acorn.svg`).
+pub fun ValidatePageHost(hostOpt: ?String, port: I64) -> Bool {
+	ValidateHostHeader(hostOpt, port)
+}
+
+/// Performs complete fail-closed authorization for every `/api/*` request.
+pub fun AuthorizeApiRequest(
+	cfg: GuiSecurityConfig,
+	hostOpt: ?String,
+	originOpt: ?String,
+	tokenOpt: ?String,
+	bodyLen: I64,
+) -> GuiAuthDecision {
+	if !ValidateHostHeader(hostOpt, cfg.port) {
+		return GuiAuthDecision{
+			allowed: false
+			status: 403
+			statusText: "Forbidden"
+			code: "InvalidHost"
+			message: "forbidden host header"
+		}
+	}
+	if !ValidateOriginHeader(originOpt, cfg.port) {
+		return GuiAuthDecision{
+			allowed: false
+			status: 403
+			statusText: "Forbidden"
+			code: "InvalidOrigin"
+			message: "forbidden origin header"
+		}
+	}
+	let provided = match tokenOpt {
+		.Some(v) => TrimAsciiWs(v)
+		.None => ""
+	}
+	if !VerifyTokenConstantTime(cfg.token, provided) {
+		return GuiAuthDecision{
+			allowed: false
+			status: 403
+			statusText: "Forbidden"
+			code: "InvalidToken"
+			message: "missing or invalid session token"
+		}
+	}
+	if bodyLen < 0 || bodyLen > GUI_MAX_BODY_BYTES {
+		return GuiAuthDecision{
+			allowed: false
+			status: 413
+			statusText: "Payload Too Large"
+			code: "PayloadTooLarge"
+			message: "request body exceeds 1 MiB limit"
+		}
+	}
+	GuiAuthDecision{
+		allowed: true
+		status: 200
+		statusText: "OK"
+		code: "Ok"
+		message: ""
+	}
+}

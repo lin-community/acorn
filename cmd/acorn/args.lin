@@ -15,6 +15,7 @@ pub enum CliCommand {
 	Repair
 	Info
 	Desktop
+	Gui
 	Version
 	Help
 }
@@ -37,6 +38,8 @@ pub struct CliConfig {
 	pub kdfProfile: String = "standard"
 	pub dryRun: Bool = false
 	pub desktopTarget: String = "auto"
+	pub guiPort: I64 = 0
+	pub guiNoOpen: Bool = false
 	pub positionals: List[String] = []
 }
 
@@ -116,6 +119,9 @@ fun ParseSubcommand(tok: String) -> ?CliCommand {
 	if tok == "desktop" {
 		return .Some(.Desktop)
 	}
+	if tok == "gui" || tok == "ui" {
+		return .Some(.Gui)
+	}
 	if tok == "version" || tok == "--version" || tok == "-V" {
 		return .Some(.Version)
 	}
@@ -169,6 +175,23 @@ pub fun ParseCliArgs(args: List[String]) -> CliConfig ! String {
 		if !endOfFlags && tok == "--dry-run" {
 			cfg.dryRun = true
 			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--no-open" {
+			cfg.guiNoOpen = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--port" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --port")
+			}
+			let p = try ParsePositiveInt(args[i + 1], "--port")
+			if p < 0 || p > 65535 {
+				return .Err("--port must be in 0..65535")
+			}
+			cfg.guiPort = p
+			i += 2
 			continue
 		}
 		if !endOfFlags && tok == "--target" {

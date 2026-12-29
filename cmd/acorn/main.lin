@@ -24,6 +24,7 @@ fun PrintUsage() {
 	Println("  acorn r|repair  <archive> [-o <repaired>]        Repair corrupted archive via Reed-Solomon parity")
 	Println("  acorn info      [options] <archive>              Inspect archive metadata & format details")
 	Println("  acorn desktop   install|uninstall [options]      Register/remove user-space right-click menus")
+	Println("  acorn gui|ui    [archive] [--port N] [--no-open] Launch Pure-Lin desktop GUI (127.0.0.1)")
 	Println("  acorn --version                                  Print version")
 	Println("")
 	Println("Options:")
@@ -42,6 +43,8 @@ fun PrintUsage() {
 	Println("  -f, --force             Overwrite existing files during extraction")
 	Println("      --dry-run           Preview `acorn desktop` changes without writing files")
 	Println("      --target <env>      Desktop target: auto|windows|macos|uos|kylin|kde|gnome|xdg")
+	Println("      --port <0..65535>   Loopback port for `acorn gui` (default: 0 = ephemeral)")
+	Println("      --no-open           Start `acorn gui` without launching a browser window")
 }
 
 fun FormatBytes(n: I64) -> String {
@@ -411,6 +414,7 @@ fun Main() {
 		.Repair => RunRepair(cfg)
 		.Info => RunInfo(cfg)
 		.Desktop => RunDesktop(cfg)
+		.Gui => RunGui(cfg)
 	}
 	if code != 0 {
 		os.Exit(code)

@@ -3,7 +3,7 @@
 
   const I18N = {
     en: {
-      "meta.title": "acorn 0.1.0 · Pure-Lin Modern 7z-Class Archiver & Self-Healing Vault",
+      "meta.title": "acorn 0.1.1 · Pure-Lin Modern 7z-Class Archiver & Self-Healing Vault",
       "meta.desc": "100% Pure-Lin (0 FFI) modern 7z-class archiver, library, and CLI with Zstd/LZ4/Brotli/Gzip solid compression, Argon2id + AES-256-GCM + BLAKE3 encryption, and Reed-Solomon self-healing recovery records.",
       "nav.skip": "Skip to content",
       "nav.quickstart": "Quickstart",
@@ -12,7 +12,7 @@
       "nav.benchmarks": "Benchmarks",
       "nav.architecture": "Format & Layers",
       "nav.cli": "CLI & Universe",
-      "hero.release": "v0.1.0 · 100% Pure-Lin (0 FFI)",
+      "hero.release": "v0.1.1 · 100% Pure-Lin (0 FFI)",
       "hero.badge": "Lin >= 0.22.0-rc.1 · Apache-2.0",
       "hero.title": "Self-healing archives, armored in Pure Lin.",
       "hero.lead": "The 4th flagship in the Lin Forest Universe: a zero-FFI, 7z-class archiver, library, and CLI uniting Zstd/LZ4/Brotli/Gzip solid compression, Argon2id + hardware AES-256-GCM + BLAKE3 encryption, and Reed-Solomon bit-rot recovery in one 6.69 MiB binary.",
@@ -93,7 +93,7 @@
       "toast.copied": "Copied to clipboard!"
     },
     zh: {
-      "meta.title": "acorn 0.1.0 (橡果) · 100% 纯 Lin 现代 7z 级自愈归档引擎",
+      "meta.title": "acorn 0.1.1 (橡果) · 100% 纯 Lin 现代 7z 级自愈归档引擎",
       "meta.desc": "100% 纯 Lin（零 FFI）现代 7z 级归档库与 CLI：ACRN v1 分块/固实多算法容器（Zstd/LZ4/Brotli/Gzip/Store）、Argon2id + 硬件 AES-256-GCM + BLAKE3 认证加密、Reed-Solomon 比特腐烂自愈恢复记录与 Zip/Tar 兼容。",
       "nav.skip": "跳转到正文",
       "nav.quickstart": "快速开始",
@@ -102,7 +102,7 @@
       "nav.benchmarks": "实测基准",
       "nav.architecture": "格式与架构",
       "nav.cli": "CLI 与森林宇宙",
-      "hero.release": "v0.1.0 · 100% 纯 Lin（0 FFI）",
+      "hero.release": "v0.1.1 · 100% 纯 Lin（0 FFI）",
       "hero.badge": "Lin >= 0.22.0-rc.1 · Apache-2.0",
       "hero.title": "纯 Lin 锻造，\n可自愈的现代归档保险库。",
       "hero.lead": "Lin 森林宇宙第 4 座旗舰（橡果 acorn）：单二进制 6.69 MiB 零 FFI，融合 Zstd/LZ4/Brotli/Gzip 固实压缩、Argon2id + 硬件 AES-256-GCM + BLAKE3 认证加密与 Reed-Solomon 纠删自愈恢复记录。",
@@ -296,7 +296,8 @@
     { title: { en: "Safe Bounded Extract", zh: "限额安全解包" }, desc: { en: "Auto-detects any of 7 formats with Zip-Slip & bomb guards.", zh: "自动识别 7 种格式并强制执行字节数与防路径穿越限制。" }, cmd: "acorn x --max-bytes 256MiB -o out/ bundle.tar.zst" },
     { title: { en: "Verify Integrity", zh: "完整性与健康度校验" }, desc: { en: "Verifies BLAKE3 root, chunk AEAD tags, and RS block health.", zh: "校验 BLAKE3 根哈希、AEAD 标签并诊断受损扇区数量。" }, cmd: "acorn t --password-env ACORN_PW vault.acorn" },
     { title: { en: "Self-Heal Bit-Rot", zh: "比特腐烂自动修复" }, desc: { en: "Reconstructs damaged sectors via Cauchy RS GF(2^8) parity.", zh: "利用柯西纠删码逐字节修复损坏区块并二次验证 BLAKE3。" }, cmd: "acorn r damaged.acorn -o healed.acorn" },
-    { title: { en: "Desktop Right-Click Menu", zh: "桌面右键菜单集成" }, desc: { en: "Zero-root Explorer, Finder, UOS, Kylin, KDE & GNOME menus.", zh: "零提权一键注册资源管理器、访达、统信 UOS、银河麒麟与 KDE/GNOME 右键菜单。" }, cmd: "acorn desktop install" }
+    { title: { en: "Desktop Right-Click Menu", zh: "桌面右键菜单集成" }, desc: { en: "Zero-root Explorer, Finder, UOS, Kylin, KDE & GNOME menus.", zh: "零提权一键注册资源管理器、访达、统信 UOS、银河麒麟与 KDE/GNOME 右键菜单。" }, cmd: "acorn desktop install" },
+    { title: { en: "Pure-Lin Desktop GUI", zh: "纯 Lin 桌面图形界面" }, desc: { en: "Zero-FFI offline app window on 127.0.0.1 with 256-bit token auth.", zh: "零 FFI 离线独立窗口，256-bit 会话令牌保护，可视化压缩/解压/校验与自愈修复。" }, cmd: "acorn gui" }
   ];
 
   const DESKTOP_TABS = {

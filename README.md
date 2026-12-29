@@ -46,9 +46,22 @@ acorn x --password-env ACORN_PW --max-bytes 256MiB -o restored/ vault.acorn
 | `acorn repair` | `r`, `heal` | Self-heal corrupted `.acorn` sectors via embedded Reed-Solomon parity |
 | `acorn info` | `inspect` | Print container header, codec, flags, recovery geometry, and BLAKE3 root |
 | `acorn desktop` | `install`, `uninstall` | Register or cleanly remove user-space file associations & right-click menus |
+| `acorn gui` | `ui` | Launch 100% Pure-Lin offline desktop GUI (`127.0.0.1`, token-protected app window) |
 | `acorn --version` | `version`, `-V` | Print semantic version |
 
-Key flags: `-c/--codec zstd|lz4|brotli|gzip|store`, `-l/--level 1..9`, `--solid`, `--recovery <0..50>`, `--password-env <VAR>`, `--hide-names`, `--kdf standard|high|fast`, `-j/--threads <N>`, `--max-bytes <size>`, `--max-files <N>`, `--max-ratio <N>`, `-o/--output <path>`, `-f/--force`, `--dry-run`, `--target auto|windows|macos|uos|kylin|kde|gnome|xdg`.
+Key flags: `-c/--codec zstd|lz4|brotli|gzip|store`, `-l/--level 1..9`, `--solid`, `--recovery <0..50>`, `--password-env <VAR>`, `--hide-names`, `--kdf standard|high|fast`, `-j/--threads <N>`, `--max-bytes <size>`, `--max-files <N>`, `--max-ratio <N>`, `-o/--output <path>`, `-f/--force`, `--dry-run`, `--target auto|windows|macos|uos|kylin|kde|gnome|xdg`, `--port <N>`, `--no-open`.
+
+### Desktop GUI (`acorn gui`)
+
+Launch a zero-FFI, zero-CDN offline desktop workspace directly from the same single binary:
+
+```bash
+acorn gui                         # Ephemeral 127.0.0.1 port + frameless app window
+acorn gui release.acorn           # Open archive directly in Explorer View
+acorn ui --port 41234 --no-open   # Print authenticated loopback URL without launching a browser
+```
+
+Protected fail-closed by a 256-bit CSPRNG one-time `#token=<hex>` (scrubbed via `history.replaceState` and sent as `X-Acorn-Token`), strict `Host`/`Origin` validation, `<= 1 MiB` JSON cap, and `ExtractLimits`. Supports bilingual **中文 / EN**, Light/Dark Forest Acorn theme, built-in file/folder browser, `-mhe` password unlock, Pack/Extract/Test/RS-Repair workflows, and clean `Quit`.
 
 ## Install & Right-Click Context Menus (Zero Root / Zero UAC)
 
@@ -75,7 +88,7 @@ Add `acorn` in `lin.toml`:
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.1.0" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.1.1" }
 ```
 
 Pack, verify, self-heal, and extract in pure Lin:

@@ -1,0 +1,247 @@
+//! Pure-Lin loopback HTTP server and standalone app-window launcher for `acorn gui`.
+//!
+//! Strictly gated to desktop OSes (`MacOS`, `Linux`, `Windows`) so `wasm32-wasi`
+//! compiles cleanly with zero warnings while returning a clear runtime error.
+
+@When(BuildTarget.OS == .MacOS || BuildTarget.OS == .Linux || BuildTarget.OS == .Windows) {
+	import core.atomic
+	import std.fs
+	import std.http
+	import std.net
+	import std.os
+	import std.path
+	import std.process
+	import std.time
+
+	fun ResolveUserHomeDir() -> String {
+		if let .Some(h) = os.LookupEnv("HOME") {
+			if h.Len() > 0 {
+				return h
+			}
+		}
+		if let .Some(u) = os.LookupEnv("USERPROFILE") {
+			if u.Len() > 0 {
+				return u
+			}
+		}
+		""
+	}
+
+	fun ResolveInitialArchive(raw: String, cwd: String) -> String {
+		if raw.Len() == 0 {
+			return ""
+		}
+		let p = path.Path.New(raw)
+		if p.IsAbs() {
+			return p.Clean().AsString()
+		}
+		if cwd.Len() > 0 {
+			return path.Path.New(cwd).Join(raw).Clean().AsString()
+		}
+		p.Clean().AsString()
+	}
+
+	fun TrySpawnDetached(program: String, args: List[String]) -> Bool {
+		var cmd = process.Command.New(program)
+		for a in args {
+			cmd.Arg(a)
+		}
+		cmd.Stdin(.Null)
+		cmd.Stdout(.Null)
+		cmd.Stderr(.Null)
+		match cmd.Spawn() {
+			.Ok(c) => {
+				var child = c
+				child.Close()
+				true
+			}
+			.Err(_) => false
+		}
+	}
+
+	fun LaunchAppWindow(url: String) {
+		let appFlag = "--app=" + url
+		if BuildTarget.OS == .MacOS {
+			let browsers: List[String] = [
+				"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+				"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+				"/Applications/Chromium.app/Contents/MacOS/Chromium",
+				"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+			]
+			for bin in browsers {
+				if fs.Exists(bin) {
+					if TrySpawnDetached(bin, [appFlag, "--window-size=1120,760"]) {
+						return
+					}
+				}
+			}
+			_ = TrySpawnDetached("open", [url])
+			return
+		}
+		if BuildTarget.OS == .Windows {
+			let winBrowsers: List[String] = [
+				"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+				"C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+				"C:/Program Files/Google/Chrome/Application/chrome.exe",
+				"C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+			]
+			for bin in winBrowsers {
+				if fs.Exists(bin) {
+					if TrySpawnDetached(bin, [appFlag, "--window-size=1120,760"]) {
+						return
+					}
+				}
+			}
+			_ = TrySpawnDetached("cmd", ["/c", "start", "", url])
+			return
+		}
+		// Linux / 统信 UOS / 银河麒麟 Kylin
+		let linuxBrowsers: List[String] = [
+			"google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable",
+			"chromium", "chromium-browser", "org.chromium.Chromium",
+		]
+		for bin in linuxBrowsers {
+			if TrySpawnDetached(bin, [appFlag, "--window-size=1120,760"]) {
+				return
+			}
+		}
+		_ = TrySpawnDetached("xdg-open", [url])
+	}
+
+	fun ToStdHttpResponse(guiResp: GuiHttpResponse) -> http.Response {
+		var resp = http.Response.New(guiResp.status, guiResp.statusText, guiResp.body)
+		_ = resp.SetHeader("Content-Type", guiResp.contentType)
+		_ = resp.SetHeader("Cache-Control", "no-store")
+		_ = resp.SetHeader("X-Content-Type-Options", "nosniff")
+		_ = resp.SetHeader("Referrer-Policy", "no-referrer")
+		_ = resp.SetHeader("X-Frame-Options", "DENY")
+		_ = resp.SetHeader("Content-Security-Policy", GUI_CSP_HEADER)
+		resp
+	}
+
+	/// Runs the Pure-Lin loopback desktop GUI server (`acorn gui [archive] [--port N] [--no-open]`).
+	pub fun RunGui(cfg: CliConfig) -> I64 {
+		let token = match GenerateSessionToken() {
+			.Ok(t) => t
+			.Err(msg) => {
+				os.WriteStderr("acorn gui: " + msg + "\n")
+				return 1
+			}
+		}
+		let bindAddr = net.SocketAddr.New(net.IpAddr.LocalhostV4(), cfg.guiPort as U16)
+		let srvCfg = http.ServerConfig{
+			readTimeout: time.Duration.FromSeconds(30)
+			writeTimeout: time.Duration.FromSeconds(120)
+			maxHeaderBytes: 32_768
+			maxBodyBytes: GUI_MAX_BODY_BYTES + 65_536
+		}
+		let srv = match http.Server.Bind(bindAddr, srvCfg) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("acorn gui: failed to bind 127.0.0.1: " + e.ToString() + "\n")
+				return 1
+			}
+		}
+		let actualPort = srv.LocalAddr().port as I64
+		let url = "http://127.0.0.1:${actualPort}/#token=" + token
+		let cwd = match os.Cwd() {
+			.Ok(d) => d
+			.Err(_) => "."
+		}
+		let initialArch = if cfg.positionals.Len() > 0 {
+			ResolveInitialArchive(cfg.positionals[0], cwd)
+		} else {
+			""
+		}
+		let apiCtx = GuiApiContext{
+			security: GuiSecurityConfig{ port: actualPort; token: token }
+			initialArchive: initialArch
+			hostOs: os.HostOs()
+			cwd: cwd
+			homeDir: ResolveUserHomeDir()
+		}
+
+		let shuttingDown = box atomic.I64.New(0)
+		let srvRef = box srv
+
+		let sigSub: ?os.SignalSubscription = match os.ShutdownSignal() {
+			.Ok(sub) => {
+				let sigCh = sub.ch
+				let flagBox = shuttingDown
+				let sBox = srvRef
+				_ = spawn {
+					if let .Some(_) = <-sigCh {
+						if flagBox.Swap(1) == 0 {
+							var s = *sBox
+							s.Close()
+						}
+					}
+				}
+				.Some(sub)
+			}
+			.Err(_) => .None
+		}
+		defer {
+			if let .Some(sub) = sigSub {
+				var sc = sub
+				sc.Close()
+			}
+		}
+
+		Println(url)
+		os.FlushStdout()
+
+		if !cfg.guiNoOpen {
+			let launchUrl = url
+			_ = spawn {
+				time.SleepMillis(80)
+				LaunchAppWindow(launchUrl)
+			}
+		}
+
+		let serveRes = srv.Serve { req =>
+			let guiReq = GuiHttpRequest{
+				method: req.method
+				path: req.path
+				host: req.Header("Host")
+				origin: req.Header("Origin")
+				token: req.Header("X-Acorn-Token")
+				body: req.body
+			}
+			let guiResp = HandleGuiRequest(apiCtx, guiReq)
+			if guiResp.shouldShutdown {
+				if shuttingDown.Swap(1) == 0 {
+					let sBox = srvRef
+					_ = spawn {
+						time.SleepMillis(80)
+						var s = *sBox
+						s.Close()
+					}
+				}
+			}
+			ToStdHttpResponse(guiResp)
+		}
+
+		if shuttingDown.Load() != 0 {
+			return 0
+		}
+		match serveRes {
+			.Ok(_) => 0
+			.Err(e) => {
+				os.WriteStderr("acorn gui: server stopped with error: " + e.ToString() + "\n")
+				1
+			}
+		}
+	}
+}
+
+@When(!(BuildTarget.OS == .MacOS || BuildTarget.OS == .Linux || BuildTarget.OS == .Windows)) {
+	import std.os
+
+	/// Non-desktop stub for `wasm32-wasi` and bare targets.
+	pub fun RunGui(cfg: CliConfig) -> I64 {
+		_ = cfg
+		os.WriteStderr("acorn gui: desktop loopback server is only supported on macOS, Linux, and Windows\n")
+		1
+	}
+}
