@@ -66,6 +66,8 @@ pub enum HoverZone {
 	PackSaveAs
 	PackClose
 	CtxItem(I64)
+	ToastCard
+	ToastClose
 }
 
 def HoverZone: Eq {
@@ -227,6 +229,14 @@ def HoverZone: Eq {
 				.CtxItem(b) => a == b
 				_ => false
 			}
+			.ToastCard => match other {
+				.ToastCard => true
+				_ => false
+			}
+			.ToastClose => match other {
+				.ToastClose => true
+				_ => false
+			}
 		}
 	}
 }
@@ -338,6 +348,7 @@ pub struct DesktopToast {
 	pub level: gui_kit.ToastLevel = .Info
 	pub title: String = ""
 	pub message: String = ""
+	pub shownAtNs: I64 = 0
 }
 
 /// Complete retained desktop state for `acorn-desktop` (zero FFI, directly unit-testable).

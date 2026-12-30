@@ -32,6 +32,8 @@ pub struct IconAtlasCache {
 	pub iconSearch: IconSprite
 	pub iconSpark: IconSprite
 	pub iconGear: IconSprite
+	pub iconInfo: IconSprite
+	pub iconAlert: IconSprite
 }
 
 def IconAtlasCache {
@@ -55,6 +57,8 @@ def IconAtlasCache {
 			iconSearch: BuildMonoIcon(32, 12)
 			iconSpark: BuildMonoIcon(32, 13)
 			iconGear: BuildMonoIcon(32, 14)
+			iconInfo: BuildMonoIcon(32, 15)
+			iconAlert: BuildMonoIcon(32, 16)
 		}
 	}
 }
@@ -408,6 +412,18 @@ fun EvalMonoIconSdf(kind: I64, nx: F64, ny: F64) -> F64 {
 		let l2 = SdfSeg(nx, ny, 0.30, 0.54, 0.62, 0.54) - sw * 0.88
 		let l3 = SdfSeg(nx, ny, 0.30, 0.68, 0.52, 0.68) - sw * 0.88
 		return MinV(MinV(cardBox, l1), MinV(l2, l3))
+	}
+	if kind == 15 {
+		// IconInfo: crisp SF-Symbols "i" glyph (dot + vertical stem)
+		let dot = SdfCircle(nx, ny, 0.50, 0.27, 0.068)
+		let stem = SdfSeg(nx, ny, 0.50, 0.44, 0.50, 0.74) - sw * 1.35
+		return MinV(dot, stem)
+	}
+	if kind == 16 {
+		// IconAlert: crisp SF-Symbols "!" glyph (vertical stem + bottom dot)
+		let stem = SdfSeg(nx, ny, 0.50, 0.24, 0.50, 0.57) - sw * 1.35
+		let dot = SdfCircle(nx, ny, 0.50, 0.73, 0.068)
+		return MinV(stem, dot)
 	}
 	// IconGear (kind == 14): delicate SF-Symbols settings gear
 	let outerRing = AbsV(SdfCircle(nx, ny, 0.50, 0.50, 0.25)) - sw

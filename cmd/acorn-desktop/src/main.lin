@@ -22,6 +22,7 @@ pub struct DesktopLaunchArgs {
 	pub openHealth: Bool = false
 	pub openSettings: Bool = false
 	pub openPackSheet: Bool = false
+	pub showDemoToast: Bool = false
 	pub benchFrames: I64 = 0
 	pub showHelp: Bool = false
 }
@@ -159,6 +160,11 @@ pub fun ParseDesktopArgs(args: List[String]) -> DesktopLaunchArgs ! String {
 			i += 1
 			continue
 		}
+		if a == "--toast" {
+			out.showDemoToast = true
+			i += 1
+			continue
+		}
 		if a.StartsWith("-") {
 			return .Err("unknown option: " + a)
 		}
@@ -287,6 +293,9 @@ pub fun RunSingleFrame(var win: window.Window, var app: AcornDesktopApp) -> Bool
 	if app.state.shouldClose {
 		return .Ok(false)
 	}
+	if app.state.TickToastAutoDismiss(time.SystemTime.Now().UnixNanos()) {
+		app.lastFrameWorked = true
+	}
 	let sz = win.Size()
 	if sz.0 > 0 as I32 && sz.1 > 0 as I32 && (sz.0 != app.state.windowWidth || sz.1 != app.state.windowHeight) {
 		app.state.windowWidth = sz.0
@@ -344,6 +353,13 @@ pub fun ExportHeadlessSnapshot(launch: DesktopLaunchArgs) -> Unit ! String {
 	if launch.openPackSheet {
 		app.state.OpenPackModal()
 	}
+	if launch.showDemoToast {
+		let sub = match app.state.session {
+			.Some(s) => "${app.state.archiveTitle} · ${FormatByteSize(s.info.archiveSize)}"
+			.None => "sample-demo.acorn · 2.1 KiB"
+		}
+		app.state.SetToast(.Success, "压缩完成", sub)
+	}
 	if launch.benchFrames > 0 {
 		var fpaths = ""
 		var fi: I64 = 0
@@ -384,7 +400,7 @@ pub fun ExportHeadlessSnapshot(launch: DesktopLaunchArgs) -> Unit ! String {
 
 fun PrintUsage() {
 	Println("acorn-desktop 0.2.2 — Acorn Native macOS Archiver")
-	Println("Usage: acorn-desktop [archive] [--theme light|dark|forest] [--scale 1..4] [--snapshot out.ppm] [--preview] [--health] [--settings] [--pack-sheet] [--bench]")
+	Println("Usage: acorn-desktop [archive] [--theme light|dark|forest] [--scale 1..4] [--snapshot out.ppm] [--preview] [--health] [--settings] [--pack-sheet] [--toast] [--bench]")
 	Println("Keys:  O=Open  N=New Pack  E=Smart Extract  Shift+E=Extract Here  Space=Preview  /=Search  Cmd+L=Address  Cmd+V=Paste  T=RS Health  D=Dark")
 }
 
@@ -447,6 +463,13 @@ fun Main() {
 	}
 	if launch.openPackSheet {
 		app.state.OpenPackModal()
+	}
+	if launch.showDemoToast {
+		let sub = match app.state.session {
+			.Some(s) => "${app.state.archiveTitle} · ${FormatByteSize(s.info.archiveSize)}"
+			.None => "sample-demo.acorn · 2.1 KiB"
+		}
+		app.state.SetToast(.Success, "压缩完成", sub)
 	}
 
 	// Adaptive zero-lag event loop: 2ms when active (120Hz hover/scroll/typing), 12ms when idle (0% CPU).

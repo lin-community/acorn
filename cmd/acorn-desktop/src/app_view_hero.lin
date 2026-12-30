@@ -145,7 +145,16 @@ pub fun PaintAddressBar(
 	} else {
 		pal.searchBorder
 	}
-	let bdrW = if state.addressFocused { 1.5 } else { 0.5 }
+	let bdrW = if state.addressFocused { 1.0 } else { 0.5 }
+	if state.addressFocused {
+		scene.PaintQuad(
+			gui.Rect.New(pill.x - 2.5, pill.y - 2.5, pill.width + 5.0, pill.height + 5.0),
+			pal.focusRing,
+			gui.Corners.All(11.5),
+			gui.Color.Transparent(),
+			gui.Edges.Zero(),
+		)
+	}
 	scene.PaintQuad(pill, pillBg, pillRadii, bdrCol, gui.Edges.All(bdrW))
 
 	// Leading path/folder icon
@@ -156,12 +165,12 @@ pub fun PaintAddressBar(
 	}
 	PaintIconSprite(var scene, icons.iconFolder, gui.Rect.New(pill.x + 10.0, pill.y + 9.0, 14.0, 14.0), leadTint)
 
-	// Right-side smart action pill ("打开 ↵" / "打包 .acorn ↵" / "前往 ↵")
+	// Right-side smart action pill ("打开 ↵" / "打包 .acorn ↵" / "前往 ↵", aligned 24px height)
 	let actRect = AddressBarActionBtnRect(pill)
 	let actHov = state.hover == .AddressAction
 	let hasText = state.addressText.Len() > 0
 	let actLabel = state.AddressBarActionLabel()
-	let actRadii = gui.Corners.All(11.0)
+	let actRadii = gui.Corners.All(12.0)
 	if hasText {
 		PaintVerticalGradQuad(
 			var scene,

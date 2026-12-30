@@ -173,6 +173,15 @@ def AcornDesktopState {
 			return
 		}
 
+		// 2b. Interactive Sequoia Toast overlay (dismiss cleanly without click-through)
+		if self.toast.active && self.toast.title.Len() > 0 {
+			let tCard = ToastCardRect(w, h)
+			if RectContains(ToastCloseBtnRect(tCard), x, y) || RectContains(tCard, x, y) {
+				self.DismissToast()
+				return
+			}
+		}
+
 		// 3. Unified 54px Header Toolbar + Segmented Theme Control + Settings Gear
 		if y >= 0.0 && y < HEADER_H {
 			if RectContains(SettingsBtnRect(w), x, y) {

@@ -50,7 +50,7 @@ fun PaintUnifiedHeader(
 		background: pal.headerHairline
 	})
 
-	// 2. Center-Left: 5 tactile rounded-9px gradient icon+label buttons
+	// 2. Center-Left: 5 calm Sequoia hairline icon+label buttons
 	let hasArchive = state.archivePath.Len() > 0
 	let btnRects = ToolbarButtonRects()
 	let extractLabel = if state.multiSelectedCount > 0 {
@@ -99,7 +99,7 @@ fun PaintUnifiedHeader(
 			pal.textPrimary
 		}
 		if dis {
-			scene.PaintQuad(r, pal.btnDisabledBg, radii, bdr, gui.Edges.All(0.5))
+			scene.PaintQuad(r, pal.btnDisabledBg, radii, gui.Color.Transparent(), gui.Edges.Zero())
 		} else if act {
 			let actBg = if i == 4 {
 				pal.successBg
@@ -108,7 +108,9 @@ fun PaintUnifiedHeader(
 			}
 			scene.PaintQuad(r, actBg, radii, bdr, gui.Edges.All(0.5))
 		} else {
-			PaintContactEdge(var scene, r, radii, pal.shadowBtn.color)
+			if hov {
+				PaintContactEdge(var scene, r, radii, pal.shadowBtn.color)
+			}
 			PaintVerticalGradQuad(
 				var scene,
 				r,

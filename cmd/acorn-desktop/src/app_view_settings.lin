@@ -116,7 +116,7 @@ fun PaintMiniSegmentedRow(
 		let isAct = i == activeIdx
 		let isHov = !isAct && i == hoveredIdx
 		if isAct {
-			scene.PaintShadow(sr, gui.Corners.All(7.0), pal.shadowBtn)
+			PaintContactEdge(var scene, sr, gui.Corners.All(7.0), pal.shadowBtn.color)
 			scene.PaintQuad(sr, pal.segActiveBg, gui.Corners.All(7.0), pal.segActiveBorder, gui.Edges.All(0.5))
 		} else if isHov {
 			scene.PaintQuad(sr, pal.segHoverBg, gui.Corners.All(7.0), gui.Color.Transparent(), gui.Edges.Zero())

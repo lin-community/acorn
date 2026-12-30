@@ -237,6 +237,10 @@ def AcornDesktopState {
 				if self.searchQuery.Len() > 0 {
 					self.SetSearchQuery("")
 					true
+				} else if !self.ctxMenuOpen && !self.packModalOpen && !self.settingsOpen &&
+						!self.healthOpen && !self.previewOpen && self.toast.active {
+					self.DismissToast()
+					true
 				} else {
 					self.ClearOverlays()
 					true

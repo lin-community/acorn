@@ -110,6 +110,15 @@ def AcornDesktopState {
 			}
 			return .None
 		}
+		if state.toast.active && state.toast.title.Len() > 0 {
+			let tCard = ToastCardRect(w, h)
+			if RectContains(ToastCloseBtnRect(tCard), x, y) {
+				return .ToastClose
+			}
+			if RectContains(tCard, x, y) {
+				return .ToastCard
+			}
+		}
 		if y < HEADER_H {
 			if RectContains(SettingsBtnRect(w), x, y) {
 				return .SettingsBtn

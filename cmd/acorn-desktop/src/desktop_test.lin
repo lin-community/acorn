@@ -73,9 +73,9 @@ fun TestDefaultThemeFontPriorityIconsAndArgsParsing(t: ^testing.Test) {
 	let st = AcornDesktopState.New()
 	t.Assert(st.themeChoice == .MacOsLight, "default theme must be MacOsLight")
 	let pal = BuildAppPalette(.MacOsLight)
-	t.Equal(pal.sidebarBg.r, 240u8)
-	t.Equal(pal.sidebarBg.g, 241u8)
-	t.Equal(pal.sidebarBg.b, 244u8)
+	t.Equal(pal.sidebarBg.r, 236u8)
+	t.Equal(pal.sidebarBg.g, 238u8)
+	t.Equal(pal.sidebarBg.b, 243u8)
 	t.Equal(pal.accent.r, 0u8)
 	t.Equal(pal.accent.g, 122u8)
 	t.Equal(pal.accent.b, 255u8)
@@ -172,11 +172,11 @@ fun TestEndToEndRenderNoFakeTrafficLightsPreviewHeatmapDarkModeAndExtract(t: ^te
 	)
 	t.Assert(emblemPix.g > emblemPix.r, "top-left badge must render green Forest Acorn emblem")
 
-	// Sidebar lower blank area -> macOS Sonoma Light #F0F1F4
+	// Sidebar lower blank area -> macOS Sequoia Light rgb(236, 238, 243)
 	let lightSb = app.view.surface.GetPixel(100, (h - 170 as I32) as I64)
-	t.Equal(lightSb.r, 240u8)
-	t.Equal(lightSb.g, 241u8)
-	t.Equal(lightSb.b, 244u8)
+	t.Equal(lightSb.r, 236u8)
+	t.Equal(lightSb.g, 238u8)
+	t.Equal(lightSb.b, 243u8)
 
 	// 2. Dispatch Down -> Down -> Space to select `src/hello.lin` (sorted row 2) and open Quick Preview drawer.
 	_ = win.InjectMockEvent(.KeyDown{ key: .Down; repeat: false })
@@ -247,7 +247,7 @@ fun TestEndToEndRenderNoFakeTrafficLightsPreviewHeatmapDarkModeAndExtract(t: ^te
 	}
 	t.Assert(!app.state.healthOpen, "clicking 关闭 must dismiss RS Health Modal")
 
-	// Switch to macOS Dark via D key and verify dark sidebar palette #212124.
+	// Switch to macOS Dark via D key and verify Apple graphite dark sidebar palette #232326.
 	_ = win.InjectMockEvent(.KeyDown{ key: .D; repeat: false })
 	_ = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
@@ -255,9 +255,9 @@ fun TestEndToEndRenderNoFakeTrafficLightsPreviewHeatmapDarkModeAndExtract(t: ^te
 	}
 	t.Assert(app.state.themeChoice == .MacOsDark)
 	let darkSb = app.view.surface.GetPixel(100, (h - 170 as I32) as I64)
-	t.Equal(darkSb.r, 33u8)
-	t.Equal(darkSb.g, 33u8)
-	t.Equal(darkSb.b, 36u8)
+	t.Equal(darkSb.r, 35u8)
+	t.Equal(darkSb.g, 35u8)
+	t.Equal(darkSb.b, 38u8)
 
 	// 4. SmartExtractToDir into a fresh temp folder.
 	let outBase = tmpDir + "/extracted"

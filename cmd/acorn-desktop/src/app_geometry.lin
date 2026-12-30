@@ -112,7 +112,7 @@ pub fun AddressBarPillRect(mainRect: gui.Rect) -> gui.Rect {
 /// Right-side smart action pill button (`打开 ↵` / `打包 .acorn ↵` / `前往 ↵`) inside the Address Bar.
 pub fun AddressBarActionBtnRect(pill: gui.Rect) -> gui.Rect {
 	let w = 96.0
-	gui.Rect.New(pill.Right() - w - 5.0, pill.y + 5.0, w, 22.0)
+	gui.Rect.New(pill.Right() - w - 4.0, pill.y + 4.0, w, 24.0)
 }
 
 /// Clear (`×`) button just left of the smart action pill inside the Address Bar.
@@ -380,6 +380,34 @@ pub fun HitTestContextMenuIndex(menuRect: gui.Rect, x: F64, y: F64) -> I64 {
 		i += 1
 	}
 	-1
+}
+
+/// Bottom-right Sequoia Toast notification card rectangle (`332x60`, right margin `16px`,
+/// bottom margin `STATUSBAR_H + 14px`).
+pub fun ToastCardRect(winW: F64, winH: F64) -> gui.Rect {
+	let maxW = if winW - 32.0 > 180.0 {
+		winW - 32.0
+	} else {
+		180.0
+	}
+	let w = if 332.0 < maxW { 332.0 } else { maxW }
+	let h = 60.0
+	let x = if winW - w - 16.0 > 16.0 {
+		winW - w - 16.0
+	} else {
+		16.0
+	}
+	let y = if winH - STATUSBAR_H - 14.0 - h > HEADER_H + 8.0 {
+		winH - STATUSBAR_H - 14.0 - h
+	} else {
+		HEADER_H + 8.0
+	}
+	gui.Rect.New(x, y, w, h)
+}
+
+/// Interactive `22x22` circular close button (`×`) in the top-right corner of the Toast card.
+pub fun ToastCloseBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 30.0, card.y + 8.0, 22.0, 22.0)
 }
 
 pub fun RectContains(r: gui.Rect, x: F64, y: F64) -> Bool {

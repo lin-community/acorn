@@ -111,7 +111,16 @@ pub fun PaintBreadcrumbBar(
 	} else {
 		pal.searchBorder
 	}
-	let sBdrW = if state.searchFocused { 1.5 } else { 0.5 }
+	let sBdrW = if state.searchFocused { 1.0 } else { 0.5 }
+	if state.searchFocused {
+		scene.PaintQuad(
+			gui.Rect.New(sRect.x - 2.0, sRect.y - 2.0, sRect.width + 4.0, sRect.height + 4.0),
+			pal.focusRing,
+			gui.Corners.All(14.0),
+			gui.Color.Transparent(),
+			gui.Edges.Zero(),
+		)
+	}
 	scene.PaintQuad(sRect, sBg, gui.Corners.All(12.0), sBdr, gui.Edges.All(sBdrW))
 	PaintIconSprite(
 		var scene,
@@ -374,10 +383,10 @@ pub fun PaintExplorerTable(
 			scene.PaintQuad(pillRow, pal.rowAlt, gui.Corners.All(6.0), gui.Color.Transparent(), gui.Edges.Zero())
 		}
 
-		// Row multi-select checkbox (14x14 rounded-4px)
+		// Row multi-select checkbox (14x14 rounded-4px, crisp border unchecked / rich accent checked)
 		let cbRect = gui.Rect.New(tableRect.x + 17.0, ry + 8.0, 14.0, 14.0)
 		if isMulti {
-			scene.PaintQuad(cbRect, pal.accent, gui.Corners.All(4.0), gui.Color.Transparent(), gui.Edges.Zero())
+			scene.PaintQuad(cbRect, pal.accent, gui.Corners.All(4.0), pal.accentHover, gui.Edges.All(0.5))
 			PaintIconSprite(
 				var scene,
 				icons.iconCheck,
@@ -385,7 +394,8 @@ pub fun PaintExplorerTable(
 				pal.accentText,
 			)
 		} else {
-			scene.PaintQuad(cbRect, pal.cardBg, gui.Corners.All(4.0), pal.btnBorder, gui.Edges.All(0.5))
+			let cbBg = if pal.isDark { pal.searchBg } else { pal.cardBg }
+			scene.PaintQuad(cbRect, cbBg, gui.Corners.All(4.0), pal.checkboxBorder, gui.Edges.All(1.0))
 		}
 
 		let e = entries[row]

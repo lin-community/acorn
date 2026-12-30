@@ -4,6 +4,10 @@
 import acorn
 import gui
 import gui_kit
+import std.time
+
+pub const TOAST_DURATION_INFO_NS: I64 = 4_500_000_000
+pub const TOAST_DURATION_WARN_NS: I64 = 7_000_000_000
 
 def AcornDesktopState {
 	/// Creates a fresh desktop state initialized with macOS Native Crisp Light theme.
@@ -42,8 +46,46 @@ def AcornDesktopState {
 			level: level
 			title: title
 			message: msg
+			shownAtNs: time.SystemTime.Now().UnixNanos()
 		}
 		self.dirty = true
+	}
+
+	/// Dismisses any active toast notification cleanly.
+	pub fun DismissToast(var self) {
+		if !self.toast.active {
+			return
+		}
+		self.toast.active = false
+		self.toast.shownAtNs = 0
+		if self.hover == .ToastCard || self.hover == .ToastClose {
+			self.hover = .None
+		}
+		self.dirty = true
+	}
+
+	/// Auto-dismisses an active toast after its timeout, pausing while the pointer hovers the toast.
+	pub fun TickToastAutoDismiss(var self, nowNs: I64) -> Bool {
+		if !self.toast.active || self.toast.title.Len() == 0 {
+			return false
+		}
+		if self.hover == .ToastCard || self.hover == .ToastClose {
+			return false
+		}
+		if self.toast.shownAtNs <= 0 {
+			self.toast.shownAtNs = nowNs
+			return false
+		}
+		let limitNs = match self.toast.level {
+			.Warning => TOAST_DURATION_WARN_NS
+			.Error => TOAST_DURATION_WARN_NS
+			_ => TOAST_DURATION_INFO_NS
+		}
+		if nowNs >= self.toast.shownAtNs && nowNs - self.toast.shownAtNs >= limitNs {
+			self.DismissToast()
+			return true
+		}
+		false
 	}
 
 	/// Clears any active IME composition preedit string and cursor range.
@@ -67,6 +109,7 @@ def AcornDesktopState {
 		self.addressSelectAll = false
 		self.ClearImePreedit()
 		self.toast.active = false
+		self.toast.shownAtNs = 0
 		self.dirty = true
 	}
 

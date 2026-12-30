@@ -213,8 +213,119 @@ pub fun PaintDesktopOverlays(
 	}
 
 	if state.toast.active && state.toast.title.Len() > 0 {
-		let toastVp = gui.Rect.New(vp.x, vp.y, vp.width, vp.height - STATUSBAR_H - 6.0)
-		let toast = gui_kit.Toast.New(state.toast.level, state.toast.title, state.toast.message)
-		_ = toast.Paint(toastVp, 0, theme, var scene, ts)
+		PaintDesktopToast(state, pal, icons, var scene, ts, vp)
 	}
+}
+
+/// Paints a flagship macOS Sequoia bottom-right Toast card (`14px` radius, dual contact+ambient
+/// shadow, 0.5pt border, top specular sheen, tinted 26x26 circular status badge, truncated 2-line
+/// title+subtitle, and interactive circular `×` close button).
+pub fun PaintDesktopToast(
+	state: AcornDesktopState,
+	pal: AppPalette,
+	icons: IconAtlasCache,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	vp: gui.Rect,
+) {
+	let card = ToastCardRect(vp.width, vp.height)
+	let radii = gui.Corners.All(14.0)
+	let cardHov = state.hover == .ToastCard || state.hover == .ToastClose
+	let closeHov = state.hover == .ToastClose
+
+	scene.PushLayer(gui_kit.Z_LAYER_TOAST)
+	scene.PaintShadow(card, radii, pal.shadowCardAmbient)
+	PaintContactEdge(var scene, card, radii, pal.shadowCardContact.color)
+	scene.PaintQuad(card, pal.toastBg, radii, pal.toastBorder, gui.Edges.All(0.5))
+	PaintTopSpecularSheen(var scene, card, 14.0, pal.cardTopHighlight)
+
+	// Left 26x26 circular tinted status icon badge
+	let badgeBg = match state.toast.level {
+		.Success => pal.successBg
+		.Info => pal.infoBg
+		.Warning => pal.warningBg
+		.Error => pal.dangerBg
+	}
+	let badgeFg = match state.toast.level {
+		.Success => pal.successText
+		.Info => pal.infoText
+		.Warning => pal.warningText
+		.Error => pal.dangerText
+	}
+	let badgeBdr = match state.toast.level {
+		.Success => pal.emeraldChipBorder
+		.Info => pal.infoBorder
+		.Warning => pal.warningBorder
+		.Error => pal.dangerBorder
+	}
+	let badgeIcon = match state.toast.level {
+		.Success => icons.iconCheck
+		.Info => icons.iconInfo
+		.Warning => icons.iconAlert
+		.Error => icons.iconAlert
+	}
+	let badgeR = gui.Rect.New(card.x + 14.0, card.y + (card.height - 26.0) * 0.5, 26.0, 26.0)
+	scene.PaintQuad(badgeR, badgeBg, gui.Corners.All(13.0), badgeBdr, gui.Edges.All(0.5))
+	PaintIconSprite(var scene, badgeIcon, gui.Rect.New(badgeR.x + 6.5, badgeR.y + 6.5, 13.0, 13.0), badgeFg)
+
+	// Top-right 22x22 interactive circular close button (×)
+	let closeR = ToastCloseBtnRect(card)
+	let closeBg = if closeHov {
+		pal.toastCloseHoverBg
+	} else if cardHov {
+		pal.toastCloseHoverBg.WithAlpha(if pal.isDark { 26u8 } else { 18u8 })
+	} else {
+		pal.toastCloseBg
+	}
+	let closeBdr = if closeHov {
+		pal.btnBorder
+	} else {
+		gui.Color.Transparent()
+	}
+	scene.PaintQuad(closeR, closeBg, gui.Corners.All(11.0), closeBdr, if closeHov {
+		gui.Edges.All(0.5)
+	} else {
+		gui.Edges.Zero()
+	})
+	PaintIconSprite(var scene, icons.iconClose, gui.Rect.New(closeR.x + 6.0, closeR.y + 6.0, 10.0, 10.0), if closeHov {
+		pal.textPrimary
+	} else {
+		pal.textSecondary
+	})
+
+	// 2-line title + subtitle truncated cleanly before close button
+	let textX = badgeR.Right() + 11.0
+	let textMaxW = if closeR.x - textX - 8.0 > 60.0 {
+		closeR.x - textX - 8.0
+	} else {
+		60.0
+	}
+	let hasSub = state.toast.message.Len() > 0
+	let titleStyle = gui.TextRunStyle{
+		fontPx: 13.0
+		lineHeightFactor: 1.2
+		color: pal.textPrimary
+		wrapWidthPx: textMaxW
+		maxLines: 1
+		ellipsis: true
+	}
+	if hasSub {
+		let ty = card.y + 12.0 + OpticalTextOffsetY(state.toast.title)
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(textX, ty), state.toast.title, titleStyle)
+		let subStyle = gui.TextRunStyle{
+			fontPx: 11.5
+			lineHeightFactor: 1.2
+			color: pal.textSecondary
+			wrapWidthPx: textMaxW
+			maxLines: 1
+			ellipsis: true
+		}
+		let sy = card.y + 33.0 + OpticalTextOffsetY(state.toast.message)
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(textX, sy), state.toast.message, subStyle)
+	} else {
+		let tm = ts.MeasureTextPx(state.toast.title, titleStyle)
+		let ty = card.y + (card.height - tm.y) * 0.5 + OpticalTextOffsetY(state.toast.title)
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(textX, ty), state.toast.title, titleStyle)
+	}
+	scene.PopLayer()
 }

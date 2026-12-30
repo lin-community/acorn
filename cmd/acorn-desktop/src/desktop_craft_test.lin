@@ -439,3 +439,88 @@ fun TestNativeTtcFontLoaderAndCjkRasterization(t: ^testing.Test) {
 		t.Assert(m.x > 60.0 && m.y > 10.0, "SFNS + native .ttc must measure mixed CJK+Latin text")
 	}
 }
+
+@Test
+fun TestToastCloseEscAutoDismissHoverPauseAndAllThemes(t: ^testing.Test) {
+	let tmpDir = t.TempDir()
+	let archivePath = CreateSampleAcornArchive(t, tmpDir)
+	let w = 1120 as I32
+	let h = 740 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	let parsed = match ParseDesktopArgs(["acorn-desktop", "--toast", "--theme", "forest"]) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Assert(false, e)
+			return
+		}
+	}
+	t.Assert(parsed.showDemoToast)
+	t.Assert(parsed.theme == .AcornForest)
+
+	var app = AcornDesktopApp.New(w, h, .MacOsLight)
+	app.state.headlessTestMode = true
+	_ = app.state.OpenArchivePath(archivePath)
+	let card = ToastCardRect(w as F64, h as F64)
+	let closeBtn = ToastCloseBtnRect(card)
+
+	// (a) Hovering ToastCard / ToastClose & clicking close button dismisses cleanly without click-through.
+	app.state.SetToast(.Success, "压缩完成", "sample.acorn · 2.1 KiB")
+	t.Assert(app.state.toast.active && app.state.toast.shownAtNs > 0)
+	_ = win.InjectMockEvent(.MouseMove{ x: card.x + 20.0; y: card.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.hover == .ToastCard)
+	_ = win.InjectMockEvent(.MouseMove{ x: closeBtn.CenterX(); y: closeBtn.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.hover == .ToastClose)
+	let prevSel = app.state.selectedRow
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: closeBtn.CenterX(); y: closeBtn.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.toast.active, "clicking Toast close button must dismiss toast")
+	t.Equal(app.state.selectedRow, prevSel)
+
+	// (b) Esc dismisses toast when no modal/drawer/menu is open.
+	app.state.SetToast(.Info, "已复制哈希", "blake3:abcdef0123")
+	t.Assert(app.state.toast.active)
+	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.toast.active, "Esc must dismiss active toast when no modal is open")
+
+	// (c) Auto-dismiss fires after deadline and pauses while hovered (ToastCard or ToastClose).
+	app.state.SetToast(.Success, "压缩完成", "sample.acorn · 2.1 KiB")
+	let t0 = app.state.toast.shownAtNs
+	app.state.hover = .ToastCard
+	t.Assert(!app.state.TickToastAutoDismiss(t0 + TOAST_DURATION_INFO_NS + 1_000_000_000))
+	t.Assert(app.state.toast.active, "auto-dismiss must pause while ToastCard hovered")
+	app.state.hover = .ToastClose
+	t.Assert(!app.state.TickToastAutoDismiss(t0 + TOAST_DURATION_INFO_NS + 2_000_000_000))
+	t.Assert(app.state.toast.active, "auto-dismiss must pause while ToastClose hovered")
+	app.state.hover = .None
+	t.Assert(!app.state.TickToastAutoDismiss(t0 + TOAST_DURATION_INFO_NS - 1000))
+	t.Assert(app.state.toast.active)
+	t.Assert(app.state.TickToastAutoDismiss(t0 + TOAST_DURATION_INFO_NS))
+	t.Assert(!app.state.toast.active, "Success toast must auto-dismiss at 4.5s deadline")
+
+	app.state.SetToast(.Warning, "归档已加密", "按 U 输入密码解锁")
+	let tw = app.state.toast.shownAtNs
+	t.Assert(!app.state.TickToastAutoDismiss(tw + TOAST_DURATION_INFO_NS + 1000))
+	t.Assert(app.state.toast.active, "Warning toast must stay visible past 4.5s")
+	t.Assert(app.state.TickToastAutoDismiss(tw + TOAST_DURATION_WARN_NS))
+	t.Assert(!app.state.toast.active, "Warning toast must auto-dismiss at 7.0s deadline")
+
+	// (d) All 3 themes render cleanly with visible Sequoia Toast card.
+	let themes: List[ThemeChoice] = [.MacOsLight, .MacOsDark, .AcornForest]
+	var ti: I64 = 0
+	for ti < themes.Len() {
+		app.state.SetTheme(themes[ti])
+		app.state.SetToast(.Success, "压缩完成", "sample.acorn · 2.1 KiB")
+		_ = RunSingleFrame(var win, var app)
+		let pal = BuildAppPalette(themes[ti])
+		let px = app.view.surface.GetPixel((card.x + card.width * 0.5) as I64, (card.Bottom() - 8.0) as I64)
+		t.Equal(px.r, pal.toastBg.r)
+		t.Equal(px.g, pal.toastBg.g)
+		t.Equal(px.b, pal.toastBg.b)
+		ti += 1
+	}
+}

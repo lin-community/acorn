@@ -174,17 +174,38 @@ fun PaintArchiveSummaryCard(
 	cardRect: gui.Rect,
 ) {
 	let radii = gui.Corners.All(14.0)
-	PaintContactEdge(var scene, cardRect, radii, pal.shadowBtn.color)
+	PaintContactEdge(var scene, cardRect, radii, pal.shadowCardContact.color)
 	scene.PaintQuad(cardRect, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(0.5))
 	PaintTopSpecularSheen(var scene, cardRect, 14.0, pal.cardTopHighlight)
 
 	let fmtTxt = FormatArchiveFormatDisplay(sess.info.format)
 	let codecTxt = FormatCodecDisplay(sess.info.codec) + (if sess.info.solid { " Solid" } else { "" })
+	var titleMaxW = cardRect.width - 24.0
+	if sess.info.hasRecovery {
+		let rsChipTxt = "RS ${sess.info.recoveryPercent}%"
+		let cm = ts.MeasureTextPx(rsChipTxt, gui.TextRunStyle{ fontPx: 10.0; lineHeightFactor: 1.2 })
+		let chipW = if cm.x + 12.0 > 40.0 {
+			cm.x + 12.0
+		} else {
+			40.0
+		}
+		let chipR = gui.Rect.New(cardRect.Right() - 10.0 - chipW, cardRect.y + 8.0, chipW, 18.0)
+		scene.PaintQuad(chipR, pal.emeraldChipBg, gui.Corners.All(9.0), pal.emeraldChipBorder, gui.Edges.All(0.5))
+		PaintSingleLineCentered(var scene, ts, chipR, rsChipTxt, 10.0, pal.emeraldChipText)
+		titleMaxW = chipR.x - cardRect.x - 18.0
+	}
 	_ = ts.PaintTextToScene(
 		var scene,
-		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 8.0),
+		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 9.0),
 		"${fmtTxt} · ${codecTxt}",
-		gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textPrimary },
+		gui.TextRunStyle{
+			fontPx: 12.0
+			lineHeightFactor: 1.2
+			color: pal.textPrimary
+			wrapWidthPx: if titleMaxW > 48.0 { titleMaxW } else { 48.0 }
+			maxLines: 1
+			ellipsis: true
+		},
 	)
 
 	let rawSz = FormatByteSize(sess.info.totalUncompressed)
@@ -195,26 +216,28 @@ fun PaintArchiveSummaryCard(
 	} else {
 		"原始 ${rawSz} · 归档 ${arcSz}"
 	}
-	_ = ts.PaintTextToScene(
-		var scene,
-		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 25.0),
-		sizeLine,
-		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textSecondary },
-	)
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 29.0), sizeLine, gui.TextRunStyle{
+		fontPx: 11.0
+		lineHeightFactor: 1.2
+		color: pal.textSecondary
+		wrapWidthPx: cardRect.width - 24.0
+		maxLines: 1
+		ellipsis: true
+	})
 
 	let smartLbl = match sess.smartPlan.mode {
 		.DirectSingleRoot => "智能解压 · 直出单目录"
 		.CreateSubfolder => "智能解压 · 自动建目录"
 	}
-	let smartRect = gui.Rect.New(cardRect.x + 10.0, cardRect.y + 44.0, cardRect.width - 20.0, 20.0)
-	scene.PaintQuad(smartRect, pal.accentPillBg, gui.Corners.All(10.0), gui.Color.Transparent(), gui.Edges.Zero())
-	PaintSingleLineCentered(var scene, ts, smartRect, smartLbl, 11.0, pal.accentPillText)
+	let smartRect = gui.Rect.New(cardRect.x + 10.0, cardRect.y + 47.0, cardRect.width - 20.0, 20.0)
+	scene.PaintQuad(smartRect, pal.accentPillBg, gui.Corners.All(10.0), pal.accentPillBorder, gui.Edges.All(0.5))
+	PaintSingleLineCentered(var scene, ts, smartRect, smartLbl, 10.5, pal.accentPillText)
 
-	let dotY = cardRect.y + 71.0
+	let dotY = cardRect.y + 73.0
 	scene.PaintQuad(
-		gui.Rect.New(cardRect.x + 12.0, dotY + 3.0, 7.0, 7.0),
+		gui.Rect.New(cardRect.x + 12.0, dotY + 3.0, 6.5, 6.5),
 		pal.greenDot,
-		gui.Corners.All(3.5),
+		gui.Corners.All(3.25),
 		gui.Color.Transparent(),
 		gui.Edges.Zero(),
 	)
@@ -225,13 +248,13 @@ fun PaintArchiveSummaryCard(
 			"AES-256 · BLAKE3"
 		}
 	} else if sess.info.hasRecovery {
-		"BLAKE3 · RS ${sess.info.recoveryPercent}% 自愈"
+		"BLAKE3 · 比特自愈就绪"
 	} else {
 		"BLAKE3 已校验"
 	}
 	_ = ts.PaintTextToScene(
 		var scene,
-		gui.Vec2.New(cardRect.x + 25.0, dotY - 0.5),
+		gui.Vec2.New(cardRect.x + 24.0, dotY - 0.5),
 		secTxt,
 		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textSecondary },
 	)
