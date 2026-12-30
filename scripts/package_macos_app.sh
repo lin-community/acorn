@@ -181,7 +181,8 @@ cat > "$DEMO_SRC/config/acorn.json" <<'EOF'
 EOF
 cat > "$DEMO_SRC/notes/架构说明.md" <<'EOF'
 # 橡果原生桌面端（macOS Native Crisp）
-- 字体：Apple San Francisco (`SFNS.ttf`) + 中文 CJK (`Arial Unicode.ttf`)
+- 字体：Apple San Francisco (`SFNS.ttf`) + macOS 原生中文 `.ttc`（`PingFang.ttc` / `STHeiti Light.ttc`）+ 256 级解析抗锯齿
+- 输入法：原生支持 macOS 拼音 / 五笔中文 IME 内联下划线预编辑与光标候选窗跟随
 - 快捷键：`O` 打开 · `N` 新建压缩 · `E` 智能解压 · `Space` 快速预览 · `T` 校验与 RS 热力图 · `R` 自愈修复 · `D` 深色模式
 EOF
 
