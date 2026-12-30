@@ -213,7 +213,13 @@ pub fun PaintAddressBar(
 		textRight = clrRect.x - 6.0
 	}
 
-	// Editable path text or calm placeholder
+	// Editable path text, inline IME preedit composition, or calm placeholder
+	let preedit = if state.addressFocused {
+		state.imePreeditText
+	} else {
+		""
+	}
+	let hasDisplay = hasText || preedit.Len() > 0
 	let textX = pill.x + 30.0
 	let maxW = if textRight - textX > 40.0 {
 		textRight - textX
@@ -222,7 +228,7 @@ pub fun PaintAddressBar(
 	}
 	let clipR = gui.Rect.New(textX, pill.y + 2.0, maxW, pill.height - 4.0)
 	scene.PushClip(clipR)
-	if hasText {
+	if hasDisplay {
 		let txStyle = gui.TextRunStyle{
 			fontPx: 13.0
 			lineHeightFactor: 1.2
@@ -231,22 +237,58 @@ pub fun PaintAddressBar(
 			maxLines: 1
 			ellipsis: true
 		}
-		let tm = ts.MeasureTextPx(state.addressText, txStyle)
-		let ty = pill.y + (pill.height - tm.y) * 0.5 + OpticalTextOffsetY(state.addressText)
-		if state.addressFocused && state.addressSelectAll {
-			let selW = if tm.x + 4.0 < maxW { tm.x + 4.0 } else { maxW }
+		var baseW = 0.0
+		if hasText {
+			let tm = ts.MeasureTextPx(state.addressText, txStyle)
+			baseW = tm.x
+			let ty = pill.y + (pill.height - tm.y) * 0.5 + OpticalTextOffsetY(state.addressText)
+			if state.addressFocused && state.addressSelectAll && preedit.Len() == 0 {
+				let selW = if tm.x + 4.0 < maxW { tm.x + 4.0 } else { maxW }
+				scene.PaintQuad(
+					gui.Rect.New(textX - 2.0, pill.y + 6.0, selW, 20.0),
+					pal.accentPillBg,
+					gui.Corners.All(4.0),
+					gui.Color.Transparent(),
+					gui.Edges.Zero(),
+				)
+			}
+			_ = ts.PaintTextToScene(var scene, gui.Vec2.New(textX, ty), state.addressText, txStyle)
+		}
+		if preedit.Len() > 0 {
+			let preStyle = gui.TextRunStyle{ fontPx: 13.0; lineHeightFactor: 1.2; color: pal.textPrimary }
+			let pm = ts.MeasureTextPx(preedit, preStyle)
+			let preX = textX + baseW
+			let preY = pill.y + (pill.height - pm.y) * 0.5 + OpticalTextOffsetY(preedit)
+			let availW = if maxW - baseW > 8.0 {
+				maxW - baseW
+			} else {
+				8.0
+			}
+			let preW = if pm.x < availW { pm.x } else { availW }
 			scene.PaintQuad(
-				gui.Rect.New(textX - 2.0, pill.y + 6.0, selW, 20.0),
-				pal.accentPillBg,
+				gui.Rect.New(preX - 1.0, pill.y + 6.0, preW + 2.0, 19.0),
+				pal.accentPillBg.WithAlpha(110u8),
 				gui.Corners.All(4.0),
 				gui.Color.Transparent(),
 				gui.Edges.Zero(),
 			)
-		}
-		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(textX, ty), state.addressText, txStyle)
-		if state.addressFocused && !state.addressSelectAll {
-			let caretX = textX + (if tm.x + 2.0 < maxW - 2.0 {
-				tm.x + 2.0
+			_ = ts.PaintTextToScene(var scene, gui.Vec2.New(preX, preY), preedit, preStyle)
+			scene.InsertQuad(gui.SceneQuad{
+				bounds: gui.Rect.New(preX, pill.y + pill.height - 6.5, preW, 1.5)
+				background: pal.accent
+			})
+			let caretX = preX + (if preW + 1.0 < availW - 2.0 {
+				preW + 1.0
+			} else {
+				availW - 2.0
+			})
+			scene.InsertQuad(gui.SceneQuad{
+				bounds: gui.Rect.New(caretX, pill.y + 8.0, 1.5, 16.0)
+				background: pal.accent
+			})
+		} else if state.addressFocused && !state.addressSelectAll {
+			let caretX = textX + (if baseW + 2.0 < maxW - 2.0 {
+				baseW + 2.0
 			} else {
 				maxW - 2.0
 			})

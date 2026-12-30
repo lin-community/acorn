@@ -308,3 +308,134 @@ fun TestNewPackModalFolderFilesDropAndQuickPack(t: ^testing.Test) {
 	t.Assert(fs.Exists(app.state.archivePath))
 	t.Assert(app.state.visibleEntries.Len() >= 2)
 }
+
+@Test
+fun TestMacOsChineseImePreeditRenderCursorRectAndCommit(t: ^testing.Test) {
+	let tmpDir = t.TempDir()
+	let archivePath = CreateSampleAcornArchive(t, tmpDir)
+	let w = 1120 as I32
+	let h = 740 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(w, h, .MacOsLight)
+	app.state.headlessTestMode = true
+	_ = RunSingleFrame(var win, var app)
+
+	// 1. Focus Smart Address Bar (Cmd+L) -> ImePreedit -> Render underlined composition + SetImeCursorRect -> ImeCommit!
+	_ = win.InjectMockEvent(.KeyDown{ key: .LeftSuper; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .L; repeat: false })
+	_ = win.InjectMockEvent(.KeyUp{ key: .LeftSuper })
+	_ = win.InjectMockImePreedit("xiangguo", 0, 8)
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.addressFocused)
+	t.Equal(app.state.imePreeditText, "xiangguo")
+	t.Equal(app.state.addressText, "")
+
+	// Verify SetImeCursorRect tracked the Address Bar caret with (x > SIDEBAR_W, y > HEADER_H, w=2, h=18).
+	let addrIme = win.ImeCursorRect()
+	t.Assert(addrIme.x > SIDEBAR_W as I32, "Address IME rect x must track Address Bar caret")
+	t.Assert(addrIme.y >= HEADER_H as I32 && addrIme.y < (HEADER_H + ADDRESS_BAR_H) as I32)
+	t.Equal(addrIme.width, 2 as I32)
+	t.Equal(addrIme.height, 18 as I32)
+
+	// Verify the accent underline is actually rendered beneath preedit text inside Address Bar pill!
+	let mainRect = MainContentRect(w as F64, h as F64, false)
+	let pill = AddressBarPillRect(mainRect)
+	let underlineY = (pill.y + pill.height - 6.0) as I64
+	var sawAccentUnderline = false
+	var ux = (pill.x + 30.0) as I64
+	for ux < (pill.x + 90.0) as I64 {
+		let px = app.view.surface.GetPixel(ux, underlineY)
+		if px.b > px.r + 80u8 {
+			sawAccentUnderline = true
+			break
+		}
+		ux += 1
+	}
+	t.Assert(sawAccentUnderline, "Address Bar must render accent underline beneath IME preedit")
+
+	// ImeCommit commits Chinese text and clears imePreeditText!
+	_ = win.InjectMockImeCommit("橡果")
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.imePreeditText, "")
+	t.Equal(app.state.addressText, "橡果")
+
+	// Escape clears active IME preedit and unfocuses Address Bar.
+	_ = win.InjectMockImePreedit("wenjian", 0, 7)
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.imePreeditText, "wenjian")
+	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.addressFocused)
+	t.Equal(app.state.imePreeditText, "")
+
+	// 2. Open archive -> Focus Search Pill (`/`) -> ImePreedit -> SetImeCursorRect -> ImeCommit filters entries!
+	match app.state.OpenArchivePath(archivePath) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Assert(false, e)
+			return
+		}
+	}
+	_ = win.InjectMockEvent(.KeyDown{ key: .Slash; repeat: false })
+	_ = win.InjectMockImePreedit("zhinan", 0, 6)
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.searchFocused)
+	t.Equal(app.state.imePreeditText, "zhinan")
+
+	let searchIme = win.ImeCursorRect()
+	let sRect = BreadcrumbSearchRect(BreadcrumbBarRect(mainRect))
+	t.Assert(searchIme.x >= sRect.x as I32, "Search IME rect x must track Search Pill caret")
+	t.Assert(searchIme.y >= sRect.y as I32 && searchIme.y <= sRect.Bottom() as I32)
+	t.Equal(searchIme.width, 2 as I32)
+	t.Equal(searchIme.height, 18 as I32)
+
+	// Commit "guide" via IME -> clears preedit & filters visibleEntries to `docs/guide.md`!
+	_ = win.InjectMockImeCommit("guide")
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.imePreeditText, "")
+	t.Equal(app.state.searchQuery, "guide")
+	t.Equal(app.state.visibleEntries.Len(), 1)
+	t.Equal(app.state.visibleEntries[0].path, "docs/guide.md")
+
+	// Focus loss (click outside) clears active IME preedit cleanly.
+	_ = win.InjectMockImePreedit("ceshi", 0, 5)
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.imePreeditText, "ceshi")
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 100.0; y: HEADER_H + 50.0 })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.searchFocused)
+	t.Equal(app.state.imePreeditText, "")
+}
+
+@Test
+fun TestNativeTtcFontLoaderAndCjkRasterization(t: ^testing.Test) {
+	// Invalid/empty bytes return .None cleanly without panicking.
+	let emptyBytes: List[U8] = []
+	if let .Some(_) = LoadFontFaceFromBytes(emptyBytes.AsSlice(), "PingFang SC") {
+		t.Assert(false, "empty bytes must not parse as font")
+	}
+	let badBytes: List[U8] = [b'O', b'T', b'T', b'O', 0u8, 0u8, 0u8, 0u8]
+	if let .Some(_) = LoadFontFaceFromBytes(badBytes.AsSlice(), "PingFang SC") {
+		t.Assert(false, "OTTO bytes must not parse as TrueType font")
+	}
+
+	let ts = gui.TextSystem.New()
+	let rep = LoadSystemFonts(ts)
+	if fs.Exists("/System/Library/Fonts/STHeiti Light.ttc") {
+		t.Equal(rep.loadedCount, 2)
+		t.Equal(rep.loadedPaths.Len(), 2)
+		t.Equal(rep.loadedFamilies.Len(), 2)
+		t.Equal(rep.loadedPaths[0], "/System/Library/Fonts/SFNS.ttf")
+		let cjkPath = rep.loadedPaths[1]
+		t.Assert(
+			cjkPath.EndsWith(".ttc") &&
+				(cjkPath.Contains("PingFang") || cjkPath.Contains("STHeiti") || cjkPath.Contains("Hiragino")),
+			"expected native macOS CJK .ttc, got: " + cjkPath,
+		)
+		// Measure mixed Latin + CJK string using loaded SFNS + native .ttc stack.
+		let m = ts.MeasureTextPx("橡果归档 · Acorn", gui.TextRunStyle{ fontPx: 14.0; lineHeightFactor: 1.2 })
+		t.Assert(m.x > 60.0 && m.y > 10.0, "SFNS + native .ttc must measure mixed CJK+Latin text")
+	}
+}

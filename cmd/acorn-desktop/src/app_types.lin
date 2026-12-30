@@ -305,10 +305,10 @@ def PackPreset {
 
 	pub fun ActionLabel(self) -> String {
 		match self {
-			.SelfHealAcorn => "打包 .acorn ↵"
-			.UniversalZip => "打包 .zip ↵"
-			.FastTarZst => "打包 .tar.zst ↵"
-			.EncryptedVault => "加密打包 ↵"
+			.SelfHealAcorn => "打包 .acorn →"
+			.UniversalZip => "打包 .zip →"
+			.FastTarZst => "打包 .tar.zst →"
+			.EncryptedVault => "加密打包 →"
 		}
 	}
 
@@ -365,6 +365,9 @@ pub struct AcornDesktopState {
 	pub currentPrefix: String = ""
 	pub searchQuery: String = ""
 	pub searchFocused: Bool = false
+	pub imePreeditText: String = ""
+	pub imeCursorStart: I64 = 0
+	pub imeCursorEnd: I64 = 0
 	pub sortCol: SortColumn = .Name
 	pub sortAsc: Bool = true
 	pub visibleEntries: List[acorn.EntryMeta] = []

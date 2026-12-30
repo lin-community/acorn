@@ -87,19 +87,19 @@ registry = "https://linlang-dev.github.io/packages"
 [[package]]
 name = "font"
 git = "https://github.com/lin-community/font.git"
-requested = "version:>=0.1.8"
-rev = "516d10146a75b1558e752e252f2e74c2bb69f162"
+requested = "version:>=0.1.9"
+rev = "4dabc218cd8ff05d9227f1ef3e2fb508a202a971"
 pkg = "lin-community/font"
-version = "0.1.8"
+version = "0.1.9"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "gui"
 git = "https://github.com/lin-community/gui.git"
-requested = "version:>=0.3.1"
-rev = "9f0c4d5b1b3f77da26496529af540fa07ae691d4"
+requested = "version:>=0.3.2"
+rev = "35c2452d3e3bd8df71c52d7a5fd4fc99c9e0194e"
 pkg = "lin-community/gui"
-version = "0.3.1"
+version = "0.3.2"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["draw2d", "font", "text"]
 
@@ -155,10 +155,10 @@ deps = ["font"]
 [[package]]
 name = "window"
 git = "https://github.com/lin-community/window.git"
-requested = "version:>=0.1.4"
-rev = "8cb0bb50a8d471b86b7ef3f3900492215699f91c"
+requested = "version:>=0.1.5"
+rev = "391d45513d40d781d3d394508feb0c41e9c6ec69"
 pkg = "lin-community/window"
-version = "0.1.4"
+version = "0.1.5"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["dynload"]
 

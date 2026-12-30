@@ -131,6 +131,7 @@ def AcornDesktopState {
 		self.addressSelectAll = false
 		self.searchFocused = false
 		if prevAddrFocus || prevSearchFocus {
+			self.ClearImePreedit()
 			self.dirty = true
 		}
 

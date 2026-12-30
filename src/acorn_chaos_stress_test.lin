@@ -1,0 +1,162 @@
+//! Multi-MB solid stream pack, multi-block bit-rot corruption, Reed-Solomon self-heal,
+//! and BLAKE3 root-hash verification stress test for `acorn`.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MakeChaosSolidText(size: I64, seed: U64) -> List[U8] {
+	let out = List[U8].WithCapacity(size)
+	let line = "acorn solid stream chaos verification record 0123456789 abcdefghijklmnopqrstuvwxyz\n"
+	var state = seed
+	var i: I64 = 0
+	for i < size {
+		let mod = i % line.Len()
+		if mod == 0 {
+			state = state ^ (state << 13u64)
+			state = state ^ (state >> 7u64)
+			state = state ^ (state << 17u64)
+		}
+		let b = line.ByteAt(mod)
+		let tweak = ((state >> (((mod & 7) * 8) as U64)) & 0x07u64) as U8
+		out.Push(if b >= b'a' && b <= b'h' { b + tweak } else { b })
+		i += 1
+	}
+	out
+}
+
+@Test
+fun TestMultiMbSolidStreamCorruptBlocksRsSelfHealAndBlake3Verify(t: ^testing.Test) {
+	// 4 MiB total across 4 files spanning multiple 1 MiB solid blocks with 10% RS recovery.
+	let f0 = MakeChaosSolidText(1_048_576, 0x1020304050607080u64)
+	let f1 = MakeChaosSolidText(1_048_576, 0x8070605040302010u64)
+	let f2 = MakeChaosSolidText(1_048_576, 0x0F1E2D3C4B5A6978u64)
+	let f3 = MakeChaosSolidText(1_048_576, 0x78695A4B3C2D1E0Fu64)
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.File("stream/part_0.log", f0),
+		ArchiveEntry.File("stream/part_1.log", f1),
+		ArchiveEntry.File("stream/part_2.log", f2),
+		ArchiveEntry.File("stream/part_3.log", f3),
+	]
+
+	let packed = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		solidBlockSize: 524_288
+		recoveryPercent: 10
+		threads: 2
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("4 MiB solid pack with 10% RS recovery failed: " + e.ToString())
+			return
+		}
+	}
+
+	let info = match Inspect(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Inspect failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(info.solid)
+	t.Assert(info.hasRecovery)
+	t.Equal(info.recoveryPercent, 10)
+	t.Equal(info.rootBlake3Hex.Len(), 64)
+	t.Assert(info.recoveryParityBlocks >= 6)
+
+	// Verify baseline archive is healthy and BLAKE3 root hash passes.
+	let baseVerify = match Verify(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("baseline Verify failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(baseVerify.valid)
+	t.Assert(baseVerify.rootHashVerified)
+
+	// Corrupt 4 distinct data blocks + 1 parity area + footer inside the 10% RS parity budget.
+	let damaged = List[U8].WithCapacity(packed.Len())
+	damaged.AppendSlice(packed.AsSlice())
+	let totalShards = info.recoveryDataBlocks + info.recoveryParityBlocks
+	let stride = (packed.Len() - FOOTER_LEN) / (totalShards + 2)
+	let corruptSpots: List[I64] = [32, stride * 12 + 17, stride * 35 + 23, stride * 60 + 9]
+	for spot in corruptSpots {
+		if spot + 48 < damaged.Len() - FOOTER_LEN {
+			var k: I64 = 0
+			for k < 48 {
+				damaged.Set(spot + k, damaged[spot + k] ^ 0xA5u8)
+				k += 1
+			}
+		}
+	}
+	// Flip bytes inside footer.
+	let ftrBase = damaged.Len() - FOOTER_LEN
+	var fi: I64 = 0
+	for fi < 16 {
+		damaged.Set(ftrBase + fi, damaged[ftrBase + fi] ^ 0xFFu8)
+		fi += 1
+	}
+
+	// Verify must detect corruption and report repairable == true.
+	let badVerify = match Verify(damaged.AsSlice(), ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Verify on damaged 4 MiB solid archive returned err: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(!badVerify.valid)
+	t.Assert(badVerify.recoveryPresent)
+	t.Assert(badVerify.corruptedDataBlocks >= 4)
+	t.Assert(badVerify.repairable)
+
+	// Extract must fail closed before Repair.
+	match Extract(damaged.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("Extract must fail closed on damaged 4 MiB solid archive")
+		.Err(_) => {}
+	}
+
+	// RS self-heal must restore archive 100% byte-for-byte with matching BLAKE3 root hash.
+	let rep = match Repair(damaged.AsSlice()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Repair failed on 4 MiB solid archive: " + e.ToString())
+			return
+		}
+	}
+	let healed = rep.0
+	let repReport = rep.1
+	t.Assert(repReport.repaired)
+	t.Assert(repReport.healedBlocks >= 4)
+	t.Equal(repReport.rootBlake3Hex, info.rootBlake3Hex)
+	t.Assert(healed.AsSlice() == packed.AsSlice())
+
+	let okVerify = match Verify(healed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Verify after repair failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(okVerify.valid)
+	t.Assert(okVerify.rootHashVerified)
+	t.Equal(okVerify.corruptedDataBlocks, 0)
+	t.Equal(okVerify.corruptedParityBlocks, 0)
+
+	let extracted = match Extract(healed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Extract after repair failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(extracted.Len(), 4)
+	t.Assert(extracted[0].data.AsSlice() == f0.AsSlice())
+	t.Assert(extracted[1].data.AsSlice() == f1.AsSlice())
+	t.Assert(extracted[2].data.AsSlice() == f2.AsSlice())
+	t.Assert(extracted[3].data.AsSlice() == f3.AsSlice())
+}

@@ -153,6 +153,7 @@ def AcornDesktopState {
 		self.searchFocused = false
 		self.addressFocused = true
 		self.addressSelectAll = self.addressText.Len() > 0
+		self.ClearImePreedit()
 		self.dirty = true
 	}
 
@@ -205,11 +206,13 @@ def AcornDesktopState {
 			if clean.Len() > 64 {
 				clean = clean[0..64]
 			}
+			self.ClearImePreedit()
 			self.searchQuery = clean
 			self.RebuildVisibleEntries()
 			return true
 		}
 		let cleanPath = SanitizePastedPath(trimmed)
+		self.ClearImePreedit()
 		self.addressText = cleanPath
 		self.addressFocused = true
 		self.addressSelectAll = false
@@ -261,15 +264,15 @@ def AcornDesktopState {
 	pub fun AddressBarActionLabel(self) -> String {
 		let clean = SanitizePastedPath(self.addressText)
 		if clean.Len() == 0 {
-			return "前往 ↵"
+			return "前往 →"
 		}
 		if IsSupportedArchivePath(clean) {
-			return "打开 ↵"
+			return "打开 →"
 		}
 		if fs.Exists(clean) {
 			return self.packPreset.ActionLabel()
 		}
-		"前往 ↵"
+		"前往 →"
 	}
 
 	/// Atomically packs `inputs` into `outputPath` honoring the active `packPreset` and opens it.
@@ -320,6 +323,7 @@ def AcornDesktopState {
 		self.addressText = clean
 		self.addressFocused = false
 		self.addressSelectAll = false
+		self.ClearImePreedit()
 		if clean.Len() == 0 {
 			self.SetToast(.Info, "智能地址栏", "请输入或 ⌘V 粘贴压缩包或文件夹路径")
 			return false

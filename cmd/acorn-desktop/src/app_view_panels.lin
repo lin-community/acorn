@@ -124,36 +124,95 @@ pub fun PaintBreadcrumbBar(
 		},
 	)
 
+	let preedit = if state.searchFocused {
+		state.imePreeditText
+	} else {
+		""
+	}
 	let hasQ = state.searchQuery.Len() > 0
+	let hasDisplay = hasQ || preedit.Len() > 0
 	let qMaxW = if hasQ {
 		sRect.width - 48.0
 	} else {
 		sRect.width - 30.0
 	}
 	let qX = sRect.x + 25.0
-	if hasQ {
+	let qClipW = if qMaxW > 20.0 { qMaxW } else { 20.0 }
+	scene.PushClip(gui.Rect.New(qX, sRect.y + 1.0, qClipW + 2.0, sRect.height - 2.0))
+	if hasDisplay {
 		let qStyle = gui.TextRunStyle{
 			fontPx: 12.0
 			lineHeightFactor: 1.2
 			color: pal.textPrimary
-			wrapWidthPx: if qMaxW > 20.0 { qMaxW } else { 20.0 }
+			wrapWidthPx: qClipW
 			maxLines: 1
 			ellipsis: true
 		}
-		let qm = ts.MeasureTextPx(state.searchQuery, qStyle)
-		let qy = sRect.y + (sRect.height - qm.y) * 0.5 + OpticalTextOffsetY(state.searchQuery)
-		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(qX, qy), state.searchQuery, qStyle)
-		if state.searchFocused {
-			let cx = qX + (if qm.x + 2.0 < qMaxW {
-				qm.x + 2.0
+		var baseW = 0.0
+		if hasQ {
+			let qm = ts.MeasureTextPx(state.searchQuery, qStyle)
+			baseW = qm.x
+			let qy = sRect.y + (sRect.height - qm.y) * 0.5 + OpticalTextOffsetY(state.searchQuery)
+			_ = ts.PaintTextToScene(var scene, gui.Vec2.New(qX, qy), state.searchQuery, qStyle)
+		}
+		if preedit.Len() > 0 {
+			let preStyle = gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textPrimary }
+			let pm = ts.MeasureTextPx(preedit, preStyle)
+			let preX = qX + baseW
+			let preY = sRect.y + (sRect.height - pm.y) * 0.5 + OpticalTextOffsetY(preedit)
+			let availW = if qClipW - baseW > 8.0 {
+				qClipW - baseW
 			} else {
-				qMaxW
+				8.0
+			}
+			let preW = if pm.x < availW { pm.x } else { availW }
+			scene.PaintQuad(
+				gui.Rect.New(preX - 1.0, sRect.y + 4.0, preW + 2.0, 15.0),
+				pal.accentPillBg.WithAlpha(110u8),
+				gui.Corners.All(3.0),
+				gui.Color.Transparent(),
+				gui.Edges.Zero(),
+			)
+			_ = ts.PaintTextToScene(var scene, gui.Vec2.New(preX, preY), preedit, preStyle)
+			scene.InsertQuad(gui.SceneQuad{
+				bounds: gui.Rect.New(preX, sRect.y + sRect.height - 4.5, preW, 1.5)
+				background: pal.accent
+			})
+			let cx = preX + (if preW + 1.0 < availW {
+				preW + 1.0
+			} else {
+				availW
+			})
+			scene.InsertQuad(gui.SceneQuad{
+				bounds: gui.Rect.New(cx, sRect.y + 5.0, 1.5, 14.0)
+				background: pal.accent
+			})
+		} else if state.searchFocused {
+			let cx = qX + (if baseW + 2.0 < qClipW {
+				baseW + 2.0
+			} else {
+				qClipW
 			})
 			scene.InsertQuad(gui.SceneQuad{
 				bounds: gui.Rect.New(cx, sRect.y + 5.0, 1.5, 14.0)
 				background: pal.accent
 			})
 		}
+	} else {
+		let ph = "搜索文件… ( / )"
+		let phStyle = gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textTertiary }
+		let pm = ts.MeasureTextPx(ph, phStyle)
+		let py = sRect.y + (sRect.height - pm.y) * 0.5 + OpticalTextOffsetY(ph)
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(qX, py), ph, phStyle)
+		if state.searchFocused {
+			scene.InsertQuad(gui.SceneQuad{
+				bounds: gui.Rect.New(qX, sRect.y + 5.0, 1.5, 14.0)
+				background: pal.accent
+			})
+		}
+	}
+	scene.PopClip()
+	if hasQ {
 		let clrR = BreadcrumbSearchClearRect(sRect)
 		let clrHov = state.hover == .SearchClear
 		scene.PaintQuad(
@@ -169,18 +228,6 @@ pub fun PaintBreadcrumbBar(
 			gui.Rect.New(clrR.x + 4.5, clrR.y + 4.5, 9.0, 9.0),
 			pal.textSecondary,
 		)
-	} else {
-		let ph = "搜索文件… ( / )"
-		let phStyle = gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textTertiary }
-		let pm = ts.MeasureTextPx(ph, phStyle)
-		let py = sRect.y + (sRect.height - pm.y) * 0.5 + OpticalTextOffsetY(ph)
-		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(qX, py), ph, phStyle)
-		if state.searchFocused {
-			scene.InsertQuad(gui.SceneQuad{
-				bounds: gui.Rect.New(qX, sRect.y + 5.0, 1.5, 14.0)
-				background: pal.accent
-			})
-		}
 	}
 	scene.PopClip()
 }

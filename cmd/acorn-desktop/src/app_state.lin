@@ -46,6 +46,16 @@ def AcornDesktopState {
 		self.dirty = true
 	}
 
+	/// Clears any active IME composition preedit string and cursor range.
+	pub fun ClearImePreedit(var self) {
+		if self.imePreeditText.Len() > 0 || self.imeCursorStart != 0 || self.imeCursorEnd != 0 {
+			self.imePreeditText = ""
+			self.imeCursorStart = 0
+			self.imeCursorEnd = 0
+			self.dirty = true
+		}
+	}
+
 	pub fun ClearOverlays(var self) {
 		self.ctxMenuOpen = false
 		self.healthOpen = false
@@ -55,6 +65,7 @@ def AcornDesktopState {
 		self.searchFocused = false
 		self.addressFocused = false
 		self.addressSelectAll = false
+		self.ClearImePreedit()
 		self.toast.active = false
 		self.dirty = true
 	}
@@ -210,6 +221,7 @@ def AcornDesktopState {
 		self.currentPrefix = ""
 		self.searchQuery = ""
 		self.searchFocused = false
+		self.ClearImePreedit()
 		self.folderPrefixes = ExtractFolderPrefixes(sess.entries)
 		self.previewOpen = false
 		self.previewEntry = .None

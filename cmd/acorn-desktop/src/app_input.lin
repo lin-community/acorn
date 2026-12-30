@@ -180,6 +180,7 @@ def AcornDesktopState {
 					if self.archivePath.Len() > 0 {
 						self.addressFocused = false
 						self.searchFocused = true
+						self.ClearImePreedit()
 						self.dirty = true
 						return true
 					}
@@ -195,6 +196,7 @@ def AcornDesktopState {
 				.Escape => {
 					self.addressFocused = false
 					self.addressSelectAll = false
+					self.ClearImePreedit()
 					self.addressText = self.archivePath
 					self.dirty = true
 					return true
@@ -209,6 +211,7 @@ def AcornDesktopState {
 		if self.searchFocused {
 			match key {
 				.Escape => {
+					self.ClearImePreedit()
 					if self.searchQuery.Len() > 0 {
 						self.SetSearchQuery("")
 					}
@@ -217,6 +220,7 @@ def AcornDesktopState {
 					return true
 				}
 				.Enter => {
+					self.ClearImePreedit()
 					self.searchFocused = false
 					self.dirty = true
 					return true
@@ -422,6 +426,7 @@ def AcornDesktopState {
 				if self.modSuper || self.modCtrl {
 					return false
 				}
+				self.ClearImePreedit()
 				if self.addressFocused {
 					return self.AppendAddressCodepoint(codepoint)
 				}
@@ -430,9 +435,31 @@ def AcornDesktopState {
 				}
 				false
 			}
-			.ImeCommit{ text } => {
-				if text.Len() == 0 {
+			.ImePreedit{ text; cursorStart; cursorEnd } => {
+				let canCompose = self.addressFocused || (self.searchFocused && self.archivePath.Len() > 0)
+				if !canCompose {
+					self.ClearImePreedit()
 					return false
+				}
+				if self.addressFocused && self.addressSelectAll && text.Len() > 0 {
+					self.addressText = ""
+					self.addressSelectAll = false
+				}
+				if self.imePreeditText == text && self.imeCursorStart == cursorStart &&
+						self.imeCursorEnd == cursorEnd {
+					return false
+				}
+				self.imePreeditText = text
+				self.imeCursorStart = cursorStart
+				self.imeCursorEnd = cursorEnd
+				self.dirty = true
+				true
+			}
+			.ImeCommit{ text } => {
+				let hadPreedit = self.imePreeditText.Len() > 0
+				self.ClearImePreedit()
+				if text.Len() == 0 {
+					return hadPreedit
 				}
 				if self.addressFocused {
 					if self.addressSelectAll {
@@ -448,7 +475,7 @@ def AcornDesktopState {
 					self.SetSearchQuery(self.searchQuery + text)
 					return true
 				}
-				false
+				hadPreedit
 			}
 			.KeyDown{ key; repeat } => {
 				_ = repeat

@@ -105,11 +105,34 @@ fun TestDefaultThemeFontPriorityIconsAndArgsParsing(t: ^testing.Test) {
 	let paths = CandidateSystemFontPaths()
 	t.Assert(paths.Len() >= 10)
 	t.Equal(paths[0], "/System/Library/Fonts/SFNS.ttf")
-	t.Equal(paths[1], "/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+	var hasNativeTtcCandidate = false
+	var pi: I64 = 0
+	for pi < paths.Len() {
+		if paths[pi].EndsWith("PingFang.ttc") || paths[pi].EndsWith("STHeiti Light.ttc") ||
+				paths[pi].EndsWith("Hiragino Sans GB.ttc") {
+			hasNativeTtcCandidate = true
+		}
+		t.Assert(
+			paths[pi].StartsWith("/System/") || paths[pi].StartsWith("/usr/") || paths[pi].StartsWith("C:/"),
+			"candidate font paths must only reference standard OS system font directories",
+		)
+		pi += 1
+	}
+	t.Assert(hasNativeTtcCandidate, "CandidateSystemFontPaths must include native macOS CJK .ttc")
 	let ts = gui.TextSystem.New()
 	let rep = LoadSystemFonts(ts)
 	t.Assert(rep.loadedCount >= 0 && rep.loadedCount <= 2)
 	t.Assert(rep.usingFallback == (rep.loadedCount == 0))
+	if fs.Exists("/System/Library/Fonts/STHeiti Light.ttc") {
+		t.Equal(rep.loadedCount, 2)
+		t.Equal(rep.loadedPaths[0], "/System/Library/Fonts/SFNS.ttf")
+		let cjkPath = rep.loadedPaths[1]
+		t.Assert(
+			cjkPath.EndsWith(".ttc") &&
+				(cjkPath.Contains("PingFang") || cjkPath.Contains("STHeiti") || cjkPath.Contains("Hiragino")),
+			"macOS CJK font must load native .ttc (not only Arial Unicode.ttf), got: " + cjkPath,
+		)
+	}
 }
 
 @Test

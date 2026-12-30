@@ -1,74 +1,258 @@
-//! Best-effort cross-platform system TrueType font loader for `gui.TextSystem`.
+//! Best-effort cross-platform system TrueType / `.ttc` collection font loader for `gui.TextSystem`.
 //!
-//! Prioritizes Apple San Francisco (`SFNS.ttf`) + Chinese CJK (`Arial Unicode.ttf`)
-//! on macOS, checks standard OS system font directories only (zero user-home paths),
-//! and silently falls back to `gui.TextSystem`'s built-in crisp 5x7 bitmap font when
-//! no system TrueType file is available (e.g., minimal CI containers).
+//! Prioritizes Apple San Francisco (`SFNS.ttf`) for crisp Latin UI chrome paired with native
+//! macOS CJK `.ttc` collections (`PingFang.ttc` -> `STHeiti Light.ttc` -> `STHeiti Medium.ttc`
+//! -> `Hiragino Sans GB.ttc` -> `Arial Unicode.ttf`), checks standard OS system font directories
+//! only (zero user-home paths, zero hardcoded asset hashes), and silently falls back to
+//! `gui.TextSystem`'s built-in crisp 5x7 bitmap font when no system TrueType file is available.
 
+import font
 import gui
 import std.fs
 
-const MAX_SYSTEM_FONT_BYTES: I64 = 33_554_432
+const MAX_SYSTEM_FONT_BYTES: I64 = 134_217_728
+const MACOS_FONT8_ASSETS_DIR: String = "/System/Library/AssetsV2/com_apple_MobileAsset_Font8"
+
+/// Platform font candidate pairing a system font path with an optional `.ttc` face filter.
+pub struct FontCandidate {
+	pub path: String
+	pub faceName: String = ""
+}
 
 /// Diagnostic summary returned by `LoadSystemFonts`.
 pub struct FontLoadReport {
 	pub loadedCount: I64
 	pub loadedPaths: List[String]
+	pub loadedFamilies: List[String] = []
 	pub usingFallback: Bool
 }
 
-/// Returns standard platform system TrueType font candidate paths (zero user-home paths).
-/// On macOS, Apple San Francisco (`SFNS.ttf`) is loaded first and `Arial Unicode.ttf`
-/// second so both crisp Latin UI chrome and full Chinese CJK filenames render natively.
-pub fun CandidateSystemFontPaths() -> List[String] {
-	[
-		"/System/Library/Fonts/SFNS.ttf",
-		"/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-		"/System/Library/Fonts/Supplemental/Arial.ttf",
-		"/System/Library/Fonts/Supplemental/Helvetica.ttf",
-		"/System/Library/Fonts/Supplemental/Verdana.ttf",
-		"/System/Library/Fonts/Supplemental/Courier New.ttf",
-		"C:/Windows/Fonts/segoeui.ttf",
-		"C:/Windows/Fonts/msyh.ttc",
-		"C:/Windows/Fonts/arial.ttf",
-		"C:/Windows/Fonts/consola.ttf",
-		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-		"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-		"/usr/share/fonts/TTF/DejaVuSans.ttf",
-		"/usr/share/fonts/noto/NotoSans-Regular.ttf",
-		"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-	]
+fun ReadBeU32At(buf: Slice[U8], off: I64) -> I64 {
+	((buf[off] as I64) << 24) | ((buf[off + 1] as I64) << 16) | ((buf[off + 2] as I64) << 8) | (buf[off + 3] as I64)
 }
 
-/// Attempts to load up to `maxFonts` valid system TrueType fonts into `textSys`.
+fun IsTrueTypeSfntTag(buf: Slice[U8], off: I64) -> Bool {
+	if off < 0 || off + 4 > buf.Len() {
+		return false
+	}
+	let b0 = buf[off]
+	let b1 = buf[off + 1]
+	let b2 = buf[off + 2]
+	let b3 = buf[off + 3]
+	if b0 == 0x00u8 && b1 == 0x01u8 && b2 == 0x00u8 && b3 == 0x00u8 {
+		return true
+	}
+	b0 == b't' && b1 == b'r' && b2 == b'u' && b3 == b'e'
+}
+
+/// Quickly checks a font file header (first 512 bytes) to skip CFF (`OTTO`) files without
+/// reading multi-tens-of-megabyte collections into RAM.
+fun HasTrueTypeOutlinesQuick(path: String) -> Bool {
+	var f = match fs.File.Open(path) {
+		.Ok(handle) => handle
+		.Err(_) => return false
+	}
+	defer f.Close()
+	let hdr = List[U8].WithCapacity(512)
+	let n = match f.Read(hdr, 512) {
+		.Ok(readBytes) => readBytes
+		.Err(_) => return false
+	}
+	if n < 12 || hdr.Len() < n {
+		return false
+	}
+	let s = hdr.AsSlice()[0..n]
+	if IsTrueTypeSfntTag(s, 0) {
+		return true
+	}
+	// Reject standalone CFF/OTF (`OTTO`) immediately.
+	if s[0] == b'O' && s[1] == b'T' && s[2] == b'T' && s[3] == b'O' {
+		return false
+	}
+	// TrueType Collection (`ttcf`): verify at least one visible face has TrueType `glyf` magic.
+	if s[0] == b't' && s[1] == b't' && s[2] == b'c' && s[3] == b'f' {
+		let numFonts = ReadBeU32At(s, 8)
+		if numFonts <= 0 {
+			return false
+		}
+		var checkedAny = false
+		var i: I64 = 0
+		for i < numFonts && i < 32 && 12 + (i + 1) * 4 <= n {
+			let faceOff = ReadBeU32At(s, 12 + i * 4)
+			if faceOff >= 0 && faceOff + 4 <= n {
+				checkedAny = true
+				if IsTrueTypeSfntTag(s, faceOff) {
+					return true
+				}
+			}
+			i += 1
+		}
+		return !checkedAny
+	}
+	false
+}
+
+/// Dynamically discovers `PingFang.ttc` under standard macOS system directories without
+/// hardcoding any MobileAsset hash. Returns `""` when not present.
+pub fun DiscoverMacOsPingFangPath() -> String {
+	let direct = "/System/Library/Fonts/PingFang.ttc"
+	if fs.Exists(direct) {
+		return direct
+	}
+	if fs.IsDir(MACOS_FONT8_ASSETS_DIR) {
+		if let .Ok(entries) = fs.ListEntries(MACOS_FONT8_ASSETS_DIR) {
+			var i: I64 = 0
+			for i < entries.Len() {
+				let name = entries[i]
+				if name != "." && name != ".." && name.EndsWith(".asset") {
+					let candidate = MACOS_FONT8_ASSETS_DIR + "/" + name + "/AssetData/PingFang.ttc"
+					if fs.Exists(candidate) {
+						return candidate
+					}
+				}
+				i += 1
+			}
+		}
+	}
+	""
+}
+
+/// Returns ordered platform system font candidates with optional `.ttc` face filters
+/// (zero user-home paths, zero hardcoded asset hashes).
+pub fun CandidateSystemFonts() -> List[FontCandidate] {
+	let out: List[FontCandidate] = [
+		FontCandidate{ path: "/System/Library/Fonts/SFNS.ttf"; faceName: "" },
+	]
+	let pingFang = DiscoverMacOsPingFangPath()
+	if pingFang.Len() > 0 {
+		out.Push(FontCandidate{ path: pingFang; faceName: "PingFang SC" })
+	}
+	out.Push(FontCandidate{
+		path: "/System/Library/Fonts/STHeiti Light.ttc"
+		faceName: "Heiti SC"
+	})
+	out.Push(FontCandidate{
+		path: "/System/Library/Fonts/STHeiti Medium.ttc"
+		faceName: "Heiti SC"
+	})
+	out.Push(FontCandidate{
+		path: "/System/Library/Fonts/Hiragino Sans GB.ttc"
+		faceName: "Hiragino Sans GB"
+	})
+	out.Push(FontCandidate{
+		path: "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
+		faceName: ""
+	})
+	out.Push(FontCandidate{ path: "/System/Library/Fonts/Supplemental/Arial.ttf"; faceName: "" })
+	out.Push(FontCandidate{
+		path: "/System/Library/Fonts/Supplemental/Helvetica.ttf"
+		faceName: ""
+	})
+	out.Push(FontCandidate{ path: "/System/Library/Fonts/Supplemental/Verdana.ttf"; faceName: "" })
+	out.Push(FontCandidate{
+		path: "/System/Library/Fonts/Supplemental/Courier New.ttf"
+		faceName: ""
+	})
+	out.Push(FontCandidate{ path: "C:/Windows/Fonts/segoeui.ttf"; faceName: "" })
+	out.Push(FontCandidate{ path: "C:/Windows/Fonts/msyh.ttc"; faceName: "Microsoft YaHei" })
+	out.Push(FontCandidate{ path: "C:/Windows/Fonts/arial.ttf"; faceName: "" })
+	out.Push(FontCandidate{ path: "C:/Windows/Fonts/consola.ttf"; faceName: "" })
+	out.Push(FontCandidate{
+		path: "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+		faceName: ""
+	})
+	out.Push(FontCandidate{
+		path: "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+		faceName: ""
+	})
+	out.Push(FontCandidate{ path: "/usr/share/fonts/TTF/DejaVuSans.ttf"; faceName: "" })
+	out.Push(FontCandidate{ path: "/usr/share/fonts/noto/NotoSans-Regular.ttf"; faceName: "" })
+	out.Push(FontCandidate{
+		path: "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
+		faceName: ""
+	})
+	out
+}
+
+/// Returns standard platform system TrueType / `.ttc` font candidate paths (zero user-home paths).
+pub fun CandidateSystemFontPaths() -> List[String] {
+	let cands = CandidateSystemFonts()
+	let out = List[String].WithCapacity(cands.Len())
+	var i: I64 = 0
+	for i < cands.Len() {
+		out.Push(cands[i].path)
+		i += 1
+	}
+	out
+}
+
+/// Parses a single `font.Font` face from `.ttf` or `.ttc` bytes, selecting `faceName`
+/// via `font.Font.FromCollectionByName` (with clean fallback to `"Heiti"` / face 0).
+pub fun LoadFontFaceFromBytes(raw: Slice[U8], faceName: String) -> ?font.Font {
+	if faceName.Len() > 0 {
+		if let .Ok(f) = font.Font.FromCollectionByName(raw, faceName) {
+			return .Some(f)
+		}
+		if faceName == "Heiti SC" {
+			if let .Ok(f) = font.Font.FromCollectionByName(raw, "Heiti") {
+				return .Some(f)
+			}
+		}
+		if let .Ok(f) = font.Font.FromCollectionIndex(raw, 0) {
+			return .Some(f)
+		}
+		return .None
+	}
+	match font.Font.FromBytes(raw) {
+		.Ok(f) => .Some(f)
+		.Err(_) => .None
+	}
+}
+
+/// Attempts to load up to `maxFonts` valid system TrueType / `.ttc` fonts into `textSys`.
 /// Falls back silently to the built-in crisp bitmap font when none are found.
 pub fun LoadSystemFontsMax(textSys: gui.TextSystem, maxFonts: I64) -> FontLoadReport {
 	let cap = if maxFonts < 1 { 1 } else { maxFonts }
-	let paths = CandidateSystemFontPaths()
+	let cands = CandidateSystemFonts()
+	let fonts: List[font.Font] = []
 	let loaded: List[String] = []
+	let families: List[String] = []
 	var i: I64 = 0
-	for i < paths.Len() && loaded.Len() < cap {
-		let p = paths[i]
-		if fs.Exists(p) {
-			if let .Ok(raw) = fs.ReadBytes(p) {
+	for i < cands.Len() && fonts.Len() < cap {
+		let c = cands[i]
+		if fs.Exists(c.path) && HasTrueTypeOutlinesQuick(c.path) {
+			if let .Ok(raw) = fs.ReadBytes(c.path) {
 				if raw.Len() > 0 && raw.Len() <= MAX_SYSTEM_FONT_BYTES {
-					if textSys.AddFontBytes(raw) {
-						loaded.Push(p)
+					if let .Some(parsed) = LoadFontFaceFromBytes(raw.AsSlice(), c.faceName) {
+						fonts.Push(parsed)
+						loaded.Push(c.path)
+						families.Push(parsed.FamilyName())
 					}
 				}
 			}
 		}
 		i += 1
 	}
+	if fonts.Len() > 0 {
+		if !textSys.AddFonts(fonts) {
+			return FontLoadReport{
+				loadedCount: 0
+				loadedPaths: []
+				loadedFamilies: []
+				usingFallback: true
+			}
+		}
+	}
 	FontLoadReport{
 		loadedCount: loaded.Len()
 		loadedPaths: loaded
+		loadedFamilies: families
 		usingFallback: loaded.Len() == 0
 	}
 }
 
-/// Loads up to 2 system TrueType fonts (e.g. macOS SFNS + Arial Unicode CJK) into `textSys`
-/// with silent built-in bitmap fallback.
+/// Loads up to 2 system TrueType / `.ttc` fonts (e.g. macOS `SFNS.ttf` + native CJK `.ttc`)
+/// into `textSys` with silent built-in bitmap fallback.
 pub fun LoadSystemFonts(textSys: gui.TextSystem) -> FontLoadReport {
 	LoadSystemFontsMax(textSys, 2)
 }

@@ -1,8 +1,9 @@
 //! Native Direct UI (GPUI + macOS Sequoia Crisp) desktop entry point for `acorn`.
 //!
 //! Zero browser, zero Electron, zero C FFI in application code — powered directly by
-//! `acorn@0.2.1`, `gui@0.3.1`, `gui-kit@0.2.0`, `window@0.1.3+`, and `dialogs@0.1.8`.
+//! `acorn@0.2.2`, `font@0.1.9`, `gui@0.3.2`, `gui-kit@0.2.0`, `window@0.1.5`, and `dialogs@0.1.8`.
 
+import gui
 import std.fs
 import std.os
 import std.time
@@ -194,7 +195,66 @@ def AcornDesktopApp {
 	}
 }
 
-/// Executes one poll -> clipboard sync -> update -> GPUI render -> `PresentRgbaU32` frame tick.
+/// Computes the logical `(x, y, w, h)` caret rect for the currently focused IME text input
+/// (Smart Address Bar or Live Search Pill), or `.None` when no text box is focused.
+pub fun ComputeActiveImeCursorRect(state: AcornDesktopState, ts: gui.TextSystem) -> ?struct(I32, I32, I32, I32) {
+	let w = state.windowWidth as F64
+	let h = state.windowHeight as F64
+	let mainRect = MainContentRect(w, h, state.previewOpen)
+	if state.addressFocused {
+		let pill = AddressBarPillRect(mainRect)
+		let actRect = AddressBarActionBtnRect(pill)
+		let textRight = if state.addressText.Len() > 0 {
+			AddressBarClearBtnRect(pill).x - 6.0
+		} else {
+			actRect.x - 8.0
+		}
+		let textX = pill.x + 30.0
+		let maxW = if textRight - textX > 40.0 {
+			textRight - textX
+		} else {
+			40.0
+		}
+		let combined = state.addressText + state.imePreeditText
+		let dx = if combined.Len() > 0 {
+			let m = ts.MeasureTextPx(combined, gui.TextRunStyle{ fontPx: 13.0; lineHeightFactor: 1.2 })
+			if m.x + 2.0 < maxW - 2.0 {
+				m.x + 2.0
+			} else {
+				maxW - 2.0
+			}
+		} else {
+			0.0
+		}
+		return .Some(.((textX + dx) as I32, (pill.y + 7.0) as I32, 2 as I32, 18 as I32))
+	}
+	if state.searchFocused && state.archivePath.Len() > 0 {
+		let crumbRect = BreadcrumbBarRect(mainRect)
+		let sRect = BreadcrumbSearchRect(crumbRect)
+		let qX = sRect.x + 25.0
+		let qMaxW = if state.searchQuery.Len() > 0 {
+			sRect.width - 48.0
+		} else {
+			sRect.width - 30.0
+		}
+		let qClipW = if qMaxW > 20.0 { qMaxW } else { 20.0 }
+		let combined = state.searchQuery + state.imePreeditText
+		let dx = if combined.Len() > 0 {
+			let m = ts.MeasureTextPx(combined, gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2 })
+			if m.x + 2.0 < qClipW {
+				m.x + 2.0
+			} else {
+				qClipW
+			}
+		} else {
+			0.0
+		}
+		return .Some(.((qX + dx) as I32, (sRect.y + 3.0) as I32, 2 as I32, 18 as I32))
+	}
+	.None
+}
+
+/// Executes one poll -> clipboard sync -> IME cursor sync -> update -> GPUI render -> `PresentRgbaU32` frame tick.
 /// Returns `.Ok(true)` while the window stays open, or `.Ok(false)` when close was requested.
 pub fun RunSingleFrame(var win: window.Window, var app: AcornDesktopApp) -> Bool ! String {
 	app.lastFrameWorked = false
@@ -240,6 +300,12 @@ pub fun RunSingleFrame(var win: window.Window, var app: AcornDesktopApp) -> Bool
 		app.state.dpiScale = scale
 		app.state.dirty = true
 	}
+	if (app.state.addressFocused || app.state.searchFocused) &&
+			(app.state.dirty || app.frameCount == 0 || events.Len() > 0) {
+		if let .Some(r) = ComputeActiveImeCursorRect(app.state, app.view.gpuiWin.TextSystem()) {
+			_ = win.SetImeCursorRect(r.0, r.1, r.2, r.3)
+		}
+	}
 	if app.state.dirty || app.frameCount == 0 {
 		let px = app.view.RenderFramePixels(app.state)
 		let physW = app.view.surface.Width() as I32
@@ -279,6 +345,19 @@ pub fun ExportHeadlessSnapshot(launch: DesktopLaunchArgs) -> Unit ! String {
 		app.state.OpenPackModal()
 	}
 	if launch.benchFrames > 0 {
+		var fpaths = ""
+		var fi: I64 = 0
+		for fi < app.view.fontReport.loadedPaths.Len() {
+			if fi > 0 {
+				fpaths = fpaths + ", "
+			}
+			fpaths = fpaths + app.view.fontReport.loadedPaths[fi]
+			if fi < app.view.fontReport.loadedFamilies.Len() && app.view.fontReport.loadedFamilies[fi].Len() > 0 {
+				fpaths = fpaths + " (" + app.view.fontReport.loadedFamilies[fi] + ")"
+			}
+			fi += 1
+		}
+		Println("loaded_fonts=${app.view.fontReport.loadedCount} [${fpaths}]")
 		// Warm up glyph atlas before measuring steady-state frame time.
 		_ = app.view.RenderFramePixels(app.state)
 		let t0 = time.SystemTime.Now()
