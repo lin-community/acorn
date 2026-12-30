@@ -15,6 +15,7 @@ pub enum CliCommand {
 	Test
 	Repair
 	Info
+	Bench
 	Desktop
 	Gui
 	Version
@@ -27,6 +28,7 @@ pub struct CliConfig {
 	pub codec: acorn.Codec = .Zstd
 	pub level: I64 = 3
 	pub solid: Bool = false
+	pub autoStore: Bool = true
 	pub recoveryPercent: I64 = 0
 	pub passwordEnv: String = ""
 	pub hideNames: Bool = false
@@ -128,6 +130,9 @@ fun ParseSubcommand(tok: String) -> ?CliCommand {
 	if tok == "info" || tok == "inspect" {
 		return .Some(.Info)
 	}
+	if tok == "bench" || tok == "benchmark" {
+		return .Some(.Bench)
+	}
 	if tok == "desktop" {
 		return .Some(.Desktop)
 	}
@@ -171,6 +176,11 @@ pub fun ParseCliArgs(args: List[String]) -> CliConfig ! String {
 		}
 		if !endOfFlags && tok == "--solid" {
 			cfg.solid = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--no-auto-store" {
+			cfg.autoStore = false
 			i += 1
 			continue
 		}

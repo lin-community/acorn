@@ -1,126 +1,7 @@
-//! Pure helpers and keyboard/mouse/scroll/drop input handlers for `AcornDesktopState`.
+//! Keyboard, mouse, scroll, file-drop, and overlay click dispatch for `AcornDesktopState`.
 
-import acorn
-import gui_kit
+import gui
 import window
-
-pub fun BaseName(path: String) -> String {
-	var end = path.Len()
-	for end > 1 && (path.ByteAt(end - 1) == b'/' || path.ByteAt(end - 1) == b'\\') {
-		end -= 1
-	}
-	var i = end - 1
-	for i >= 0 {
-		if path.ByteAt(i) == b'/' || path.ByteAt(i) == b'\\' {
-			return path[i + 1..end]
-		}
-		i -= 1
-	}
-	path[0..end]
-}
-
-pub fun FormatByteSize(n: I64) -> String {
-	if n < 1024 {
-		return "${n} B"
-	}
-	if n < 1_048_576 {
-		let kb = n / 1024
-		let tenths = n % 1024 * 10 / 1024
-		return "${kb}.${tenths} KiB"
-	}
-	let mb = n / 1_048_576
-	let tenths = n % 1_048_576 * 10 / 1_048_576
-	"${mb}.${tenths} MiB"
-}
-
-fun SplitPreviewLines(text: String, maxLines: I64) -> List[String] {
-	let out: List[String] = []
-	var start: I64 = 0
-	var i: I64 = 0
-	for i < text.Len() && out.Len() < maxLines {
-		if text.ByteAt(i) == b'\n' {
-			var end = i
-			if end > start && text.ByteAt(end - 1) == b'\r' {
-				end -= 1
-			}
-			out.Push(text[start..end])
-			start = i + 1
-		}
-		i += 1
-	}
-	if start < text.Len() && out.Len() < maxLines {
-		out.Push(text[start..text.Len()])
-	}
-	out
-}
-
-fun ExtractFolderPrefixes(entries: List[acorn.EntryMeta]) -> List[String] {
-	let seen: Map[String, Bool] = Map.New()
-	let out: List[String] = []
-	var i: I64 = 0
-	for i < entries.Len() {
-		let p = entries[i].path
-		var k: I64 = 0
-		for k < p.Len() {
-			if p.ByteAt(k) == b'/' {
-				let pref = p[0..k + 1]
-				if seen.Get(pref) == .None {
-					seen.Set(pref, true)
-					out.Push(pref)
-				}
-			}
-			k += 1
-		}
-		if entries[i].kind == .Directory {
-			let pref = if p.EndsWith("/") { p } else { p + "/" }
-			if seen.Get(pref) == .None {
-				seen.Set(pref, true)
-				out.Push(pref)
-			}
-		}
-		i += 1
-	}
-	out
-}
-
-fun BuildHealthCells(
-	rmap: acorn.RecoveryBlockMap,
-	report: ?acorn.VerifyReport,
-	healed: Bool,
-) -> List[gui_kit.BlockHealthStatus] {
-	let cells: List[gui_kit.BlockHealthStatus] = []
-	if rmap.present && rmap.states.Len() > 0 {
-		var i: I64 = 0
-		for i < rmap.states.Len() {
-			let st = rmap.states[i]
-			let isParity = i >= rmap.dataBlocks
-			if st != 0 {
-				cells.Push(.Corrupted)
-			} else if healed && !isParity {
-				cells.Push(.Healed)
-			} else if isParity {
-				cells.Push(.Parity)
-			} else {
-				cells.Push(.Healthy)
-			}
-			i += 1
-		}
-		return cells
-	}
-	if let .Some(rep) = report {
-		let n = if rep.chunksVerified > 0 {
-			rep.chunksVerified
-		} else {
-			1
-		}
-		var i: I64 = 0
-		for i < n && i < 64 {
-			cells.Push(if rep.valid { .Healthy } else { .Corrupted })
-			i += 1
-		}
-	}
-	cells
-}
 
 def AcornDesktopState {
 	pub fun SelectNextRow(var self) -> Bool {
@@ -183,44 +64,150 @@ def AcornDesktopState {
 		self.dirty = true
 	}
 
+	fun DispatchContextMenuItem(var self, idx: I64) {
+		if idx == 0 {
+			_ = self.OpenArchiveDialog()
+		} else if idx == 1 {
+			_ = self.NewPackDialog()
+		} else if idx == 2 {
+			_ = self.SmartExtractDialog()
+		} else if idx == 3 {
+			_ = self.TogglePreviewSelected()
+		} else if idx == 5 {
+			_ = self.RunVerifyAndHeatmap()
+		} else if idx == 6 {
+			_ = self.RunRepairCurrent()
+		} else if idx == 8 {
+			self.ToggleDarkMode()
+		}
+	}
+
 	fun HandleLeftClick(var self, x: F64, y: F64) {
+		let w = self.windowWidth as F64
+		let h = self.windowHeight as F64
+
+		// 1. ContextMenu overlay (dispatch clicked action or dismiss on outside click).
 		if self.ctxMenuOpen {
+			let menuRect = ComputeContextMenuRect(self.ctxX, self.ctxY, w, h)
+			let hitIdx = HitTestContextMenuIndex(menuRect, x, y)
 			self.ctxMenuOpen = false
 			self.dirty = true
+			if hitIdx >= 0 {
+				self.DispatchContextMenuItem(hitIdx)
+			}
 			return
 		}
+
+		// 2. RS Health Modal overlay (Repair Now vs OK vs outside click).
 		if self.healthOpen {
-			self.healthOpen = false
-			self.dirty = true
+			let card = ComputeHealthModalRect(w, h)
+			let okRect = gui.Rect.New(card.Right() - 90.0, card.Bottom() - 40.0, 76.0, 28.0)
+			let repairRect = gui.Rect.New(card.Right() - 210.0, card.Bottom() - 40.0, 110.0, 28.0)
+			if RectContains(repairRect, x, y) {
+				_ = self.RunRepairCurrent()
+				return
+			}
+			if RectContains(okRect, x, y) || !RectContains(card, x, y) {
+				self.healthOpen = false
+				self.dirty = true
+			}
 			return
 		}
+
+		// 3. TitleBar traffic light close button & right theme pill.
 		if x >= 10.0 && x <= 26.0 && y >= 12.0 && y <= 28.0 {
 			self.shouldClose = true
 			return
 		}
-		if y >= 6.0 && y <= 34.0 && x >= self.windowWidth as F64 - 140.0 {
+		if y >= 6.0 && y <= 34.0 && x >= w - 140.0 {
 			self.CycleTheme()
 			return
 		}
+
+		// 4. Toolbar buttons (left fixed-width slots + right-aligned windowWidth-relative Theme button).
 		if y >= 40.0 && y < 78.0 {
-			if x >= 10.0 && x < 84.0 {
-				_ = self.OpenArchiveDialog()
-			} else if x >= 86.0 && x < 204.0 {
-				_ = self.SmartExtractDialog()
-			} else if x >= 206.0 && x < 292.0 {
-				_ = self.TogglePreviewSelected()
-			} else if x >= 294.0 && x < 428.0 {
-				_ = self.RunVerifyAndHeatmap()
-			} else if x >= 430.0 && x < 516.0 {
+			if x >= w - 82.0 && x <= w - 8.0 {
 				self.CycleTheme()
+			} else if x >= 10.0 && x < 86.0 {
+				_ = self.OpenArchiveDialog()
+			} else if x >= 92.0 && x < 188.0 {
+				_ = self.NewPackDialog()
+			} else if x >= 194.0 && x < 302.0 {
+				_ = self.SmartExtractDialog()
+			} else if x >= 308.0 && x < 386.0 {
+				_ = self.TogglePreviewSelected()
+			} else if x >= 392.0 && x < 510.0 {
+				_ = self.RunVerifyAndHeatmap()
 			}
 			return
 		}
+
+		// 5. Quick Preview Drawer close button (×).
+		if self.previewOpen {
+			let closeRect = gui.Rect.New(w - 30.0, 84.0, 24.0, 24.0)
+			if RectContains(closeRect, x, y) {
+				self.previewOpen = false
+				self.dirty = true
+				return
+			}
+		}
+
+		// 6. Sidebar clicks (All Entries, RS Parity Blocks, and FOLDERS tree rows).
+		if x >= 0.0 && x < 220.0 && y >= 78.0 && y < h - 24.0 {
+			if y >= 108.0 && y < 138.0 {
+				self.healthOpen = false
+				self.SetFolderPrefix("")
+				return
+			}
+			if y >= 138.0 && y < 168.0 {
+				_ = self.RunVerifyAndHeatmap()
+				return
+			}
+			if self.folderPrefixes.Len() > 0 && y >= 228.0 {
+				let treeRow = ((y - 228.0) / 24.0) as I64
+				if treeRow == 0 {
+					self.SetFolderPrefix("")
+					return
+				}
+				let folderIdx = treeRow - 1
+				if folderIdx >= 0 && folderIdx < self.folderPrefixes.Len() && folderIdx < 8 {
+					self.SetFolderPrefix(self.folderPrefixes[folderIdx])
+					return
+				}
+			}
+			return
+		}
+
+		// 7. Breadcrumb bar root segment click (returns to archive root).
+		let previewW = if self.previewOpen { 300.0 } else { 0.0 }
+		if x >= 220.0 && x < w - previewW && y >= 78.0 && y < 106.0 {
+			if self.currentPrefix.Len() > 0 {
+				let rootLabelLen = if self.archiveTitle.Len() > 0 {
+					self.archiveTitle.Len()
+				} else {
+					9
+				}
+				let rootEnd = 228.0 + (rootLabelLen as F64 * 8.5 + 24.0)
+				if x <= rootEnd {
+					self.SetFolderPrefix("")
+				}
+			}
+			return
+		}
+
+		// 8. EmptyState / DropZone click opens native archive picker.
+		if self.archivePath.Len() == 0 {
+			if x >= 240.0 && x < w - 20.0 && y >= 120.0 && y < h - 36.0 {
+				_ = self.OpenArchiveDialog()
+			}
+			return
+		}
+
+		// 9. VirtualTable row selection.
 		let tableX = 220.0
 		let tableY = 134.0
-		let previewW = if self.previewOpen { 300.0 } else { 0.0 }
-		let tableW = self.windowWidth as F64 - tableX - previewW
-		let tableH = self.windowHeight as F64 - tableY - 24.0
+		let tableW = w - tableX - previewW
+		let tableH = h - tableY - 24.0
 		if x >= tableX && x < tableX + tableW && y >= tableY && y < tableY + tableH &&
 				self.visibleEntries.Len() > 0 {
 			let relY = y - tableY + self.listState.scrollOffsetY
@@ -255,6 +242,15 @@ def AcornDesktopState {
 					false
 				}
 			}
+			.ScaleFactorChanged{ scale } => {
+				if scale >= 1.0 && scale <= 4.0 && scale != self.dpiScale {
+					self.dpiScale = scale
+					self.dirty = true
+					true
+				} else {
+					false
+				}
+			}
 			.FileDrop{ paths } => {
 				self.dragActive = false
 				if paths.Len() > 0 {
@@ -267,6 +263,20 @@ def AcornDesktopState {
 			.MouseMove{ x; y } => {
 				self.mouseX = x
 				self.mouseY = y
+				if self.ctxMenuOpen {
+					let menuRect = ComputeContextMenuRect(
+						self.ctxX,
+						self.ctxY,
+						self.windowWidth as F64,
+						self.windowHeight as F64,
+					)
+					let hov = HitTestContextMenuIndex(menuRect, x, y)
+					if hov >= 0 && hov != self.ctxHovered {
+						self.ctxHovered = hov
+						self.dirty = true
+						return true
+					}
+				}
 				false
 			}
 			.MouseWheel{ deltaX; deltaY } => {
@@ -284,6 +294,7 @@ def AcornDesktopState {
 						self.ctxMenuOpen = true
 						self.ctxX = x
 						self.ctxY = y
+						self.ctxHovered = 0
 						self.dirty = true
 						true
 					}
@@ -349,7 +360,9 @@ def AcornDesktopState {
 						true
 					}
 					.O => self.OpenArchiveDialog()
+					.N => self.NewPackDialog()
 					.E => self.SmartExtractDialog()
+					.U => self.UnlockArchiveDialog()
 					.X => {
 						self.ToggleMultiSelectCurrent()
 						true

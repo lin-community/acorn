@@ -36,17 +36,59 @@ fun TrimTrailingSlash(path: String) -> String {
 	path[0..end]
 }
 
+/// Deterministic O(N log N) bottom-up merge sort for directory entry names.
 fun SortStrings(items: List[String]) {
-	var i: I64 = 1
-	for i < items.Len() {
-		let cur = items[i]
-		var j = i - 1
-		for j >= 0 && items[j] > cur {
-			items.Set(j + 1, items[j])
-			j -= 1
+	let n = items.Len()
+	if n <= 1 {
+		return
+	}
+	let aux: List[String] = List[String].WithCapacity(n)
+	var z: I64 = 0
+	for z < n {
+		aux.Push(items[z])
+		z += 1
+	}
+	var width: I64 = 1
+	for width < n {
+		var left: I64 = 0
+		for left < n {
+			let mid = if left + width < n { left + width } else { n }
+			let right = if left + width * 2 < n {
+				left + width * 2
+			} else {
+				n
+			}
+			var i = left
+			var j = mid
+			var k = left
+			for i < mid && j < right {
+				if items[i] <= items[j] {
+					aux.Set(k, items[i])
+					i += 1
+				} else {
+					aux.Set(k, items[j])
+					j += 1
+				}
+				k += 1
+			}
+			for i < mid {
+				aux.Set(k, items[i])
+				i += 1
+				k += 1
+			}
+			for j < right {
+				aux.Set(k, items[j])
+				j += 1
+				k += 1
+			}
+			var p = left
+			for p < right {
+				items.Set(p, aux[p])
+				p += 1
+			}
+			left += width * 2
 		}
-		items.Set(j + 1, cur)
-		i += 1
+		width *= 2
 	}
 }
 

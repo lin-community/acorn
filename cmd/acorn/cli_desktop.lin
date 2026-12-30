@@ -14,15 +14,16 @@ fun PrintUsage() {
 	Println("  acorn t|test       [opts] <archive>                 Verify BLAKE3/AEAD & RS recovery health")
 	Println("  acorn r|repair     <archive> [-o <repaired>]        Self-heal bit-rot via Reed-Solomon")
 	Println("  acorn info         [opts] <archive>                 Inspect header, flags & BLAKE3 root")
+	Println("  acorn bench        [-j N]                           Run engine performance microbenchmarks")
 	Println("  acorn desktop      install|uninstall [opts]         Manage user-space right-click menus")
 	Println("  acorn gui|ui       [--pack|--vault|--extract|--test|--repair] [paths...]")
 	Println("  acorn --version                                     Print version")
 	Println("")
-	Println("Options: -c/--codec, -l/--level, --solid, --recovery N, --password-env VAR, --hide-names,")
-	Println("  --kdf standard|high|fast, -j/--threads N, --max-bytes S, --max-files N, --max-ratio N,")
-	Println("  -o/--output P, -f/--force, --smart, --into-folder, --only P, --format acorn|zip|tar.zst,")
-	Println("  --dry-run, --target auto|windows|macos|uos|kylin|kde|gnome|xdg, --lang auto|zh|en,")
-	Println("  --menu-style smart|cascaded|flat, --port N, --no-open")
+	Println("Options: -c/--codec, -l/--level, --solid, --no-auto-store, --recovery N, --password-env VAR,")
+	Println("  --hide-names, --kdf standard|high|fast, -j/--threads N, --max-bytes S, --max-files N,")
+	Println("  --max-ratio N, -o/--output P, -f/--force, --smart, --into-folder, --only P,")
+	Println("  --format acorn|zip|tar.zst, --dry-run, --target auto|windows|macos|uos|kylin|kde|gnome|xdg,")
+	Println("  --lang auto|zh|en, --menu-style smart|cascaded|flat, --port N, --no-open")
 }
 
 fun FormatBytes(n: I64) -> String {

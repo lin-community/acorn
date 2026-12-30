@@ -1,0 +1,229 @@
+//! Built-in `acorn bench` CLI subcommand measuring Auto-Store media skip, 5,000-item
+//! deterministic sort scaling, streaming `--solid` packing, and multi-core chunk throughput.
+
+import acorn
+import acorn.format as aformat
+import std.os
+import std.time
+
+fun BenchHighEntropyPayload(size: I64, seed: U64) -> List[U8] {
+	let out = List[U8].WithCapacity(size)
+	var x = seed
+	var i: I64 = 0
+	for i < size {
+		x = x * 6364136223846793005u64 + 1442695040888963407u64
+		out.Push(((x >> 33u64) & 0xFFu64) as U8)
+		i += 1
+	}
+	out
+}
+
+fun BenchTextPayload(size: I64, tag: String) -> List[U8] {
+	let out = List[U8].WithCapacity(size)
+	let line = "acorn benchmark [" + tag + "] structured pure-lin log record 0123456789 alpha beta gamma\n"
+	var i: I64 = 0
+	for i < size {
+		let base = line.ByteAt(i % line.Len())
+		let tweak = (i / 97 * 13 + i / 521 & 0x0F) as U8
+		out.Push(if base >= b'a' && base <= b'p' {
+			base + (tweak & 0x07u8)
+		} else {
+			base
+		})
+		i += 1
+	}
+	out
+}
+
+fun FormatMiBPerSec(totalBytes: I64, micros: I64) -> String {
+	let us = if micros <= 0 { 1 } else { micros }
+	let tenths = totalBytes * 10_000_000 / (us * 1_048_576)
+	let whole = tenths / 10
+	let frac = tenths % 10
+	"${whole}.${frac} MiB/s"
+}
+
+fun FormatMillis(micros: I64) -> String {
+	let tenths = micros / 100
+	let whole = tenths / 10
+	let frac = tenths % 10
+	"${whole}.${frac} ms"
+}
+
+/// Executes the `acorn bench` CLI subcommand and prints real timing & throughput numbers.
+pub fun RunBench(cfg: CliConfig) -> I64 {
+	Println("acorn " + acorn.VERSION + " — Engine Performance Benchmark")
+	Println("----------------------------------------------------------------")
+
+	// 1. Mixed media (incompressible .jpg/.mp4) + source text: Auto-Store vs Forced Zstd
+	let mixed: List[acorn.ArchiveEntry] = [
+		acorn.ArchiveEntry.File(
+			"media/photo_01.jpg",
+			BenchHighEntropyPayload(262_144, 0x1122334455667788u64),
+		),
+		acorn.ArchiveEntry.File(
+			"media/clip_02.mp4",
+			BenchHighEntropyPayload(262_144, 0x8877665544332211u64),
+		),
+		acorn.ArchiveEntry.File(
+			"media/blob_rand.bin",
+			BenchHighEntropyPayload(262_144, 0xCAFEBABE12345678u64),
+		),
+		acorn.ArchiveEntry.File("src/main.lin", BenchTextPayload(131_072, "main")),
+		acorn.ArchiveEntry.File(
+			"docs/guide.md",
+			BenchTextPayload(131_072, "guide"),
+		),
+	]
+	var mixedBytes: I64 = 0
+	for e in mixed {
+		mixedBytes += e.data.Len()
+	}
+
+	// Warm up runtime fiber pool & allocator caches before timing.
+	_ = acorn.Pack(mixed, acorn.PackOptions{
+		codec: .Zstd
+		level: 3
+		threads: cfg.threads
+		autoStore: true
+	})
+
+	let iters: I64 = 5
+	let totalMixedBytes = mixedBytes * iters
+	let tAuto0 = time.SystemTime.Now()
+	var autoLen: I64 = 0
+	var it: I64 = 0
+	for it < iters {
+		match acorn.Pack(mixed, acorn.PackOptions{
+			codec: .Zstd
+			level: 3
+			threads: cfg.threads
+			autoStore: true
+		}) {
+			.Ok(b) => autoLen = b.Len()
+			.Err(e) => {
+				os.WriteStderr("bench auto-store failed: " + e.ToString() + "\n")
+				return 1
+			}
+		}
+		it += 1
+	}
+	let autoUs = time.SystemTime.Now().DurationSince(tAuto0).AsMicros()
+
+	let tForce0 = time.SystemTime.Now()
+	var forceLen: I64 = 0
+	it = 0
+	for it < iters {
+		match acorn.Pack(mixed, acorn.PackOptions{
+			codec: .Zstd
+			level: 3
+			threads: cfg.threads
+			autoStore: false
+		}) {
+			.Ok(b) => forceLen = b.Len()
+			.Err(e) => {
+				os.WriteStderr("bench forced zstd failed: " + e.ToString() + "\n")
+				return 1
+			}
+		}
+		it += 1
+	}
+	let forceUs = time.SystemTime.Now().DurationSince(tForce0).AsMicros()
+	let speedup10x = if autoUs > 0 {
+		forceUs * 10 / autoUs
+	} else {
+		10
+	}
+	Println("[1] Mixed Media+Text (${iters}x " + FormatBytes(mixedBytes) + ", Zstd L3):")
+	Println("    Auto-Store ON:    " + FormatMillis(autoUs) + "  (" +
+		FormatMiBPerSec(totalMixedBytes, autoUs) + ", out=" + FormatBytes(autoLen) + ")")
+	Println("    Forced Zstd OFF:  " + FormatMillis(forceUs) + "  (" +
+		FormatMiBPerSec(totalMixedBytes, forceUs) + ", out=" + FormatBytes(forceLen) + ")")
+	Println("    Auto-Store gain:  ${speedup10x / 10}.${speedup10x % 10}x faster")
+
+	// 2. 5,000-item deterministic solid merge sort scaling
+	let sortCount: I64 = 5_000
+	let many = List[acorn.ArchiveEntry].WithCapacity(sortCount)
+	var i: I64 = 0
+	for i < sortCount {
+		let rev = sortCount - i
+		let ext = if i % 4 == 0 {
+			".lin"
+		} else if i % 4 == 1 {
+			".md"
+		} else if i % 4 == 2 {
+			".json"
+		} else {
+			".txt"
+		}
+		many.Push(acorn.ArchiveEntry{ path: "pkg_${rev % 37}/file_${rev}" + ext; kind: .File; data: [] })
+		i += 1
+	}
+	let tSort0 = time.SystemTime.Now()
+	let sorted = aformat.SortEntriesForSolid(many)
+	let sortUs = time.SystemTime.Now().DurationSince(tSort0).AsMicros()
+	Println("[2] 5,000-Item Solid Merge Sort: " + FormatMillis(sortUs) + " (${sorted.Len()} entries, O(N log N))")
+
+	// 3. Streaming --solid packing (zero solidBuf double-copy)
+	let solidEntries: List[acorn.ArchiveEntry] = []
+	var s: I64 = 0
+	var solidBytes: I64 = 0
+	for s < 16 {
+		let p = BenchTextPayload(65_536, "s_${s}")
+		solidBytes += p.Len()
+		solidEntries.Push(acorn.ArchiveEntry.File("src/mod_${s}.lin", p))
+		s += 1
+	}
+	let tSolid0 = time.SystemTime.Now()
+	let solidPacked = match acorn.Pack(solidEntries, acorn.PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		threads: cfg.threads
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			os.WriteStderr("bench solid failed: " + e.ToString() + "\n")
+			return 1
+		}
+	}
+	let solidUs = time.SystemTime.Now().DurationSince(tSolid0).AsMicros()
+	Println("[3] Streaming --solid Pack (" + FormatBytes(solidBytes) + " -> " +
+		FormatBytes(solidPacked.Len()) + "): " + FormatMillis(solidUs) + "  (" +
+		FormatMiBPerSec(solidBytes, solidUs) + ")")
+
+	// 4. Multi-core chunked Zstd throughput (1 thread vs auto threads)
+	let chunkEntries: List[acorn.ArchiveEntry] = []
+	var c: I64 = 0
+	var chunkBytes: I64 = 0
+	for c < 8 {
+		let p = BenchTextPayload(262_144, "c_${c}")
+		chunkBytes += p.Len()
+		chunkEntries.Push(acorn.ArchiveEntry.File("logs/shard_${c}.log", p))
+		c += 1
+	}
+	let t1t0 = time.SystemTime.Now()
+	_ = match acorn.Pack(chunkEntries, acorn.PackOptions{ codec: .Zstd; level: 3; threads: 1 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			os.WriteStderr("bench 1-thread failed: " + e.ToString() + "\n")
+			return 1
+		}
+	}
+	let us1t = time.SystemTime.Now().DurationSince(t1t0).AsMicros()
+
+	let tMt0 = time.SystemTime.Now()
+	let mtPacked = match acorn.Pack(chunkEntries, acorn.PackOptions{ codec: .Zstd; level: 3; threads: cfg.threads }) {
+		.Ok(b) => b
+		.Err(e) => {
+			os.WriteStderr("bench multi-thread failed: " + e.ToString() + "\n")
+			return 1
+		}
+	}
+	let usMt = time.SystemTime.Now().DurationSince(tMt0).AsMicros()
+	let effThreads = acorn.EffectiveThreads(cfg.threads, 8)
+	Println("[4] Chunked Zstd Pack (" + FormatBytes(chunkBytes) + ", 8 chunks -> " + FormatBytes(mtPacked.Len()) + "):")
+	Println("    1 thread:         " + FormatMillis(us1t) + "  (" + FormatMiBPerSec(chunkBytes, us1t) + ")")
+	Println("    ${effThreads} threads:        " + FormatMillis(usMt) + "  (" + FormatMiBPerSec(chunkBytes, usMt) + ")")
+	0
+}

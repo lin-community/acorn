@@ -16,6 +16,7 @@ fun EffectiveThreadsImpl(requested: I64, taskCount: I64) -> I64 {
 /// Encodes chunks sequentially on single-threaded targets.
 fun ProcessEncodeChunksImpl(
 	rawChunks: List[List[U8]],
+	skipCompress: List[Bool],
 	codec: acore.Codec,
 	level: I64,
 	archiveFlags: U32,
@@ -25,10 +26,22 @@ fun ProcessEncodeChunksImpl(
 ) -> List[EncodedChunk] ! acore.AcornError {
 	_ = threads
 	let total = rawChunks.Len()
+	let hasSkip = skipCompress.Len() == total
 	let out = List[EncodedChunk].WithCapacity(total)
 	var i: I64 = 0
 	for i < total {
-		let enc = try EncodeSingleChunk(i, total, rawChunks[i].AsSlice(), codec, level, archiveFlags, magic, cipher)
+		let skip = if hasSkip { skipCompress[i] } else { false }
+		let enc = try EncodeSingleChunkWithAutoStore(
+			i,
+			total,
+			rawChunks[i].AsSlice(),
+			skip,
+			codec,
+			level,
+			archiveFlags,
+			magic,
+			cipher,
+		)
 		out.Push(enc)
 		i += 1
 	}

@@ -9,9 +9,9 @@ import std.testing
 @Test
 fun TestCliPackFlagsParsing(t: ^testing.Test) {
 	let args: List[String] = [
-		"acorn", "pack", "--codec", "brotli", "--level", "6", "--solid", "--recovery", "10",
-		"--password-env", "ACORN_PW", "--hide-names", "--threads", "4", "-o", "backup.acorn", "src",
-		"docs",
+		"acorn", "pack", "--codec", "brotli", "--level", "6", "--solid", "--no-auto-store",
+		"--recovery", "10", "--password-env", "ACORN_PW", "--hide-names", "--threads", "4", "-o",
+		"backup.acorn", "src", "docs",
 	]
 	let cfg = match ParseCliArgs(args) {
 		.Ok(c) => c
@@ -23,12 +23,25 @@ fun TestCliPackFlagsParsing(t: ^testing.Test) {
 	t.Equal(cfg.codec.Name(), "brotli")
 	t.Equal(cfg.level, 6)
 	t.Assert(cfg.solid)
+	t.Assert(!cfg.autoStore)
 	t.Equal(cfg.recoveryPercent, 10)
 	t.Equal(cfg.passwordEnv, "ACORN_PW")
 	t.Assert(cfg.hideNames)
 	t.Equal(cfg.threads, 4)
 	t.Equal(cfg.output, "backup.acorn")
 	t.Equal(cfg.positionals.Len(), 2)
+
+	let benchCfg = match ParseCliArgs(["acorn", "bench", "-j", "2"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ParseCliArgs bench failed: " + e)
+			return
+		}
+	}
+	match benchCfg.command {
+		.Bench => t.Equal(benchCfg.threads, 2)
+		_ => t.Fail("expected Bench command")
+	}
 }
 
 @Test

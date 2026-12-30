@@ -1,0 +1,331 @@
+//! Engine performance benchmarks (`@Bench`) and regression tests (`@Test`) for
+//! Auto-Store media/entropy skip, O(N log N) merge sort, streaming `--solid`, and
+//! parallel multi-entry `.zip` extraction.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MakeHighEntropyBytes(size: I64, seed: U64) -> List[U8] {
+	let out = List[U8].WithCapacity(size)
+	var x = seed
+	var i: I64 = 0
+	for i < size {
+		x = x * 6364136223846793005u64 + 1442695040888963407u64
+		out.Push(((x >> 33u64) & 0xFFu64) as U8)
+		i += 1
+	}
+	out
+}
+
+fun MakeCompressibleText(size: I64, tag: String) -> List[U8] {
+	let out = List[U8].WithCapacity(size)
+	let line = "acorn pure-lin structured payload [" + tag + "] 0123456789 alpha beta gamma delta\n"
+	var i: I64 = 0
+	for i < size {
+		let base = line.ByteAt(i % line.Len())
+		let tweak = (i / 97 * 13 + i / 521 & 0x0F) as U8
+		out.Push(if base >= b'a' && base <= b'p' {
+			base + (tweak & 0x07u8)
+		} else {
+			base
+		})
+		i += 1
+	}
+	out
+}
+
+fun MakeMixedMediaAndTextEntries() -> List[ArchiveEntry] {
+	[
+		ArchiveEntry.File("media/cover.jpg", MakeHighEntropyBytes(131_072, 0xA1B2C3D4E5F60718u64)),
+		ArchiveEntry.File("media/trailer.mp4", MakeHighEntropyBytes(131_072, 0x1807F6E5D4C3B2A1u64)),
+		ArchiveEntry.File("data/opaque.bin", MakeHighEntropyBytes(131_072, 0xCAFEBABE01234567u64)),
+		ArchiveEntry.File("src/main.lin", MakeCompressibleText(65_536, "main")),
+		ArchiveEntry.File("docs/manual.md", MakeCompressibleText(65_536, "manual")),
+	]
+}
+
+@Test
+fun TestAutoStoreDetectionAndWireCompatibility(t: ^testing.Test) {
+	let high = MakeHighEntropyBytes(8_192, 0x9E3779B97F4A7C15u64)
+	let text = MakeCompressibleText(8_192, "readme")
+
+	t.Assert(IsIncompressibleExtension("photos/IMG_001.JPG"))
+	t.Assert(IsIncompressibleExtension("video/demo.mp4"))
+	t.Assert(IsIncompressibleExtension("fonts/inter.woff2"))
+	t.Assert(IsIncompressibleExtension("archive/old.zst"))
+	t.Assert(!IsIncompressibleExtension("src/main.lin"))
+	t.Assert(!IsIncompressibleExtension("README.md"))
+
+	t.Assert(IsHighEntropySample(high.AsSlice()), "pseudo-random bytes must trigger high-entropy probe")
+	t.Assert(!IsHighEntropySample(text.AsSlice()), "structured text must remain compressible")
+	t.Assert(ShouldAutoStore("media/photo.png", text.AsSlice()), "allowlisted media extension skips compression")
+	t.Assert(ShouldAutoStore("blob.dat", high.AsSlice()), "high-entropy binary triggers Auto-Store")
+	t.Assert(!ShouldAutoStore("src/app.lin", text.AsSlice()), "normal source text must compress")
+
+	// Round-trip mixed media+text across all codecs with Auto-Store ON + RS recovery + encryption.
+	let entries = MakeMixedMediaAndTextEntries()
+	let codecs: List[Codec] = [.Zstd, .Brotli, .Gzip, .Lz4, .Store]
+	for codec in codecs {
+		let packed = match Pack(entries, PackOptions{
+			codec: codec
+			level: 3
+			chunkSize: 65_536
+			recoveryPercent: 10
+			autoStore: true
+		}) {
+			.Ok(b) => b
+			.Err(e) => {
+				t.Fail("Auto-Store Pack failed for " + codec.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		let extracted = match Extract(packed.AsSlice(), ExtractOptions.Default()) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("Auto-Store Extract failed for " + codec.Name() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Equal(extracted.Len(), entries.Len())
+		var i: I64 = 0
+		for i < entries.Len() {
+			t.Equal(extracted[i].path, entries[i].path)
+			t.Assert(extracted[i].data.AsSlice() == entries[i].data.AsSlice())
+			i += 1
+		}
+	}
+
+	// Verify encrypted + Auto-Store round-trip with Argon2id Fast profile.
+	let encPacked = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		password: .Some("auto-store-vault-pw")
+		hideNames: true
+		kdf: KdfParams.Fast()
+		autoStore: true
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("encrypted Auto-Store pack failed: " + e.ToString())
+			return
+		}
+	}
+	let encExt = match Extract(encPacked.AsSlice(), ExtractOptions{ password: .Some("auto-store-vault-pw") }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("encrypted Auto-Store extract failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(encExt.Len(), entries.Len())
+	t.Assert(encExt[0].data.AsSlice() == entries[0].data.AsSlice())
+}
+
+@Test
+fun TestStreamingSolidMultiBlockAndMergeSort5000(t: ^testing.Test) {
+	// 1. Streaming --solid spanning multiple small solidBlockSize blocks (cross-boundary files).
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.Dir("pkg"),
+		ArchiveEntry.File("pkg/a.lin", MakeCompressibleText(7_000, "a")),
+		ArchiveEntry.File("pkg/b.lin", MakeCompressibleText(9_500, "b")),
+		ArchiveEntry.File("pkg/empty.lin", []),
+		ArchiveEntry.File(
+			"pkg/c.jpg",
+			MakeHighEntropyBytes(10_000, 0x55AA55AA12345678u64),
+		),
+		ArchiveEntry.File("pkg/d.md", MakeCompressibleText(5_123, "d")),
+	]
+	let packed = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		solidBlockSize: 8_192
+		autoStore: true
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("streaming solid Pack failed: " + e.ToString())
+			return
+		}
+	}
+	let extracted = match Extract(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("streaming solid Extract failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(extracted.Len(), entries.Len())
+	let byPath: Map[String, List[U8]] = [:]
+	for e in extracted {
+		byPath.Set(e.path, e.data)
+	}
+	for orig in entries {
+		match byPath.Get(orig.path) {
+			.Some(got) => t.Assert(got.AsSlice() == orig.data.AsSlice())
+			.None => t.Fail("missing solid entry: " + orig.path)
+		}
+	}
+
+	// 2. Deterministic O(N log N) merge sort across 5,000 reverse-ordered entries.
+	let many = List[ArchiveEntry].WithCapacity(5_000)
+	var i: I64 = 0
+	for i < 5_000 {
+		let rev = 5_000 - i
+		let ext = if i % 3 == 0 {
+			".lin"
+		} else if i % 3 == 1 {
+			".md"
+		} else {
+			".txt"
+		}
+		many.Push(ArchiveEntry{ path: "dir_${rev % 19}/f_${rev}" + ext; kind: .File; data: [] })
+		i += 1
+	}
+	let sorted = SortEntriesForSolid(many)
+	t.Equal(sorted.Len(), 5_000)
+	// First bucket must be ".lin", last bucket ".txt", strictly non-decreasing within same extension.
+	t.Assert(sorted[0].path.EndsWith(".lin"))
+	t.Assert(sorted[4_999].path.EndsWith(".txt"))
+}
+
+@Test
+fun TestParallelZipExtractMultiEntryAndAutoStore(t: ^testing.Test) {
+	let entries: List[ArchiveEntry] = [ArchiveEntry.Dir("bundle")]
+	var i: I64 = 0
+	for i < 10 {
+		if i % 3 == 0 {
+			entries.Push(ArchiveEntry.File("bundle/img_${i}.jpg", MakeHighEntropyBytes(16_384, (i + 1) as U64 * 0x12345u64)))
+		} else {
+			entries.Push(ArchiveEntry.File("bundle/src_${i}.lin", MakeCompressibleText(16_384, "f_${i}")))
+		}
+		i += 1
+	}
+	let zBytes = match PackFormat(.Zip, entries, PackOptions{ codec: .Zstd; autoStore: true }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("PackFormat(.Zip) failed: " + e.ToString())
+			return
+		}
+	}
+	let extracted = match ExtractFormat(.Zip, zBytes.AsSlice(), ExtractOptions{ threads: 4 }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("parallel zip ExtractFormat failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(extracted.Len(), entries.Len())
+	var k: I64 = 0
+	for k < entries.Len() {
+		t.Equal(extracted[k].path, entries[k].path)
+		t.Assert(extracted[k].data.AsSlice() == entries[k].data.AsSlice())
+		k += 1
+	}
+
+	// Verify fail-closed total-byte budget still rejects oversized multi-entry zip in parallel path.
+	let tightLimits = ExtractLimits{ maxTotalBytes: 32_768 }
+	match ExtractFormat(.Zip, zBytes.AsSlice(), ExtractOptions{ limits: tightLimits; threads: 4 }) {
+		.Ok(_) => t.Fail("parallel zip must enforce maxTotalBytes fail-closed")
+		.Err(e) => t.Equal(e.Kind().ToString(), "LimitExceeded")
+	}
+}
+
+@Bench
+fun BenchPackMixedMediaAutoStoreOn(b: ^testing.Bench) {
+	let entries = MakeMixedMediaAndTextEntries()
+	var total: I64 = 0
+	for e in entries {
+		total += e.data.Len()
+	}
+	b.SetBytes(total)
+	b.Iter { =>
+		match Pack(entries, PackOptions{ codec: .Zstd; level: 3; autoStore: true }) {
+			.Ok(out) => b.Keep(out.Len())
+			.Err(_) => b.Keep(0)
+		}
+	}
+}
+
+@Bench
+fun BenchPackMixedMediaForcedZstd(b: ^testing.Bench) {
+	let entries = MakeMixedMediaAndTextEntries()
+	var total: I64 = 0
+	for e in entries {
+		total += e.data.Len()
+	}
+	b.SetBytes(total)
+	b.Iter { =>
+		match Pack(entries, PackOptions{ codec: .Zstd; level: 3; autoStore: false }) {
+			.Ok(out) => b.Keep(out.Len())
+			.Err(_) => b.Keep(0)
+		}
+	}
+}
+
+@Bench
+fun BenchSortEntriesForSolid5000(b: ^testing.Bench) {
+	let many = List[ArchiveEntry].WithCapacity(5_000)
+	var i: I64 = 0
+	for i < 5_000 {
+		let rev = 5_000 - i
+		let ext = if i % 4 == 0 {
+			".lin"
+		} else if i % 4 == 1 {
+			".md"
+		} else if i % 4 == 2 {
+			".json"
+		} else {
+			".txt"
+		}
+		many.Push(ArchiveEntry{ path: "pkg_${rev % 31}/item_${rev}" + ext; kind: .File; data: [] })
+		i += 1
+	}
+	b.Iter { => b.Keep(SortEntriesForSolid(many).Len()) }
+}
+
+@Bench
+fun BenchSolidPackStreamingZstd(b: ^testing.Bench) {
+	let entries: List[ArchiveEntry] = []
+	var total: I64 = 0
+	var i: I64 = 0
+	for i < 8 {
+		let data = MakeCompressibleText(32_768, "solid_${i}")
+		total += data.Len()
+		entries.Push(ArchiveEntry.File("src/mod_${i}.lin", data))
+		i += 1
+	}
+	b.SetBytes(total)
+	b.Iter { =>
+		match Pack(entries, PackOptions{ codec: .Zstd; level: 3; solid: true }) {
+			.Ok(out) => b.Keep(out.Len())
+			.Err(_) => b.Keep(0)
+		}
+	}
+}
+
+@Bench
+fun BenchMultiCoreChunkedZstdPack(b: ^testing.Bench) {
+	let entries: List[ArchiveEntry] = []
+	var total: I64 = 0
+	var i: I64 = 0
+	for i < 8 {
+		let data = MakeCompressibleText(65_536, "chunk_${i}")
+		total += data.Len()
+		entries.Push(ArchiveEntry.File("logs/part_${i}.log", data))
+		i += 1
+	}
+	b.SetBytes(total)
+	b.Iter { =>
+		match Pack(entries, PackOptions{
+			codec: .Zstd
+			level: 3
+			chunkSize: 65_536
+			threads: 0
+		}) {
+			.Ok(out) => b.Keep(out.Len())
+			.Err(_) => b.Keep(0)
+		}
+	}
+}

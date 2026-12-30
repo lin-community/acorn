@@ -33,11 +33,13 @@ fun EqualHash32(a: Array[U8, 32], b: Array[U8, 32]) -> Bool {
 	diff == 0u8
 }
 
-/// Encodes a single chunk sequentially: BLAKE3(raw) -> Compress -> optional AES-256-GCM Seal.
-pub fun EncodeSingleChunk(
+/// Encodes a single chunk sequentially with optional Auto-Store fast-path:
+/// BLAKE3(raw) -> Compress (or wire-compatible fast-store) -> optional AES-256-GCM Seal.
+pub fun EncodeSingleChunkWithAutoStore(
 	idx: I64,
 	totalChunks: I64,
 	raw: Slice[U8],
+	skipCompress: Bool,
 	codec: acore.Codec,
 	level: I64,
 	archiveFlags: U32,
@@ -45,7 +47,11 @@ pub fun EncodeSingleChunk(
 	cipher: ?acrypto.ArchiveCipher,
 ) -> EncodedChunk ! acore.AcornError {
 	let plainHash = blake3.Hash(raw)
-	let compressed = try acodec.CompressBytes(codec, raw, level)
+	let compressed = if skipCompress {
+		try acodec.CompressBytesFastStore(codec, raw)
+	} else {
+		try acodec.CompressBytes(codec, raw, level)
+	}
 	let stored = match cipher {
 		.Some(c) => try c.SealChunk(
 			magic,
@@ -64,6 +70,20 @@ pub fun EncodeSingleChunk(
 		storedPayload: stored
 		plainBlake3: plainHash
 	})
+}
+
+/// Encodes a single chunk sequentially: BLAKE3(raw) -> Compress -> optional AES-256-GCM Seal.
+pub fun EncodeSingleChunk(
+	idx: I64,
+	totalChunks: I64,
+	raw: Slice[U8],
+	codec: acore.Codec,
+	level: I64,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+) -> EncodedChunk ! acore.AcornError {
+	EncodeSingleChunkWithAutoStore(idx, totalChunks, raw, false, codec, level, archiveFlags, magic, cipher)
 }
 
 /// Decodes a single chunk sequentially: optional AES-256-GCM Open -> DecompressBounded -> BLAKE3 verify.
@@ -108,6 +128,21 @@ pub fun EffectiveThreads(requested: I64, taskCount: I64) -> I64 {
 }
 
 /// Encodes all chunks in parallel across Lin fibers (or sequentially on single-threaded targets),
+/// honoring per-chunk Auto-Store hints while preserving exact chunk index ordering.
+pub fun ProcessEncodeChunksWithAutoStore(
+	rawChunks: List[List[U8]],
+	skipCompress: List[Bool],
+	codec: acore.Codec,
+	level: I64,
+	archiveFlags: U32,
+	magic: Slice[U8],
+	cipher: ?acrypto.ArchiveCipher,
+	threads: I64,
+) -> List[EncodedChunk] ! acore.AcornError {
+	ProcessEncodeChunksImpl(rawChunks, skipCompress, codec, level, archiveFlags, magic, cipher, threads)
+}
+
+/// Encodes all chunks in parallel across Lin fibers (or sequentially on single-threaded targets),
 /// preserving exact chunk index ordering.
 pub fun ProcessEncodeChunks(
 	rawChunks: List[List[U8]],
@@ -118,7 +153,8 @@ pub fun ProcessEncodeChunks(
 	cipher: ?acrypto.ArchiveCipher,
 	threads: I64,
 ) -> List[EncodedChunk] ! acore.AcornError {
-	ProcessEncodeChunksImpl(rawChunks, codec, level, archiveFlags, magic, cipher, threads)
+	let noSkip: List[Bool] = []
+	ProcessEncodeChunksImpl(rawChunks, noSkip, codec, level, archiveFlags, magic, cipher, threads)
 }
 
 /// Decodes and verifies all chunks in parallel across Lin fibers (or sequentially on single-threaded targets).

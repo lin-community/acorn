@@ -1,7 +1,7 @@
 //! Native Direct UI (GPUI + GPUI-Kit + macOS Native Crisp) desktop entry point for `acorn`.
 //!
 //! Zero browser, zero Electron, zero C FFI in application code — powered directly by
-//! `acorn@0.2.0`, `gui@0.3.0`, `gui-kit@0.2.0`, `window@0.1.3`, and `dialogs@0.1.8`.
+//! `acorn@0.2.1`, `gui@0.3.0`, `gui-kit@0.2.0`, `window@0.1.3`, and `dialogs@0.1.8`.
 
 import std.os
 import std.time
@@ -97,9 +97,16 @@ pub fun RunSingleFrame(var win: window.Window, var app: AcornDesktopApp) -> Bool
 		app.state.listState.ClampScroll()
 		app.state.dirty = true
 	}
+	let scale = win.ScaleFactor()
+	if scale >= 1.0 && scale <= 4.0 && scale != app.state.dpiScale {
+		app.state.dpiScale = scale
+		app.state.dirty = true
+	}
 	if app.state.dirty || app.frameCount == 0 {
 		let px = app.view.RenderFramePixels(app.state)
-		match win.PresentRgbaU32(px, app.state.windowWidth, app.state.windowHeight) {
+		let physW = app.view.surface.Width() as I32
+		let physH = app.view.surface.Height() as I32
+		match win.PresentRgbaU32(px, physW, physH) {
 			.Ok(_) => {}
 			.Err(err) => return .Err("PresentRgbaU32 failed: " + err.ToString())
 		}
@@ -110,9 +117,9 @@ pub fun RunSingleFrame(var win: window.Window, var app: AcornDesktopApp) -> Bool
 }
 
 fun PrintUsage() {
-	Println("acorn-desktop — Native Direct UI (GPUI + macOS Native Crisp) archiver")
+	Println("acorn-desktop 0.2.1 — Native Direct UI (GPUI + macOS Native Crisp) archiver")
 	Println("Usage: acorn-desktop [archive] [--theme light|dark|forest]")
-	Println("Keys:  O=Open  E=Smart Extract  Space=Preview  T=Test+RS  R=Repair  D=Dark  M=Cycle Theme  Esc=Close Overlay")
+	Println("Keys:  O=Open  N=New Pack  E=Smart Extract  Space=Preview  T=Test+RS  R=Repair  U=Unlock  D=Dark  M=Theme  Esc=Close")
 }
 
 fun Main() {

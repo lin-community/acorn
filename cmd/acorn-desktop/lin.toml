@@ -1,6 +1,6 @@
 [package]
 name = "acorn-desktop"
-version = "0.2.0"
+version = "0.2.1"
 lin = ">=0.22.0-rc.1"
 entry = "src"
 description = "Native Direct UI (GPUI + GPUI-Kit + macOS Native Crisp) desktop application for acorn archiver — zero browser, zero Electron."

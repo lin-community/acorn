@@ -80,6 +80,7 @@ fun RunPack(cfg: CliConfig) -> I64 {
 		hideNames: cfg.hideNames
 		kdf: kdf
 		threads: cfg.threads
+		autoStore: cfg.autoStore
 	}
 	let fmt = match acorn.DetectFormatFromPath(outPath) {
 		.Some(f) => f
@@ -157,6 +158,7 @@ fun RunQuickPack(cfg: CliConfig) -> I64 {
 		hideNames: cfg.hideNames
 		kdf: kdf
 		threads: cfg.threads
+		autoStore: cfg.autoStore
 	}
 	match acorn.QuickPackFile(cfg.positionals, fmt, cfg.output, opts) {
 		.Ok(res) => {
@@ -406,6 +408,7 @@ fun Main() {
 		.Test => RunTest(cfg)
 		.Repair => RunRepair(cfg)
 		.Info => RunInfo(cfg)
+		.Bench => RunBench(cfg)
 		.Desktop => RunDesktop(cfg)
 		.Gui => RunGui(cfg)
 	}

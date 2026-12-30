@@ -1,7 +1,8 @@
 //! Best-effort cross-platform system TrueType font loader for `gui.TextSystem`.
 //!
-//! Checks standard OS system font directories only (no user home paths) and
-//! silently falls back to `gui.TextSystem`'s built-in crisp 5x7 bitmap font when
+//! Prioritizes Apple San Francisco (`SFNS.ttf`) + Chinese CJK (`Arial Unicode.ttf`)
+//! on macOS, checks standard OS system font directories only (zero user-home paths),
+//! and silently falls back to `gui.TextSystem`'s built-in crisp 5x7 bitmap font when
 //! no system TrueType file is available (e.g., minimal CI containers).
 
 import gui
@@ -17,14 +18,18 @@ pub struct FontLoadReport {
 }
 
 /// Returns standard platform system TrueType font candidate paths (zero user-home paths).
+/// On macOS, Apple San Francisco (`SFNS.ttf`) is loaded first and `Arial Unicode.ttf`
+/// second so both crisp Latin UI chrome and full Chinese CJK filenames render natively.
 pub fun CandidateSystemFontPaths() -> List[String] {
 	[
+		"/System/Library/Fonts/SFNS.ttf",
+		"/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
 		"/System/Library/Fonts/Supplemental/Arial.ttf",
 		"/System/Library/Fonts/Supplemental/Helvetica.ttf",
 		"/System/Library/Fonts/Supplemental/Verdana.ttf",
-		"/System/Library/Fonts/SFNS.ttf",
 		"/System/Library/Fonts/Supplemental/Courier New.ttf",
 		"C:/Windows/Fonts/segoeui.ttf",
+		"C:/Windows/Fonts/msyh.ttc",
 		"C:/Windows/Fonts/arial.ttf",
 		"C:/Windows/Fonts/consola.ttf",
 		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -33,9 +38,6 @@ pub fun CandidateSystemFontPaths() -> List[String] {
 		"/usr/share/fonts/noto/NotoSans-Regular.ttf",
 		"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
 	]
-	// macOS system TrueType fonts
-	// Windows system TrueType fonts
-	// Linux / XDG standard TrueType fonts
 }
 
 /// Attempts to load up to `maxFonts` valid system TrueType fonts into `textSys`.
@@ -65,7 +67,8 @@ pub fun LoadSystemFontsMax(textSys: gui.TextSystem, maxFonts: I64) -> FontLoadRe
 	}
 }
 
-/// Loads the first available system TrueType font into `textSys` with silent bitmap fallback.
+/// Loads up to 2 system TrueType fonts (e.g. macOS SFNS + Arial Unicode CJK) into `textSys`
+/// with silent built-in bitmap fallback.
 pub fun LoadSystemFonts(textSys: gui.TextSystem) -> FontLoadReport {
-	LoadSystemFontsMax(textSys, 1)
+	LoadSystemFontsMax(textSys, 2)
 }

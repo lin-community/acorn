@@ -1,0 +1,203 @@
+//! Pure layout geometry, formatting, folder-prefix, and health-cell helpers for `acorn-desktop`.
+
+import acorn
+import gui
+import gui_kit
+
+const CTX_MENU_W: F64 = 210.0
+const CTX_ROW_H: F64 = 26.0
+const CTX_SEP_H: F64 = 9.0
+const CTX_TOTAL_H: F64 = 210.0
+const MODAL_W: F64 = 500.0
+const MODAL_H: F64 = 290.0
+
+pub fun BaseName(path: String) -> String {
+	var end = path.Len()
+	for end > 1 && (path.ByteAt(end - 1) == b'/' || path.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	var i = end - 1
+	for i >= 0 {
+		if path.ByteAt(i) == b'/' || path.ByteAt(i) == b'\\' {
+			return path[i + 1..end]
+		}
+		i -= 1
+	}
+	path[0..end]
+}
+
+pub fun FormatByteSize(n: I64) -> String {
+	if n < 1024 {
+		return "${n} B"
+	}
+	if n < 1_048_576 {
+		let kb = n / 1024
+		let tenths = n % 1024 * 10 / 1024
+		return "${kb}.${tenths} KiB"
+	}
+	let mb = n / 1_048_576
+	let tenths = n % 1_048_576 * 10 / 1_048_576
+	"${mb}.${tenths} MiB"
+}
+
+fun ClampF64(v: F64, lo: F64, hi: F64) -> F64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	v
+}
+
+fun SplitPreviewLines(text: String, maxLines: I64) -> List[String] {
+	let out: List[String] = []
+	var start: I64 = 0
+	var i: I64 = 0
+	for i < text.Len() && out.Len() < maxLines {
+		if text.ByteAt(i) == b'\n' {
+			var end = i
+			if end > start && text.ByteAt(end - 1) == b'\r' {
+				end -= 1
+			}
+			out.Push(text[start..end])
+			start = i + 1
+		}
+		i += 1
+	}
+	if start < text.Len() && out.Len() < maxLines {
+		out.Push(text[start..text.Len()])
+	}
+	out
+}
+
+fun ExtractFolderPrefixes(entries: List[acorn.EntryMeta]) -> List[String] {
+	let seen: Map[String, Bool] = Map.New()
+	let out: List[String] = []
+	var i: I64 = 0
+	for i < entries.Len() {
+		let p = entries[i].path
+		var k: I64 = 0
+		for k < p.Len() {
+			if p.ByteAt(k) == b'/' {
+				let pref = p[0..k + 1]
+				if seen.Get(pref) == .None {
+					seen.Set(pref, true)
+					out.Push(pref)
+				}
+			}
+			k += 1
+		}
+		if entries[i].kind == .Directory {
+			let pref = if p.EndsWith("/") { p } else { p + "/" }
+			if seen.Get(pref) == .None {
+				seen.Set(pref, true)
+				out.Push(pref)
+			}
+		}
+		i += 1
+	}
+	out
+}
+
+fun BuildHealthCells(
+	rmap: acorn.RecoveryBlockMap,
+	report: ?acorn.VerifyReport,
+	healed: Bool,
+) -> List[gui_kit.BlockHealthStatus] {
+	let cells: List[gui_kit.BlockHealthStatus] = []
+	if rmap.present && rmap.states.Len() > 0 {
+		var i: I64 = 0
+		for i < rmap.states.Len() {
+			let st = rmap.states[i]
+			let isParity = i >= rmap.dataBlocks
+			if st != 0 {
+				cells.Push(.Corrupted)
+			} else if healed && !isParity {
+				cells.Push(.Healed)
+			} else if isParity {
+				cells.Push(.Parity)
+			} else {
+				cells.Push(.Healthy)
+			}
+			i += 1
+		}
+		return cells
+	}
+	if let .Some(rep) = report {
+		let n = if rep.chunksVerified > 0 {
+			rep.chunksVerified
+		} else {
+			1
+		}
+		var i: I64 = 0
+		for i < n && i < 64 {
+			cells.Push(if rep.valid { .Healthy } else { .Corrupted })
+			i += 1
+		}
+	}
+	cells
+}
+
+/// Computes the clamped screen rectangle of the active ContextMenu matching `gui_kit.ContextMenu.Paint`.
+pub fun ComputeContextMenuRect(ctxX: F64, ctxY: F64, winW: F64, winH: F64) -> gui.Rect {
+	let maxX = if winW - CTX_MENU_W - 4.0 > 4.0 {
+		winW - CTX_MENU_W - 4.0
+	} else {
+		4.0
+	}
+	let maxY = if winH - CTX_TOTAL_H - 4.0 > 4.0 {
+		winH - CTX_TOTAL_H - 4.0
+	} else {
+		4.0
+	}
+	gui.Rect.New(ClampF64(ctxX, 4.0, maxX), ClampF64(ctxY, 4.0, maxY), CTX_MENU_W, CTX_TOTAL_H)
+}
+
+/// Computes the centered RS Health Modal card rectangle matching `gui_kit.Modal.ComputeCardRect`.
+pub fun ComputeHealthModalRect(winW: F64, winH: F64) -> gui.Rect {
+	let maxW = if winW - 32.0 > 120.0 {
+		winW - 32.0
+	} else {
+		120.0
+	}
+	let maxH = if winH - 32.0 > 100.0 {
+		winH - 32.0
+	} else {
+		100.0
+	}
+	let w = if MODAL_W < maxW { MODAL_W } else { maxW }
+	let h = if MODAL_H < maxH { MODAL_H } else { maxH }
+	let x = if winW > w { (winW - w) * 0.5 } else { 0.0 }
+	let y = if winH > h { (winH - h) * 0.5 } else { 0.0 }
+	gui.Rect.New(x, y, w, h)
+}
+
+/// Returns the clicked/hovered ContextMenu item index (`0..8`, or `-1` if outside or on separator).
+pub fun HitTestContextMenuIndex(menuRect: gui.Rect, x: F64, y: F64) -> I64 {
+	if x < menuRect.x || x > menuRect.Right() || y < menuRect.y || y > menuRect.Bottom() {
+		return -1
+	}
+	let heights: List[F64] = [
+		CTX_ROW_H, CTX_ROW_H, CTX_ROW_H, CTX_ROW_H, CTX_SEP_H, CTX_ROW_H, CTX_ROW_H, CTX_SEP_H,
+		CTX_ROW_H,
+	]
+	var cy = menuRect.y + 5.0
+	var i: I64 = 0
+	for i < heights.Len() {
+		let h = heights[i]
+		if y >= cy && y < cy + h {
+			if i == 4 || i == 7 {
+				return -1
+			}
+			return i
+		}
+		cy += h
+		i += 1
+	}
+	-1
+}
+
+fun RectContains(r: gui.Rect, x: F64, y: F64) -> Bool {
+	x >= r.x && x <= r.Right() && y >= r.y && y <= r.Bottom()
+}

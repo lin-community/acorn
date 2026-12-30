@@ -1,5 +1,6 @@
 .lin/
 _site/
+dist/
 *.out
 *.exe
 .DS_Store

@@ -169,22 +169,66 @@ struct FsListItem {
 	pub isArchive: Bool
 }
 
+fun FsItemLe(a: FsListItem, b: FsListItem) -> Bool {
+	if a.isDir != b.isDir {
+		return a.isDir
+	}
+	a.name <= b.name
+}
+
+/// Deterministic O(N log N) bottom-up stable merge sort (directories first, then ascending name).
 fun SortFsItems(items: List[FsListItem]) {
-	var i: I64 = 1
-	for i < items.Len() {
-		let cur = items[i]
-		var j = i - 1
-		for j >= 0 {
-			let prev = items[j]
-			let prevAfter = (!prev.isDir && cur.isDir) || (prev.isDir == cur.isDir && prev.name > cur.name)
-			if !prevAfter {
-				break
+	let n = items.Len()
+	if n <= 1 {
+		return
+	}
+	let aux: List[FsListItem] = List[FsListItem].WithCapacity(n)
+	var z: I64 = 0
+	for z < n {
+		aux.Push(items[z])
+		z += 1
+	}
+	var width: I64 = 1
+	for width < n {
+		var left: I64 = 0
+		for left < n {
+			let mid = if left + width < n { left + width } else { n }
+			let right = if left + width * 2 < n {
+				left + width * 2
+			} else {
+				n
 			}
-			items.Set(j + 1, prev)
-			j -= 1
+			var i = left
+			var j = mid
+			var k = left
+			for i < mid && j < right {
+				if FsItemLe(items[i], items[j]) {
+					aux.Set(k, items[i])
+					i += 1
+				} else {
+					aux.Set(k, items[j])
+					j += 1
+				}
+				k += 1
+			}
+			for i < mid {
+				aux.Set(k, items[i])
+				i += 1
+				k += 1
+			}
+			for j < right {
+				aux.Set(k, items[j])
+				j += 1
+				k += 1
+			}
+			var p = left
+			for p < right {
+				items.Set(p, aux[p])
+				p += 1
+			}
+			left += width * 2
 		}
-		items.Set(j + 1, cur)
-		i += 1
+		width *= 2
 	}
 }
 

@@ -1,0 +1,120 @@
+//! Multi-core Lin fiber parallel `.zip` entry decoder (`@file:When(BuildTarget.HAS_THREADS)`).
+//!
+//! Uses atomic work claiming and isolated per-worker output batches (`--race` clean)
+//! while leaving all path/symlink-pivot/expansion-ratio/budget checks intact and fail-closed.
+
+@file:When(BuildTarget.HAS_THREADS)
+
+import acorn.core as acore
+import acorn.parallel as aparallel
+import core.atomic
+import zip
+
+struct ZipDecodeBatch {
+	indices: List[I64]
+	payloads: List[List[U8]]
+	err: ?acore.AcornError
+}
+
+/// Decodes regular `.zip` file entries concurrently when `entries.Len() >= 4`.
+fun DecodeZipFileEntriesImpl(
+	arch: zip.Archive,
+	entries: List[zip.Entry],
+	zLimits: zip.SecurityLimits,
+	threads: I64,
+) -> List[List[U8]] ! acore.AcornError {
+	let total = entries.Len()
+	if total == 0 {
+		return .Ok([])
+	}
+	let workers = if total < 4 {
+		1
+	} else {
+		aparallel.EffectiveThreads(threads, total)
+	}
+	if workers <= 1 {
+		let out: List[List[U8]] = List[List[U8]].WithCapacity(total)
+		var i: I64 = 0
+		for i < total {
+			let payload = match arch.ReadEntrySecure(entries[i], zLimits) {
+				.Ok(b) => b
+				.Err(err) => return .Err(MapZipError(err))
+			}
+			out.Push(payload)
+			i += 1
+		}
+		return .Ok(out)
+	}
+
+	let nextIdx = box atomic.I64.New(0)
+	let failed = box atomic.Bool.New(false)
+	let ch = Channel[ZipDecodeBatch].New(workers)
+
+	var w: I64 = 0
+	for w < workers {
+		_ = spawn {
+			let localIdx: List[I64] = []
+			let localPayloads: List[List[U8]] = []
+			var firstErr: ?acore.AcornError = .None
+			for true {
+				if failed.Load() {
+					break
+				}
+				let idx = nextIdx.FetchAdd(1)
+				if idx >= total {
+					break
+				}
+				match arch.ReadEntrySecure(entries[idx], zLimits) {
+					.Ok(b) => {
+						localIdx.Push(idx)
+						localPayloads.Push(b)
+					}
+					.Err(err) => {
+						failed.Store(true)
+						firstErr = .Some(MapZipError(err))
+						break
+					}
+				}
+			}
+			ch <- ZipDecodeBatch{ indices: localIdx; payloads: localPayloads; err: firstErr }
+		}
+		w += 1
+	}
+
+	let ordered: List[?List[U8]] = List[?List[U8]].WithCapacity(total)
+	var z: I64 = 0
+	for z < total {
+		ordered.Push(.None)
+		z += 1
+	}
+	var errOut: ?acore.AcornError = .None
+	var done: I64 = 0
+	for done < workers {
+		if let .Some(batch) = <-ch {
+			if let .Some(e) = batch.err {
+				if errOut == .None {
+					errOut = .Some(e)
+				}
+			}
+			var k: I64 = 0
+			for k < batch.indices.Len() {
+				ordered.Set(batch.indices[k], .Some(batch.payloads[k]))
+				k += 1
+			}
+		}
+		done += 1
+	}
+	if let .Some(e) = errOut {
+		return .Err(e)
+	}
+	let result: List[List[U8]] = List[List[U8]].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		match ordered[i] {
+			.Some(buf) => result.Push(buf)
+			.None => return .Err(acore.AcornError.New(.CorruptArchive, "parallel zip decoder missing entry result"))
+		}
+		i += 1
+	}
+	.Ok(result)
+}

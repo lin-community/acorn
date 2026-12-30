@@ -2,6 +2,7 @@
 //! Argon2id + hardware AES-256-GCM encryption (`hideNames`), BLAKE3 tree hashing, and
 //! optional Reed-Solomon self-healing recovery records.
 
+import acorn.codec as acodec
 import acorn.core as acore
 import acorn.crypto as acrypto
 import acorn.parallel as aparallel
@@ -42,24 +43,63 @@ fun CompareSolidOrder(a: acore.ArchiveEntry, b: acore.ArchiveEntry) -> I64 {
 	0
 }
 
-fun SortEntriesForSolid(entries: List[acore.ArchiveEntry]) -> List[acore.ArchiveEntry] {
-	let out: List[acore.ArchiveEntry] = List[acore.ArchiveEntry].WithCapacity(entries.Len())
+/// Deterministic O(N log N) bottom-up stable merge sort grouping entries by extension for maximal solid LZ77 ratio.
+pub fun SortEntriesForSolid(entries: List[acore.ArchiveEntry]) -> List[acore.ArchiveEntry] {
+	let n = entries.Len()
+	let src: List[acore.ArchiveEntry] = List[acore.ArchiveEntry].WithCapacity(n)
 	for e in entries {
-		out.Push(e)
+		src.Push(e)
 	}
-	// Insertion sort preserves determinism and groups files by extension for maximal LZ77 ratio.
-	var i: I64 = 1
-	for i < out.Len() {
-		let cur = out[i]
-		var j = i - 1
-		for j >= 0 && CompareSolidOrder(out[j], cur) > 0 {
-			out.Set(j + 1, out[j])
-			j -= 1
+	if n <= 1 {
+		return src
+	}
+	let aux: List[acore.ArchiveEntry] = List[acore.ArchiveEntry].WithCapacity(n)
+	for e in src {
+		aux.Push(e)
+	}
+	var width: I64 = 1
+	for width < n {
+		var left: I64 = 0
+		for left < n {
+			let mid = if left + width < n { left + width } else { n }
+			let right = if left + width * 2 < n {
+				left + width * 2
+			} else {
+				n
+			}
+			var i = left
+			var j = mid
+			var k = left
+			for i < mid && j < right {
+				if CompareSolidOrder(src[i], src[j]) <= 0 {
+					aux.Set(k, src[i])
+					i += 1
+				} else {
+					aux.Set(k, src[j])
+					j += 1
+				}
+				k += 1
+			}
+			for i < mid {
+				aux.Set(k, src[i])
+				i += 1
+				k += 1
+			}
+			for j < right {
+				aux.Set(k, src[j])
+				j += 1
+				k += 1
+			}
+			var p = left
+			for p < right {
+				src.Set(p, aux[p])
+				p += 1
+			}
+			left += width * 2
 		}
-		out.Set(j + 1, cur)
-		i += 1
+		width *= 2
 	}
-	out
+	src
 }
 
 /// Computes the Merkle-style chunk tree root BLAKE3 over all chunk plaintext digests.
@@ -124,24 +164,52 @@ pub fun PackAcorn(entries: List[acore.ArchiveEntry], opts: acore.PackOptions) ->
 
 	// Build raw chunks and entry manifest skeleton.
 	let rawChunks: List[List[U8]] = []
+	let chunkSkipCompress: List[Bool] = []
 	let manifestEntries: List[ManifestEntry] = List[ManifestEntry].WithCapacity(orderedEntries.Len())
 	var totalUncompressed: U64 = 0u64
 
 	if opts.solid {
-		var solidStreamSize: I64 = 0
+		// Stream file bytes directly into solidBlockSize chunks (zero full-stream solidBuf copy).
+		var remainingStream: I64 = 0
 		for e in orderedEntries {
 			if e.kind == .File {
-				solidStreamSize += e.data.Len()
+				remainingStream += e.data.Len()
 			}
 		}
-		let solidBuf = List[U8].WithCapacity(solidStreamSize)
 		var solidOffset: U64 = 0u64
+		var curBlock: List[U8] = []
+		var curBlockAllIncomp = true
 		for e in orderedEntries {
 			if e.kind == .File {
 				let fHash = blake3.Hash(e.data.AsSlice())
 				let fLen = e.data.Len() as U64
-				if e.data.Len() > 0 {
-					solidBuf.AppendSlice(e.data.AsSlice())
+				let entryIncomp = opts.autoStore && opts.codec != .Store &&
+					acodec.ShouldAutoStore(e.path, e.data.AsSlice())
+				var srcOff: I64 = 0
+				for srcOff < e.data.Len() {
+					if curBlock.Len() == 0 {
+						let allocCap = if remainingStream < opts.solidBlockSize {
+							remainingStream
+						} else {
+							opts.solidBlockSize
+						}
+						curBlock = List[U8].WithCapacity(allocCap)
+						curBlockAllIncomp = true
+					}
+					if !entryIncomp {
+						curBlockAllIncomp = false
+					}
+					let space = opts.solidBlockSize - curBlock.Len()
+					let avail = e.data.Len() - srcOff
+					let take = if avail < space { avail } else { space }
+					curBlock.AppendSlice(e.data.AsSlice()[srcOff..srcOff + take])
+					srcOff += take
+					remainingStream -= take
+					if curBlock.Len() == opts.solidBlockSize {
+						rawChunks.Push(curBlock)
+						chunkSkipCompress.Push(opts.autoStore && opts.codec != .Store && curBlockAllIncomp)
+						curBlock = []
+					}
 				}
 				manifestEntries.Push(ManifestEntry{
 					kind: .File
@@ -170,18 +238,9 @@ pub fun PackAcorn(entries: List[acore.ArchiveEntry], opts: acore.PackOptions) ->
 				})
 			}
 		}
-		var off: I64 = 0
-		for off < solidBuf.Len() {
-			let rem = solidBuf.Len() - off
-			let take = if rem < opts.solidBlockSize {
-				rem
-			} else {
-				opts.solidBlockSize
-			}
-			let blk = List[U8].WithCapacity(take)
-			blk.AppendSlice(solidBuf.AsSlice()[off..off + take])
-			rawChunks.Push(blk)
-			off += take
+		if curBlock.Len() > 0 {
+			rawChunks.Push(curBlock)
+			chunkSkipCompress.Push(opts.autoStore && opts.codec != .Store && curBlockAllIncomp)
 		}
 	} else {
 		for e in orderedEntries {
@@ -189,6 +248,8 @@ pub fun PackAcorn(entries: List[acore.ArchiveEntry], opts: acore.PackOptions) ->
 				let fHash = blake3.Hash(e.data.AsSlice())
 				let fLen = e.data.Len() as U64
 				let firstChunk = rawChunks.Len() as U64
+				let skipEntry = opts.autoStore && opts.codec != .Store &&
+					acodec.ShouldAutoStore(e.path, e.data.AsSlice())
 				var count: U32 = 0u32
 				var off: I64 = 0
 				for off < e.data.Len() {
@@ -201,6 +262,7 @@ pub fun PackAcorn(entries: List[acore.ArchiveEntry], opts: acore.PackOptions) ->
 					let chunk = List[U8].WithCapacity(take)
 					chunk.AppendSlice(e.data.AsSlice()[off..off + take])
 					rawChunks.Push(chunk)
+					chunkSkipCompress.Push(skipEntry)
 					count += 1u32
 					off += take
 				}
@@ -260,8 +322,9 @@ pub fun PackAcorn(entries: List[acore.ArchiveEntry], opts: acore.PackOptions) ->
 	}
 
 	// Compress, hash, and optionally seal chunks using the multi-core fiber pipeline.
-	let encodedChunks = try aparallel.ProcessEncodeChunks(
+	let encodedChunks = try aparallel.ProcessEncodeChunksWithAutoStore(
 		rawChunks,
+		chunkSkipCompress,
 		opts.codec,
 		opts.level,
 		flags,

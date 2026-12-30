@@ -133,15 +133,16 @@ pub fun PackFormat(
 				return .Err(acore.AcornError.New(.UnsupportedFormat, "encryption and recovery records require native .acorn format"))
 			}
 			var w = zip.Writer.New()
-			let method = if opts.codec == .Store {
-				zip.METHOD_STORE
-			} else {
-				zip.METHOD_DEFLATE
-			}
 			for e in entries {
 				let safePath = try asec.ValidateArchivePath(e.path, asec.DEFAULT_MAX_PATH_LEN)
 				match e.kind {
 					.File => {
+						let method = if opts.codec == .Store ||
+								(opts.autoStore && acodec.ShouldAutoStore(safePath, e.data.AsSlice())) {
+							zip.METHOD_STORE
+						} else {
+							zip.METHOD_DEFLATE
+						}
 						match w.AddBytes(safePath, e.data, method) {
 							.Ok(_) => {}
 							.Err(err) => return .Err(MapZipError(err))
@@ -198,13 +199,18 @@ pub fun ExtractFormat(
 				.Err(err) => return .Err(MapZipError(err))
 			}
 			let rawEntries = arch.Entries()
-			let out = List[acore.ArchiveEntry].WithCapacity(rawEntries.Len())
+			// Phase 1: Deterministic fail-closed path, symlink-pivot, and declared budget validation.
+			let safePaths = List[String].WithCapacity(rawEntries.Len())
+			let symlinkTargets = List[String].WithCapacity(rawEntries.Len())
+			let fileJobs: List[zip.Entry] = []
+			let fileJobSlots = List[I64].WithCapacity(rawEntries.Len())
 			let knownSymlinks: Map[String, String] = [:]
-			var totalBytes: I64 = 0
-			var count: I64 = 0
+			var preTotal: I64 = 0
+			var preCount: I64 = 0
 			for ze in rawEntries {
 				let safePath = try asec.ValidateArchivePath(ze.name, opts.limits.maxPathLen)
 				try asec.CheckNoSymlinkPivot(safePath, knownSymlinks)
+				safePaths.Push(safePath)
 				if ze.IsSymlink() {
 					if !opts.limits.allowSymlinks {
 						return .Err(acore.AcornError.New(
@@ -223,18 +229,47 @@ pub fun ExtractFormat(
 					}
 					_ = try asec.ValidateSymlinkTarget(safePath, target, knownSymlinks, opts.limits.maxPathLen)
 					knownSymlinks.Set(safePath, target)
+					preTotal = try opts.limits.CheckEntryBudget(preCount, preTotal, 0)
+					preCount += 1
+					symlinkTargets.Push(target)
+					fileJobSlots.Push(-1)
+				} else if ze.IsDir() {
+					preTotal = try opts.limits.CheckEntryBudget(preCount, preTotal, 0)
+					preCount += 1
+					symlinkTargets.Push("")
+					fileJobSlots.Push(-1)
+				} else {
+					let declaredSz = ze.UncompressedSize64()
+					preTotal = try opts.limits.CheckEntryBudget(preCount, preTotal, declaredSz)
+					preCount += 1
+					symlinkTargets.Push("")
+					fileJobSlots.Push(fileJobs.Len())
+					fileJobs.Push(ze)
+				}
+			}
+
+			// Phase 2: Decode regular file payloads concurrently on multi-core targets (>= 4 files).
+			let decodedPayloads = try DecodeZipFileEntriesImpl(arch, fileJobs, zLimits, opts.threads)
+
+			// Phase 3: Re-verify actual decoded expansion ratios & cumulative total-byte budget in order.
+			let out = List[acore.ArchiveEntry].WithCapacity(rawEntries.Len())
+			var totalBytes: I64 = 0
+			var count: I64 = 0
+			var i: I64 = 0
+			for i < rawEntries.Len() {
+				let ze = rawEntries[i]
+				let safePath = safePaths[i]
+				if ze.IsSymlink() {
 					totalBytes = try opts.limits.CheckEntryBudget(count, totalBytes, 0)
 					count += 1
-					out.Push(acore.ArchiveEntry.Symlink(safePath, target))
+					out.Push(acore.ArchiveEntry.Symlink(safePath, symlinkTargets[i]))
 				} else if ze.IsDir() {
 					totalBytes = try opts.limits.CheckEntryBudget(count, totalBytes, 0)
 					count += 1
 					out.Push(acore.ArchiveEntry.Dir(safePath))
 				} else {
-					let payload = match arch.ReadEntrySecure(ze, zLimits) {
-						.Ok(b) => b
-						.Err(err) => return .Err(MapZipError(err))
-					}
+					let slot = fileJobSlots[i]
+					let payload = decodedPayloads[slot]
 					try opts.limits.CheckExpansionRatio(ze.CompressedSize64(), payload.Len())
 					totalBytes = try opts.limits.CheckEntryBudget(count, totalBytes, payload.Len())
 					count += 1
@@ -247,6 +282,7 @@ pub fun ExtractFormat(
 						data: payload
 					})
 				}
+				i += 1
 			}
 			.Ok(out)
 		}

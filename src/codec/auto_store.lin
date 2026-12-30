@@ -1,0 +1,176 @@
+//! Fast incompressible-media detection and wire-compatible Auto-Store fast-path.
+//!
+//! Skips expensive LZ77/entropy compression on already-compressed media/archive
+//! extensions and high-entropy payloads (4 KiB Shannon entropy + byte-diversity
+//! probe) while emitting 100% RFC-compliant stored frames for every ACRN v1 codec.
+
+import acorn.core as acore
+import brotli
+import bytes
+import core.math as math
+import gzip
+import lz4
+
+const AUTO_STORE_PROBE_BYTES: I64 = 4_096
+const AUTO_STORE_MIN_PROBE_LEN: I64 = 512
+const AUTO_STORE_MIN_DISTINCT: I64 = 235
+const AUTO_STORE_MIN_ENTROPY: F64 = 7.5
+const ZSTD_MAX_RAW_BLOCK: I64 = 131_072
+
+fun LowerExtensionOf(path: String) -> String {
+	var i = path.Len() - 1
+	for i >= 0 {
+		let b = path.ByteAt(i)
+		if b == b'/' || b == b'\\' {
+			return ""
+		}
+		if b == b'.' {
+			return bytes.AsciiLower(path[i..path.Len()])
+		}
+		i -= 1
+	}
+	""
+}
+
+/// Returns `true` if `path` ends with a known already-compressed media, font, document,
+/// or archive file extension (case-insensitive).
+pub fun IsIncompressibleExtension(path: String) -> Bool {
+	let ext = LowerExtensionOf(path)
+	if ext.Len() == 0 {
+		return false
+	}
+	ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp" || ext == ".gif" ||
+		ext == ".mp4" || ext == ".mkv" || ext == ".mov" || ext == ".avi" || ext == ".mp3" ||
+		ext == ".aac" || ext == ".flac" || ext == ".ogg" || ext == ".zip" || ext == ".zst" ||
+		ext == ".gz" || ext == ".xz" || ext == ".7z" || ext == ".rar" || ext == ".br" ||
+		ext == ".lz4" || ext == ".pdf" || ext == ".woff2"
+}
+
+/// Computes Shannon entropy (bits/byte) and distinct byte count over the first 4 KiB
+/// of `data`, returning `true` when the sample looks incompressible (high entropy).
+pub fun IsHighEntropySample(data: Slice[U8]) -> Bool {
+	if data.Len() < AUTO_STORE_MIN_PROBE_LEN {
+		return false
+	}
+	let n = if data.Len() < AUTO_STORE_PROBE_BYTES {
+		data.Len()
+	} else {
+		AUTO_STORE_PROBE_BYTES
+	}
+	var counts: Array[U32, 256] = Array.Zero()
+	var i: I64 = 0
+	for i < n {
+		let idx = data[i] as I64
+		counts[idx] = counts[idx] + 1u32
+		i += 1
+	}
+	var distinct: I64 = 0
+	var b: I64 = 0
+	for b < 256 {
+		if counts[b] > 0u32 {
+			distinct += 1
+		}
+		b += 1
+	}
+	if distinct < AUTO_STORE_MIN_DISTINCT {
+		return false
+	}
+	let invN = 1.0 / n as F64
+	var entropy: F64 = 0.0
+	b = 0
+	for b < 256 {
+		let c = counts[b]
+		if c > 0u32 {
+			let p = c as F64 * invN
+			entropy -= p * math.Log2(p)
+		}
+		b += 1
+	}
+	entropy >= AUTO_STORE_MIN_ENTROPY
+}
+
+/// Returns `true` if `path` / `data` is already incompressible and should take the
+/// Auto-Store fast-path instead of spending CPU on LZ77/entropy compression.
+pub fun ShouldAutoStore(path: String, data: Slice[U8]) -> Bool {
+	if data.Len() == 0 {
+		return false
+	}
+	if IsIncompressibleExtension(path) {
+		return true
+	}
+	if data.Len() >= 1_024 && IsHighEntropySample(data) {
+		return true
+	}
+	false
+}
+
+/// Encodes `data` as a 100% RFC 8878 compliant Zstandard frame composed purely of
+/// uncompressed `Raw_Block`s (`O(N)` copy, zero LZ77/FSE/Huffman overhead).
+fun EncodeZstdRawFrame(data: Slice[U8]) -> List[U8] {
+	let n = data.Len()
+	let blockCount = if n == 0 {
+		1
+	} else {
+		(n + ZSTD_MAX_RAW_BLOCK - 1) / ZSTD_MAX_RAW_BLOCK
+	}
+	let out = List[U8].WithCapacity(n + 16 + blockCount * 3)
+	// Zstandard Frame Magic Number: 0xFD2FB528 little-endian.
+	out.Push(0x28u8)
+	out.Push(0xB5u8)
+	out.Push(0x2Fu8)
+	out.Push(0xFDu8)
+	if n == 0 {
+		// Single_Segment_Flag = 1, FCS_Field_Size = 0 (1-byte FCS = 0), empty Raw_Block (Last=1).
+		out.Push(0x20u8)
+		out.Push(0x00u8)
+		out.Push(0x01u8)
+		out.Push(0x00u8)
+		out.Push(0x00u8)
+		return out
+	}
+	// Single_Segment_Flag = 0, FCS_Field_Size = 2 (4-byte FCS), Window_Descriptor = 0x38 (128 KiB).
+	out.Push(0x80u8)
+	out.Push(0x38u8)
+	bytes.AppendU32Le(out, n as U32)
+	var pos: I64 = 0
+	for pos < n {
+		let rem = n - pos
+		let blen = if rem > ZSTD_MAX_RAW_BLOCK {
+			ZSTD_MAX_RAW_BLOCK
+		} else {
+			rem
+		}
+		let lastBit = if pos + blen == n { 1 } else { 0 }
+		let hdr = (blen << 3) | lastBit
+		out.Push((hdr & 0xFF) as U8)
+		out.Push(((hdr >> 8) & 0xFF) as U8)
+		out.Push(((hdr >> 16) & 0xFF) as U8)
+		out.AppendSlice(data[pos..pos + blen])
+		pos += blen
+	}
+	out
+}
+
+/// Emits a 100% wire-compatible uncompressed/stored payload for `codec`, skipping
+/// expensive compression while remaining fully decodable by existing `ACRN v1` readers.
+pub fun CompressBytesFastStore(codec: acore.Codec, data: Slice[U8]) -> List[U8] ! acore.AcornError {
+	match codec {
+		.Store => {
+			let out = List[U8].WithCapacity(data.Len())
+			if data.Len() > 0 {
+				out.AppendSlice(data)
+			}
+			.Ok(out)
+		}
+		.Zstd => .Ok(EncodeZstdRawFrame(data))
+		.Lz4 => .Ok(lz4.CompressSlice(data))
+		.Brotli => {
+			let opts = brotli.CompressOptions{ quality: 0; lgwin: 22 }
+			match brotli.CompressWithOptions(data, opts) {
+				.Ok(out) => .Ok(out)
+				.Err(e) => .Err(acore.AcornError.New(.CorruptArchive, "brotli fast-store failed: " + e.ToString()))
+			}
+		}
+		.Gzip => .Ok(gzip.CompressSliceLevel(data, 0))
+	}
+}

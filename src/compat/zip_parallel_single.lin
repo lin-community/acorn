@@ -1,0 +1,28 @@
+//! Single-thread `.zip` entry decoder fallback (`@file:When(!BuildTarget.HAS_THREADS)`).
+
+@file:When(!BuildTarget.HAS_THREADS)
+
+import acorn.core as acore
+import zip
+
+/// Decodes regular `.zip` file entries sequentially on single-threaded targets (`wasm32-wasi`).
+fun DecodeZipFileEntriesImpl(
+	arch: zip.Archive,
+	entries: List[zip.Entry],
+	zLimits: zip.SecurityLimits,
+	threads: I64,
+) -> List[List[U8]] ! acore.AcornError {
+	_ = threads
+	let total = entries.Len()
+	let out: List[List[U8]] = List[List[U8]].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		let payload = match arch.ReadEntrySecure(entries[i], zLimits) {
+			.Ok(b) => b
+			.Err(err) => return .Err(MapZipError(err))
+		}
+		out.Push(payload)
+		i += 1
+	}
+	.Ok(out)
+}

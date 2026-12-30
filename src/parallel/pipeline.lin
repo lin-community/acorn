@@ -47,6 +47,7 @@ fun EffectiveThreadsImpl(requested: I64, taskCount: I64) -> I64 {
 /// Encodes all chunks in parallel across worker fibers, preserving exact chunk index ordering.
 fun ProcessEncodeChunksImpl(
 	rawChunks: List[List[U8]],
+	skipCompress: List[Bool],
 	codec: acore.Codec,
 	level: I64,
 	archiveFlags: U32,
@@ -58,12 +59,24 @@ fun ProcessEncodeChunksImpl(
 	if total == 0 {
 		return .Ok([])
 	}
+	let hasSkip = skipCompress.Len() == total
 	let workers = EffectiveThreadsImpl(threads, total)
 	if workers <= 1 {
 		let out = List[EncodedChunk].WithCapacity(total)
 		var i: I64 = 0
 		for i < total {
-			let enc = try EncodeSingleChunk(i, total, rawChunks[i].AsSlice(), codec, level, archiveFlags, magic, cipher)
+			let skip = if hasSkip { skipCompress[i] } else { false }
+			let enc = try EncodeSingleChunkWithAutoStore(
+				i,
+				total,
+				rawChunks[i].AsSlice(),
+				skip,
+				codec,
+				level,
+				archiveFlags,
+				magic,
+				cipher,
+			)
 			out.Push(enc)
 			i += 1
 		}
@@ -89,10 +102,12 @@ fun ProcessEncodeChunksImpl(
 				if idx >= total {
 					break
 				}
-				match EncodeSingleChunk(
+				let skip = if hasSkip { skipCompress[idx] } else { false }
+				match EncodeSingleChunkWithAutoStore(
 					idx,
 					total,
 					rawChunks[idx].AsSlice(),
+					skip,
 					codec,
 					level,
 					archiveFlags,

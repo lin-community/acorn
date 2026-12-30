@@ -194,7 +194,7 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 	let unauth = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/api/status"; host: host })
 	t.Equal(unauth.status, 403)
 
-	// 2. Authorized status returns version 0.2.0
+	// 2. Authorized status returns version 0.2.1
 	let st = HandleGuiRequest(ctx, GuiHttpRequest{
 		method: "GET"
 		path: "/api/status"
@@ -203,7 +203,7 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 		token: .Some(tok)
 	})
 	t.Equal(st.status, 200)
-	t.Assert(st.body.Contains(#""version":"0.2.0""#))
+	t.Assert(st.body.Contains(#""version":"0.2.1""#))
 
 	// 3. FS browser lists temp root and sees docs dir
 	let fsBody: Map[String, json.Value] = [:]
