@@ -2,7 +2,7 @@
 
 [English README](README.md) · [官方网站](https://lin-community.github.io/acorn/) · [`llms.txt`](llms.txt)
 
-**100% 纯 Lin（0 FFI）现代 7z 级归档引擎、标准库与 CLI** —— **Lin 森林宇宙**第 4 座旗舰（`Lin` → `grove` → `arbor` → `acorn`），基于 `Lin >= 0.22.0-rc.1` 构建。
+**100% 纯 Lin（0 FFI）现代 7z 级归档引擎、标准库与 CLI** —— **Lin 森林宇宙**第 4 座旗舰（`Lin` → `grove` → `arbor` → `acorn`），基于 `Lin >= 0.22.0-rc.2` 构建。
 
 ## 架构理念：吸收与拒绝
 
@@ -34,21 +34,27 @@ acorn t --password-env ACORN_PW vault.acorn
 acorn r damaged.acorn -o healed.acorn
 acorn x --password-env ACORN_PW --max-bytes 256MiB -o restored/ vault.acorn
 
-# 启动 100% 纯 Lin 零 FFI 桌面图形界面（自动以独立窗口打开，严格绑定 127.0.0.1）
+# Bandizip 级智能防套娃解压与防覆写快速打包
+acorn quick-pack --format acorn --solid --recovery 5 src/
+acorn x --smart release.acorn
+
+# 启动 100% 纯 Lin 零 FFI 桌面图形界面（macOS Native Crisp 默认主题，严格绑定 127.0.0.1）
 acorn gui                         # 或别名 acorn ui
 acorn gui vault.acorn             # 启动并直接预览指定归档（支持 -mhe 密码解锁）
+acorn gui --pack --vault src/     # 直达「加密保险箱」预设创建窗口
+acorn gui --test vault.acorn      # 直达 BLAKE3 校验与 Reed-Solomon 分块健康热力图
 acorn gui --port 41234 --no-open  # 指定回环端口且仅打印带令牌 URL，不自动弹窗
 ```
 
-### 纯 Lin 桌面图形界面（`acorn gui` / `acorn ui`）
+### 纯 Lin 桌面图形界面（`acorn gui` / `acorn ui` — v0.2.0）
 
-单二进制内置 **森林橡果极简风（Forest Acorn）** 离线桌面工作台，零外部 CDN、零 C FFI、零 `unsafe`：
+单二进制内置 **macOS Native Crisp** 离线桌面工作台（另支持 `macOS Dark` 与 `Acorn Forest` 主题），零外部 CDN、零 C FFI、零 `unsafe`：
 - **默认拒止本地安全**：严格绑定 `127.0.0.1`，每次启动生成 256-bit CSPRNG 一次性会话令牌（通过 `#token=<hex>` 传入后立即 `history.replaceState` 擦除，请求统一校验 `Host` / `Origin` / 恒定时间 `X-Acorn-Token` 与 `<= 1 MiB` 请求体上限，绝不回显密码）。
-- **全功能可视化操作**：中英文与浅色/深色主题切换、内置文件/目录选择器（支持多选打包、单选打开、目录解压及 Windows 盘符快捷跳转）、归档详情与 BLAKE3 根哈希面板、`-mhe` 隐藏文件名解锁、压缩/安全解压/校验/Reed-Solomon 一键自愈修复与安全退出。
+- **Finder + Bandizip 级体验**：左侧文件夹树 + 面包屑导航 + 复选框多选「解压选中」、右侧秒级单块**快速预览抽屉**（`Space` 触发，`<= 512 KiB`，支持 UTF-8 代码/文本与 PNG/JPEG/WEBP/GIF 安全位图，严禁 SVG 脚本注入）、4 套新建压缩预设卡片、**智能解压**防套娃策略提示、**Reed-Solomon 分块健康热力图**（绿/红/蓝自愈可视化）、内置系统右键菜单安装/卸载面板与快捷键（`⌘/Ctrl+O/N/E`、`Space`、`Esc`）。
 
 ## 一键安装与桌面右键菜单（零 Root / 零管理员提权）
 
-支持 **Windows（`HKCU\Software\Classes`，零 UAC）**、**macOS（访达快速操作 `~/Library/Services/*.workflow`）** 与 **Linux / 国产信创桌面（统信 UOS / Deepin `dde-file-manager`、银河麒麟 Kylin `peony`、KDE Plasma `dolphin`、GNOME `nautilus` 与 XDG MIME）**，全部纯用户态注册且 100% 可逆卸载：
+支持 **Windows（`HKCU\Software\Classes`，零 UAC，内嵌纯 Lin 生成 `acorn.ico`，双击 `.acorn` 打开 GUI 预览，支持智能/级联/平铺菜单风格与中英文）**、**macOS（访达快速操作 `~/Library/Services/*.workflow`）** 与 **Linux / 国产信创桌面（统信 UOS / Deepin `dde-file-manager`、银河麒麟 Kylin `peony`、KDE Plasma `dolphin`、GNOME `nautilus` 与 XDG MIME + `acorn.svg` 图标）**，全部纯用户态注册且 100% 可逆卸载：
 
 ```bash
 # macOS / Linux / 统信 UOS / 银河麒麟 Kylin（免 sudo）
@@ -56,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/lin-community/acorn/main/scripts/in
 
 # 或直接通过 acorn CLI 预览、安装与干净卸载右键菜单
 acorn desktop install --dry-run
-acorn desktop install --target auto      # windows | macos | uos | kylin | kde | gnome | xdg
+acorn desktop install --target auto --lang auto --menu-style smart
 acorn desktop uninstall --target auto
 ```
 
@@ -71,7 +77,7 @@ irm https://raw.githubusercontent.com/lin-community/acorn/main/scripts/install.p
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.1.1" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.2.0" }
 ```
 
 ```lin

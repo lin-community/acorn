@@ -1,0 +1,410 @@
+//! Modals: New Archive 4-preset modal, Smart Extract & Extract Selected modal,
+//! RS Block Health Heatmap modal, Desktop Menu Settings modal, FS browser, and Password modal.
+
+fun GuiJsModalsBundle() -> String {
+	#"""
+	  function openPasswordModal(errMsg) {
+	    $("pwInput").value = "";
+	    const box = $("pwError");
+	    if (errMsg) { box.textContent = errMsg; box.className = "result-box err"; }
+	    else { box.className = "result-box hidden"; }
+	    openModal("pwModal");
+	    setTimeout(() => $("pwInput").focus(), 30);
+	  }
+
+	  async function openFsBrowser(mode, startPath, onConfirm) {
+	    state.fsMode = mode;
+	    state.fsSelected = new Set();
+	    state.fsCallback = onConfirm;
+	    $("fsModalTitle").textContent = mode === "pack" ? t("fs.packTitle") : (mode === "dir" ? t("fs.dirTitle") : t("fs.openTitle"));
+	    $("fsFilterInput").value = "";
+	    openModal("fsModal");
+	    await loadFsDir(startPath || state.fsPath || state.cwd || state.home);
+	  }
+
+	  async function loadFsDir(dirPath) {
+	    try {
+	      const data = await api("/api/fs/list", "POST", { path: dirPath || "" });
+	      state.fsPath = data.path;
+	      state.fsParent = data.parent || data.path;
+	      state.fsEntries = data.entries || [];
+	      $("fsPathInput").value = state.fsPath;
+	      const jumps = $("fsJumps");
+	      jumps.textContent = "";
+	      for (const j of (data.quickJumps || [])) {
+	        const b = document.createElement("button");
+	        b.type = "button";
+	        b.className = "mini-btn";
+	        b.textContent = j.label;
+	        b.addEventListener("click", () => loadFsDir(j.path));
+	        jumps.appendChild(b);
+	      }
+	      renderFsList();
+	    } catch (err) { showToast(err.message); }
+	  }
+
+	  function renderFsList() {
+	    const q = ($("fsFilterInput").value || "").trim().toLowerCase();
+	    const list = $("fsList");
+	    list.textContent = "";
+	    for (const item of state.fsEntries) {
+	      if (state.fsMode === "dir" && !item.isDir) continue;
+	      if (q && !item.name.toLowerCase().includes(q)) continue;
+	      const row = document.createElement("div");
+	      row.className = "fs-row" + (state.fsSelected.has(item.path) ? " selected" : "");
+	      if (state.fsMode === "pack") {
+	        const cb = document.createElement("input");
+	        cb.type = "checkbox";
+	        cb.checked = state.fsSelected.has(item.path);
+	        cb.addEventListener("click", (ev) => {
+	          ev.stopPropagation();
+	          if (cb.checked) state.fsSelected.add(item.path);
+	          else state.fsSelected.delete(item.path);
+	          row.classList.toggle("selected", cb.checked);
+	          updateFsHint();
+	        });
+	        row.appendChild(cb);
+	      }
+	      const nm = document.createElement("span");
+	      nm.className = "fs-name";
+	      nm.textContent = (item.isDir ? "📁 " : (item.isArchive ? "🌰 " : "📄 ")) + item.name;
+	      const sz = document.createElement("span");
+	      sz.className = "fs-size";
+	      sz.textContent = item.isDir ? "DIR" : fmtBytes(item.size);
+	      row.append(nm, sz);
+	      row.addEventListener("click", () => {
+	        if (state.fsMode === "open") {
+	          if (item.isDir) { loadFsDir(item.path); return; }
+	          state.fsSelected.clear(); state.fsSelected.add(item.path); renderFsList();
+	        } else if (state.fsMode === "dir") {
+	          loadFsDir(item.path);
+	        } else {
+	          if (item.isDir) { loadFsDir(item.path); return; }
+	          if (state.fsSelected.has(item.path)) state.fsSelected.delete(item.path);
+	          else state.fsSelected.add(item.path);
+	          renderFsList();
+	        }
+	      });
+	      row.addEventListener("dblclick", () => {
+	        if (item.isDir) loadFsDir(item.path);
+	        else if (state.fsMode === "open") {
+	          state.fsSelected.clear(); state.fsSelected.add(item.path); confirmFsSelection();
+	        }
+	      });
+	      list.appendChild(row);
+	    }
+	    updateFsHint();
+	  }
+
+	  function updateFsHint() {
+	    $("fsSelHint").textContent = state.fsMode === "dir"
+	      ? state.fsPath
+	      : (state.fsSelected.size > 0 ? (state.fsSelected.size + " selected") : state.fsPath);
+	  }
+
+	  function confirmFsSelection() {
+	    const cb = state.fsCallback;
+	    closeModal("fsModal");
+	    if (!cb) return;
+	    cb(state.fsMode === "dir" ? [state.fsPath] : Array.from(state.fsSelected));
+	  }
+
+	  function renderPackInputs() {
+	    const box = $("packInputsList");
+	    box.textContent = "";
+	    for (const p of state.packInputs) {
+	      const chip = document.createElement("span");
+	      chip.className = "path-chip";
+	      const sp = document.createElement("span");
+	      sp.textContent = p;
+	      const rm = document.createElement("button");
+	      rm.type = "button";
+	      rm.textContent = "×";
+	      rm.addEventListener("click", () => {
+	        state.packInputs = state.packInputs.filter((x) => x !== p);
+	        renderPackInputs();
+	      });
+	      chip.append(sp, rm);
+	      box.appendChild(chip);
+	    }
+	  }
+
+	  function syncPackOutputExt() {
+	    const fmt = $("packFormat").value;
+	    const cur = $("packOutput").value.trim();
+	    if (!cur) {
+	      const base = state.packInputs.length > 0 ? parentDirOf(state.packInputs[0]) : (state.cwd || state.home);
+	      $("packOutput").value = joinPath(base || state.cwd, "archive." + fmt);
+	      return;
+	    }
+	    const stripped = cur.replace(/\.(acorn|zip|tar\.zst|tar\.gz|tar\.lz4|tar\.br|tar|tgz)$/i, "");
+	    $("packOutput").value = stripped + "." + fmt;
+	  }
+
+	  function applyPackPreset(preset) {
+	    document.querySelectorAll("#packPresets .preset-card").forEach((c) => {
+	      c.classList.toggle("active", c.dataset.preset === preset);
+	    });
+	    if (preset === "zip") {
+	      $("packFormat").value = "zip"; $("packCodec").value = "zstd"; $("packLevel").value = "3";
+	      $("packSolid").checked = false; $("packRecovery").value = "0"; $("packHideNames").checked = false;
+	    } else if (preset === "vault") {
+	      $("packFormat").value = "acorn"; $("packCodec").value = "zstd"; $("packLevel").value = "5";
+	      $("packSolid").checked = true; $("packRecovery").value = "10"; $("packHideNames").checked = true;
+	      setTimeout(() => $("packPassword").focus(), 40);
+	    } else if (preset === "tarzst") {
+	      $("packFormat").value = "tar.zst"; $("packCodec").value = "zstd"; $("packLevel").value = "3";
+	      $("packSolid").checked = false; $("packRecovery").value = "0"; $("packHideNames").checked = false;
+	    } else {
+	      $("packFormat").value = "acorn"; $("packCodec").value = "zstd"; $("packLevel").value = "3";
+	      $("packSolid").checked = true; $("packRecovery").value = "5"; $("packHideNames").checked = false;
+	    }
+	    $("packLevelVal").textContent = $("packLevel").value;
+	    $("packRecVal").textContent = $("packRecovery").value;
+	    syncPackOutputExt();
+	  }
+
+	  function openPackModal(preset) {
+	    $("packResult").className = "result-box hidden";
+	    applyPackPreset(preset || "acorn");
+	    renderPackInputs();
+	    openModal("packModal");
+	  }
+
+	  async function runPack() {
+	    const output = $("packOutput").value.trim();
+	    if (state.packInputs.length === 0) { showToast(t("msg.noInputs")); return; }
+	    if (!output) { showToast(t("msg.noOutput")); return; }
+	    const box = $("packResult");
+	    box.textContent = t("msg.working"); box.className = "result-box"; setStatus(t("msg.working"));
+	    try {
+	      const pw = $("packPassword").value;
+	      const data = await api("/api/archive/pack", "POST", {
+	        output, inputs: state.packInputs, format: $("packFormat").value,
+	        codec: $("packCodec").value, level: Number($("packLevel").value),
+	        solid: $("packSolid").checked, recoveryPercent: Number($("packRecovery").value),
+	        password: pw, hideNames: $("packHideNames").checked && pw.length > 0, kdf: $("packKdf").value
+	      });
+	      box.className = "result-box ok";
+	      box.textContent = t("msg.packed") + ": " + data.output + "\n" +
+	        data.format + " / " + data.codec + " · " + data.entries + " entries · " +
+	        fmtBytes(data.uncompressedBytes) + " -> " + fmtBytes(data.archiveBytes);
+	      showToast(t("msg.packed"));
+	      await loadArchive(data.output, pw);
+	    } catch (err) {
+	      box.className = "result-box err"; box.textContent = err.message; setStatus(err.message);
+	    }
+	  }
+
+	  function openExtractModal(selectedOnly) {
+	    state.extractSelectedOnly = Boolean(selectedOnly);
+	    $("extResult").className = "result-box hidden";
+	    $("extModalTitle").textContent = selectedOnly ? t("ext.selTitle") : t("ext.title");
+	    $("extMode").disabled = selectedOnly;
+	    $("extMode").value = selectedOnly ? "direct" : "smart";
+	    const base = parentDirOf(state.archivePath) || state.cwd;
+	    $("extDest").value = selectedOnly ? joinPath(base, "selected") : base;
+	    $("extPassword").value = state.archivePassword;
+	    const hint = $("extSmartHint");
+	    if (selectedOnly) {
+	      hint.textContent = state.selectedEntries.size + " items selected";
+	    } else if (state.smartPlan) {
+	      hint.textContent = (state.smartPlan.mode === "direct_single_root" ? t("smart.single") : t("smart.multi")) +
+	        " (" + state.smartPlan.targetDir + ")";
+	    } else {
+	      hint.textContent = t("ext.guard");
+	    }
+	    openModal("extractModal");
+	  }
+
+	  async function runExtract() {
+	    const dest = $("extDest").value.trim();
+	    const box = $("extResult");
+	    box.textContent = t("msg.working"); box.className = "result-box";
+	    try {
+	      const common = {
+	        path: state.archivePath, dest, password: $("extPassword").value,
+	        overwrite: $("extOverwrite").checked,
+	        maxBytes: Math.max(1, Number($("extMaxMiB").value || 1024)) * 1048576,
+	        maxFiles: Math.max(1, Number($("extMaxFiles").value || 100000)),
+	        maxRatio: Math.max(1, Number($("extMaxRatio").value || 100))
+	      };
+	      const data = state.extractSelectedOnly
+	        ? await api("/api/archive/extract-selected", "POST", Object.assign(common, { selectedPaths: Array.from(state.selectedEntries) }))
+	        : await api("/api/archive/extract", "POST", Object.assign(common, { mode: $("extMode").value }));
+	      box.className = "result-box ok";
+	      box.textContent = t("msg.extracted") + ": " + data.extractedFiles + " files -> " + data.dest;
+	      showToast(t("msg.extracted"));
+	    } catch (err) {
+	      box.className = "result-box err"; box.textContent = err.message;
+	    }
+	  }
+
+	  function renderRsHeatmap(rb) {
+	    const box = $("rsHeatmapBox");
+	    const grid = $("rsHeatmapGrid");
+	    grid.textContent = "";
+	    if (!rb || !rb.present || !Array.isArray(rb.states) || rb.states.length === 0) {
+	      box.classList.add("hidden");
+	      return;
+	    }
+	    box.classList.remove("hidden");
+	    rb.states.forEach((st, idx) => {
+	      const cell = document.createElement("span");
+	      const isParity = idx >= (rb.dataBlocks || 0);
+	      const cls = st === 1 ? "corrupt" : (st === 2 ? "healed" : "healthy");
+	      cell.className = "rs-cell " + cls + (isParity ? " parity" : "");
+	      cell.title = (isParity ? ("Parity #" + (idx - rb.dataBlocks)) : ("Data #" + idx)) + ": " + cls;
+	      grid.appendChild(cell);
+	    });
+	  }
+
+	  async function openHealthModal(mode) {
+	    state.healthMode = mode;
+	    $("healthTitle").textContent = mode === "test" ? t("test.title") : t("repair.title");
+	    $("repairOutField").classList.toggle("hidden", mode === "test");
+	    $("healthActionBtn").textContent = t("rep.run");
+	    $("healthActionBtn").classList.toggle("hidden", mode === "test");
+	    $("rsHeatmapBox").classList.add("hidden");
+	    const box = $("healthResult");
+	    box.className = "result-box"; box.textContent = t("msg.working");
+	    openModal("healthModal");
+	    try {
+	      const data = await api("/api/archive/test", "POST", { path: state.archivePath, password: state.archivePassword });
+	      renderRsHeatmap(data.recoveryBlocks);
+	      const r = data.report;
+	      box.className = "result-box " + (r.valid ? "ok" : "err");
+	      box.textContent = (r.valid ? t("msg.healthy") : t("msg.corrupt")) + "\n" +
+	        "format=" + r.format + ", entries=" + r.entriesChecked + ", chunks=" + r.chunksVerified +
+	        ", size=" + fmtBytes(r.totalUncompressed) + "\n" +
+	        "rootHashVerified=" + r.rootHashVerified + ", recoveryPresent=" + r.recoveryPresent + "\n" +
+	        "corruptedData=" + r.corruptedDataBlocks + ", corruptedParity=" + r.corruptedParityBlocks +
+	        ", repairable=" + r.repairable + (r.detail ? ("\n" + r.detail) : "");
+	      if (!r.valid && r.repairable) $("healthActionBtn").classList.remove("hidden");
+	    } catch (err) {
+	      box.className = "result-box err"; box.textContent = err.message;
+	    }
+	  }
+
+	  async function runRepair() {
+	    const box = $("healthResult");
+	    box.className = "result-box"; box.textContent = t("msg.working");
+	    try {
+	      const data = await api("/api/archive/repair", "POST", {
+	        path: state.archivePath, output: $("repairOutput").value.trim()
+	      });
+	      renderRsHeatmap(data.recoveryBlocks);
+	      const r = data.report;
+	      box.className = "result-box ok";
+	      box.textContent = t("msg.repaired") + " -> " + data.output + "\n" +
+	        "alreadyHealthy=" + r.alreadyHealthy + ", healedBlocks=" + r.healedBlocks + "/" + r.totalBlocks +
+	        " (data=" + r.corruptedDataBlocks + ", parity=" + r.corruptedParityBlocks + ")\nBLAKE3=" + r.rootBlake3Hex;
+	      showToast(t("msg.repaired"));
+	      await loadArchive(data.output, state.archivePassword);
+	    } catch (err) {
+	      box.className = "result-box err"; box.textContent = err.message;
+	    }
+	  }
+
+	  async function runDesktopMenuAction(endpoint, dryRun) {
+	    const box = $("deskResult");
+	    box.className = "result-box"; box.textContent = t("msg.working");
+	    try {
+	      const data = await api(endpoint, "POST", {
+	        target: $("deskTarget").value, lang: $("deskLang").value,
+	        menuStyle: $("deskStyle").value, dryRun: Boolean(dryRun)
+	      });
+	      box.className = "result-box ok";
+	      box.textContent = (data.dryRun ? "[dry-run] " : "") + data.action + " (" + data.target + ", " +
+	        data.menuStyle + ", " + data.lang + ")\n" + (data.paths || []).join("\n");
+	      showToast(t("msg.deskOk"));
+	    } catch (err) {
+	      box.className = "result-box err"; box.textContent = err.message;
+	    }
+	  }
+
+	  async function runQuit() {
+	    try { await api("/api/shutdown", "POST", {}); } catch {}
+	    $("quitOverlay").classList.remove("hidden");
+	    try { window.close(); } catch {}
+	  }
+
+	  // Bind UI controls
+	  document.querySelectorAll("[data-close]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.close)));
+	  $("themeSelect").addEventListener("change", () => applyTheme($("themeSelect").value));
+	  $("setTheme").addEventListener("change", () => applyTheme($("setTheme").value));
+	  $("btnLang").addEventListener("click", () => applyLang(state.lang === "zh" ? "en" : "zh"));
+	  $("setLang").addEventListener("change", () => applyLang($("setLang").value));
+	  $("btnOpen").addEventListener("click", () => openFsBrowser("open", state.cwd, (sel) => { if (sel[0]) loadArchive(sel[0], ""); }));
+	  $("welcomeOpen").addEventListener("click", () => $("btnOpen").click());
+	  $("btnPack").addEventListener("click", () => openPackModal("acorn"));
+	  $("welcomePack").addEventListener("click", () => openPackModal("acorn"));
+	  $("btnExtract").addEventListener("click", () => openExtractModal(false));
+	  $("btnExtractSel").addEventListener("click", () => openExtractModal(true));
+	  $("btnPreview").addEventListener("click", () => openQuickPreview(state.focusedPath));
+	  $("btnClosePreview").addEventListener("click", () => $("previewDrawer").classList.add("hidden"));
+	  $("btnTest").addEventListener("click", () => openHealthModal("test"));
+	  $("btnRepair").addEventListener("click", () => openHealthModal("repair"));
+	  $("btnSettings").addEventListener("click", () => { $("deskResult").className = "result-box hidden"; openModal("settingsModal"); });
+	  $("welcomeSettings").addEventListener("click", () => $("btnSettings").click());
+	  $("btnQuit").addEventListener("click", runQuit);
+	  $("btnUnlock").addEventListener("click", () => openPasswordModal());
+	  $("btnUnlockBanner").addEventListener("click", () => openPasswordModal());
+	  $("btnCopyHash").addEventListener("click", () => {
+	    const h = $("metaHash").textContent || "";
+	    if (h && navigator.clipboard) navigator.clipboard.writeText(h).catch(() => {});
+	    showToast(t("msg.copied"));
+	  });
+	  $("chkAll").addEventListener("change", () => {
+	    const rows = visibleRowsForCurrentFolder();
+	    if ($("chkAll").checked) rows.forEach((r) => state.selectedEntries.add(r.path));
+	    else rows.forEach((r) => state.selectedEntries.delete(r.path));
+	    renderEntriesTable();
+	  });
+	  $("entrySearch").addEventListener("input", renderEntriesTable);
+	  document.querySelectorAll("[data-sort]").forEach((btn) => {
+	    btn.addEventListener("click", () => {
+	      const k = btn.dataset.sort;
+	      if (state.sortKey === k) state.sortAsc = !state.sortAsc;
+	      else { state.sortKey = k; state.sortAsc = true; }
+	      document.querySelectorAll("[data-sort]").forEach((b) => b.classList.toggle("active", b === btn));
+	      renderEntriesTable();
+	    });
+	  });
+	  document.querySelectorAll("#packPresets .preset-card").forEach((c) => {
+	    c.addEventListener("click", () => applyPackPreset(c.dataset.preset));
+	  });
+	  $("fsUpBtn").addEventListener("click", () => loadFsDir(state.fsParent));
+	  $("fsGoBtn").addEventListener("click", () => loadFsDir($("fsPathInput").value.trim()));
+	  $("fsPathInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") loadFsDir($("fsPathInput").value.trim()); });
+	  $("fsFilterInput").addEventListener("input", renderFsList);
+	  $("fsConfirmBtn").addEventListener("click", confirmFsSelection);
+	  $("packPickInputs").addEventListener("click", () => {
+	    openFsBrowser("pack", state.cwd, (sel) => {
+	      for (const p of sel) { if (!state.packInputs.includes(p)) state.packInputs.push(p); }
+	      renderPackInputs();
+	    });
+	  });
+	  $("packPickDir").addEventListener("click", () => {
+	    openFsBrowser("dir", state.cwd, (sel) => {
+	      if (sel[0]) $("packOutput").value = joinPath(sel[0], "archive." + $("packFormat").value);
+	    });
+	  });
+	  $("packFormat").addEventListener("change", syncPackOutputExt);
+	  $("packLevel").addEventListener("input", () => { $("packLevelVal").textContent = $("packLevel").value; });
+	  $("packRecovery").addEventListener("input", () => { $("packRecVal").textContent = $("packRecovery").value; });
+	  $("packSubmitBtn").addEventListener("click", runPack);
+	  $("extPickDest").addEventListener("click", () => openFsBrowser("dir", state.cwd, (sel) => { if (sel[0]) $("extDest").value = sel[0]; }));
+	  $("extSubmitBtn").addEventListener("click", runExtract);
+	  $("healthActionBtn").addEventListener("click", runRepair);
+	  $("btnDeskInstall").addEventListener("click", () => runDesktopMenuAction("/api/desktop/install", false));
+	  $("btnDeskDryRun").addEventListener("click", () => runDesktopMenuAction("/api/desktop/install", true));
+	  $("btnDeskUninstall").addEventListener("click", () => runDesktopMenuAction("/api/desktop/uninstall", false));
+	  $("pwSubmitBtn").addEventListener("click", () => {
+	    const pw = $("pwInput").value;
+	    closeModal("pwModal");
+	    loadArchive(state.archivePath, pw);
+	  });
+	  $("pwInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") $("pwSubmitBtn").click(); });
+	"""#
+}

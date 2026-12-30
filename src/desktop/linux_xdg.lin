@@ -1,0 +1,315 @@
+//! Linux & Xinchuang desktop integration generators (UOS, Kylin, KDE Plasma, GNOME, XDG).
+//!
+//! Installs custom `acorn.svg` icon, XDG MIME definition, and Bandizip-grade Smart Extract,
+//! Quick-Pack (`.acorn` / `.zip`), GUI preview, and BLAKE3/RS verify & repair actions.
+
+fun QuoteDesktopExec(binPath: String) -> String {
+	if binPath.Contains(" ") {
+		return "\"" + binPath + "\""
+	}
+	binPath
+}
+
+fun BuildXdgMimeXml() -> String {
+	#"<?xml version="1.0" encoding="UTF-8"?>\#n"# +
+		#"<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">\#n"# +
+		#"  <mime-type type="application/x-acorn">\#n"# +
+		"    <comment>Acorn Self-Healing Archive</comment>\n" +
+		#"    <comment xml:lang="zh_CN">Acorn 橡果自愈归档文件</comment>\#n"# +
+		#"    <magic priority="80">\#n"# +
+		#"      <match type="string" offset="0" value="ACRN\x01\x00"/>\#n"# + "    </magic>\n" +
+		#"    <glob pattern="*.acorn"/>\#n"# + "  </mime-type>\n" + "</mime-info>\n"
+}
+
+fun BuildXdgAppDesktop(binPath: String, iconPath: String) -> String {
+	let execBin = QuoteDesktopExec(binPath)
+	"""
+		[Desktop Entry]
+		Type=Application
+		Version=1.0
+		Name=Acorn Archiver
+
+		""" + "Name[zh_CN]=Acorn 橡果归档\nComment=Pure-Lin 7z-class self-healing archiver\n" + "Comment[zh_CN]=纯 Lin 现代 7z 级自愈归档引擎\nExec=" + execBin + " gui %f\n" + "Icon=" + iconPath + "\nTerminal=false\nCategories=Utility;Archiving;Compression;\n" + "MimeType=application/x-acorn;application/zip;application/x-tar;application/gzip;application/zstd;\n" + "Actions=smartExtract;packAcorn;packZip;repair;\n\n" + """
+		[Desktop Action smartExtract]
+		Name=Smart Extract (Acorn)
+		Name[zh_CN]=智能解压 (Acorn)
+
+		""" + "Exec=" + execBin + " x --smart %f\n\n" + """
+		[Desktop Action packAcorn]
+		Name=Compress to .acorn (Self-Heal)
+		Name[zh_CN]=压缩为 .acorn (自愈)
+
+		""" + "Exec=" + execBin + " quick-pack --format acorn --solid --recovery 5 %F\n\n" + """
+		[Desktop Action packZip]
+		Name=Compress to .zip
+		Name[zh_CN]=压缩为 .zip
+
+		""" + "Exec=" + execBin + " quick-pack --format zip %F\n\n" + """
+		[Desktop Action repair]
+		Name=Test & Repair Archive (Acorn)
+		Name[zh_CN]=使用 Acorn 校验与自愈修复
+
+		""" + "Exec=" + execBin + " gui --repair %f\n"
+}
+
+fun BuildKdeServiceMenu(binPath: String, iconPath: String) -> String {
+	let execBin = QuoteDesktopExec(binPath)
+	"""
+		[Desktop Entry]
+		Type=Service
+		X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+		MimeType=all/all;
+
+		""" + """
+		X-KDE-Submenu=Acorn
+		X-KDE-Submenu[zh_CN]=Acorn 橡果归档
+		Icon=
+		""" + iconPath + "\n" + """
+		Actions=openGui;smartExtract;extractFolder;packAcorn;packZip;packDialog;testArchive;repairArchive;
+
+
+		""" + """
+		[Desktop Action openGui]
+		Name=Open Preview with Acorn
+		Name[zh_CN]=用 Acorn 打开预览
+		Icon=
+		""" + iconPath + "\nExec=" + execBin + " gui %f\n\n" + """
+		[Desktop Action smartExtract]
+		Name=Smart Extract (Acorn)
+		Name[zh_CN]=智能解压 (Acorn)
+		Icon=archive-extract
+		Exec=
+		""" + execBin + " x --smart %f\n\n" + """
+		[Desktop Action extractFolder]
+		Name=Extract to Subfolder
+		Name[zh_CN]=解压到同名文件夹
+		Icon=archive-extract
+		Exec=
+		""" + execBin + " x --into-folder %f\n\n" + """
+		[Desktop Action packAcorn]
+		Name=Compress to .acorn (Self-Heal)
+		Name[zh_CN]=压缩为 .acorn (自愈)
+		Icon=archive-insert
+		Exec=
+		""" + execBin + " quick-pack --format acorn --solid --recovery 5 %F\n\n" + """
+		[Desktop Action packZip]
+		Name=Compress to .zip
+		Name[zh_CN]=压缩为 .zip
+		Icon=archive-insert
+		Exec=
+		""" + execBin + " quick-pack --format zip %F\n\n" + """
+		[Desktop Action packDialog]
+		Name=Add to Archive (Acorn)...
+		Name[zh_CN]=添加到压缩文件 (Acorn)...
+		Icon=
+		""" + iconPath + "\nExec=" + execBin + " gui --pack %F\n\n" + """
+		[Desktop Action testArchive]
+		Name=Verify Integrity (BLAKE3)
+		Name[zh_CN]=校验完整性 (BLAKE3)
+		Icon=document-encrypted
+		Exec=
+		""" + execBin + " gui --test %f\n\n" + """
+		[Desktop Action repairArchive]
+		Name=Reed-Solomon Self-Heal Repair
+		Name[zh_CN]=Reed-Solomon 自愈修复
+		Icon=tools-wizard
+		Exec=
+		""" + execBin + " gui --repair %f\n"
+}
+
+fun AddUosActions(files: List[DesktopAction], home: String, binPath: String, iconPath: String) {
+	let execBin = QuoteDesktopExec(binPath)
+	let base = home + "/.local/share/deepin/dde-file-manager/oem-menuextensions"
+	let archMimes = "application/x-acorn;application/zip;application/x-tar;application/gzip;application/zstd;"
+	files.Push(DesktopAction{
+		path: base + "/acorn-open.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Open Preview with Acorn
+			Name[zh_CN]=用 Acorn 打开预览
+			Icon=
+			""" + iconPath + "\nMimeType=" + archMimes + "\nExec=" + execBin + " gui %f\nX-DFM-MenuTypes=SingleFile;\n"
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-pack.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Compress to .acorn (Self-Heal)
+			Name[zh_CN]=压缩为 .acorn (自愈)
+			Icon=
+			""" + iconPath + "\nExec=" + execBin + """
+			 quick-pack --format acorn --solid --recovery 5 %F
+			X-DFM-MenuTypes=SingleFile;SingleDir;MultiFileDirs;
+
+			"""
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-pack-zip.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Compress to .zip
+			Name[zh_CN]=压缩为 .zip
+			Icon=
+			""" + iconPath + "\nExec=" + execBin + """
+			 quick-pack --format zip %F
+			X-DFM-MenuTypes=SingleFile;SingleDir;MultiFileDirs;
+
+			"""
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-extract.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Smart Extract (Acorn)
+			Name[zh_CN]=智能解压 (Acorn)
+			Icon=
+			""" + iconPath + "\nMimeType=" + archMimes + "\nExec=" + execBin + " x --smart %f\nX-DFM-MenuTypes=SingleFile;\n"
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-repair.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Repair Archive (Acorn RS)
+			Name[zh_CN]=使用 Acorn 自愈修复
+			Icon=
+			""" + iconPath + "\nMimeType=application/x-acorn;\nExec=" + execBin + " gui --repair %f\nX-DFM-MenuTypes=SingleFile;\n"
+		executable: false
+		kind: "file"
+	})
+}
+
+fun AddKylinActions(files: List[DesktopAction], home: String, binPath: String, iconPath: String) {
+	let execBin = QuoteDesktopExec(binPath)
+	files.Push(DesktopAction{
+		path: home + "/.local/share/peony-extensions/acorn-menu.desktop"
+		content: """
+			[Desktop Entry]
+			Type=Application
+			Name=Acorn Archiver Actions
+			Name[zh_CN]=Acorn 橡果右键菜单
+			Icon=
+			""" + iconPath + """
+
+			MimeType=application/x-acorn;application/zip;application/x-tar;application/gzip;application/zstd;inode/directory;
+
+			""" + "Actions=openGui;smartExtract;packAcorn;packZip;repair;\n\n" + """
+			[Desktop Action openGui]
+			Name=Open Preview with Acorn
+			Name[zh_CN]=用 Acorn 打开预览
+			Exec=
+			""" + execBin + " gui %f\n\n" + """
+			[Desktop Action smartExtract]
+			Name=Smart Extract (Acorn)
+			Name[zh_CN]=智能解压 (Acorn)
+			Exec=
+			""" + execBin + " x --smart %f\n\n" + """
+			[Desktop Action packAcorn]
+			Name=Compress to .acorn (Self-Heal)
+			Name[zh_CN]=压缩为 .acorn (自愈)
+			Exec=
+			""" + execBin + " quick-pack --format acorn --solid --recovery 5 %F\n\n" + """
+			[Desktop Action packZip]
+			Name=Compress to .zip
+			Name[zh_CN]=压缩为 .zip
+			Exec=
+			""" + execBin + " quick-pack --format zip %F\n\n" + """
+			[Desktop Action repair]
+			Name=Test & Repair Archive (Acorn)
+			Name[zh_CN]=使用 Acorn 校验与修复
+			Exec=
+			""" + execBin + " gui --repair %f\n"
+		executable: false
+		kind: "file"
+	})
+}
+
+fun AddGnomeScripts(files: List[DesktopAction], home: String, binPath: String) {
+	let base = home + "/.local/share/nautilus/scripts"
+	files.Push(DesktopAction{
+		path: base + "/acorn-open"
+		content: #"#!/bin/sh\#nset -eu\#n[ "$#" -gt 0 ] || exit 0\#nexec '"# + binPath + #"' gui "$1"\#n"#
+		executable: true
+		kind: "script"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-pack"
+		content: #"#!/bin/sh\#nset -eu\#n[ "$#" -gt 0 ] || exit 0\#nexec '"# + binPath +
+			#"' quick-pack --format acorn --solid --recovery 5 -- "$@"\#n"#
+		executable: true
+		kind: "script"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-pack-zip"
+		content: #"#!/bin/sh\#nset -eu\#n[ "$#" -gt 0 ] || exit 0\#nexec '"# + binPath + #"' quick-pack --format zip -- "$@"\#n"#
+		executable: true
+		kind: "script"
+	})
+	files.Push(DesktopAction{
+		path: base + "/acorn-extract"
+		content: #"#!/bin/sh\#nset -eu\#nfor f in "$@"; do\#n  '"# + binPath + #"' x --smart -- "$f"\#ndone\#n"#
+		executable: true
+		kind: "script"
+	})
+}
+
+/// Appends Linux / Xinchuang XDG MIME, custom SVG icon, and file-manager menu actions.
+pub fun AddLinuxXdgActions(
+	files: List[DesktopAction],
+	postCmds: List[List[String]],
+	unCmds: List[List[String]],
+	target: DesktopTarget,
+	home: String,
+	binPath: String,
+) {
+	let iconPath = home + "/.local/share/icons/hicolor/scalable/apps/acorn.svg"
+	files.Push(DesktopAction{
+		path: iconPath
+		content: BuildAcornSvg()
+		executable: false
+		kind: "icon"
+	})
+	files.Push(DesktopAction{
+		path: home + "/.local/share/mime/packages/acorn.xml"
+		content: BuildXdgMimeXml()
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: home + "/.local/share/applications/acorn.desktop"
+		content: BuildXdgAppDesktop(binPath, iconPath)
+		executable: false
+		kind: "file"
+	})
+	if target == .Uos || target == .Xdg {
+		AddUosActions(files, home, binPath, iconPath)
+	}
+	if target == .Kylin || target == .Xdg {
+		AddKylinActions(files, home, binPath, iconPath)
+	}
+	if target == .Kde || target == .Xdg {
+		files.Push(DesktopAction{
+			path: home + "/.local/share/kio/servicemenus/acorn.desktop"
+			content: BuildKdeServiceMenu(binPath, iconPath)
+			executable: false
+			kind: "file"
+		})
+	}
+	if target == .Gnome || target == .Xdg {
+		AddGnomeScripts(files, home, binPath)
+	}
+	postCmds.Push(["update-mime-database", home + "/.local/share/mime"])
+	unCmds.Push(["update-mime-database", home + "/.local/share/mime"])
+}

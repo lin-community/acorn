@@ -1,0 +1,244 @@
+//! Pure-Lin embedded icon generators (`acorn.ico` 32x32 RGBA PNG-in-ICO and `acorn.svg`).
+//!
+//! Zero external image libraries, zero FFI, 100% deterministic across all targets including WASI.
+
+import bytes
+
+/// Returns the canonical Forest Acorn SVG icon written to `~/.acorn/desktop/acorn.svg`
+/// and XDG hicolor icon theme directories.
+pub fun BuildAcornSvg() -> String {
+	"""
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+	  <defs>
+	    <linearGradient id="acornBg" x1="3" y1="2" x2="37" y2="38" gradientUnits="userSpaceOnUse">
+	      <stop offset="0%" stop-color="#065f46"/>
+	      <stop offset="58%" stop-color="#047857"/>
+	      <stop offset="100%" stop-color="#78350f"/>
+	    </linearGradient>
+	    <linearGradient id="acornNut" x1="20" y1="15" x2="20" y2="33" gradientUnits="userSpaceOnUse">
+	      <stop offset="0%" stop-color="#fde68a"/>
+	      <stop offset="55%" stop-color="#f59e0b"/>
+	      <stop offset="100%" stop-color="#b45309"/>
+	    </linearGradient>
+	    <linearGradient id="acornCap" x1="11" y1="11" x2="29" y2="19" gradientUnits="userSpaceOnUse">
+	      <stop offset="0%" stop-color="#fef3c7"/>
+	      <stop offset="100%" stop-color="#d97706"/>
+	    </linearGradient>
+	  </defs>
+	  <rect x="2" y="2" width="36" height="36" rx="10" fill="url(#acornBg)"/>
+	  <path d="M20 7.2c0 2.2 0 3.3 0 4.3" stroke="#d1fae5" stroke-width="2.2" stroke-linecap="round"/>
+	  <path d="M20 9.6c2.6-2.4 6.5-2.6 8.2-.4-1.7 2.2-5.4 2.4-8.2.4Z" fill="#34d399"/>
+	  <path d="M11.6 17.6c0 7.1 3.7 12.6 8.4 14.9 4.7-2.3 8.4-7.8 8.4-14.9H11.6Z" fill="url(#acornNut)"/>
+	  <path d="M15.4 20.6c.4 3.5 1.8 6.4 3.6 8.1" stroke="#fffbeb" stroke-opacity="0.55" stroke-width="1.6" stroke-linecap="round"/>
+	  <path d="M10.4 17.8c0-3.8 4.3-6.6 9.6-6.6s9.6 2.8 9.6 6.6c0 .9-.7 1.6-1.6 1.6H12c-.9 0-1.6-.7-1.6-1.6Z" fill="url(#acornCap)"/>
+	  <path d="M13.5 15.2h13M15.5 12.9l2.4 4.8M20 12.2v5.8M24.5 12.9l-2.4 4.8" stroke="#78350f" stroke-opacity="0.45" stroke-width="1.15" stroke-linecap="round"/>
+	</svg>
+	"""
+}
+
+fun Crc32Ieee(data: Slice[U8]) -> U32 {
+	var crc: U32 = 0xFFFF_FFFFu32
+	var i: I64 = 0
+	for i < data.Len() {
+		crc = crc ^ (data[i] as U32)
+		var b: I64 = 0
+		for b < 8 {
+			if (crc & 1u32) != 0u32 {
+				crc = (crc >> 1u32) ^ 0xEDB8_8320u32
+			} else {
+				crc = crc >> 1u32
+			}
+			b += 1
+		}
+		i += 1
+	}
+	crc ^ 0xFFFF_FFFFu32
+}
+
+fun Adler32(data: Slice[U8]) -> U32 {
+	var s1: U32 = 1u32
+	var s2: U32 = 0u32
+	var i: I64 = 0
+	for i < data.Len() {
+		s1 = (s1 + data[i] as U32) % 65521u32
+		s2 = (s2 + s1) % 65521u32
+		i += 1
+	}
+	(s2 << 16u32) | s1
+}
+
+fun AppendPngChunk(out: List[U8], tag: Slice[U8], payload: Slice[U8]) {
+	bytes.AppendU32Be(out, payload.Len() as U32)
+	let crcInput = List[U8].WithCapacity(4 + payload.Len())
+	crcInput.AppendSlice(tag)
+	if payload.Len() > 0 {
+		crcInput.AppendSlice(payload)
+	}
+	out.AppendSlice(crcInput.AsSlice())
+	bytes.AppendU32Be(out, Crc32Ieee(crcInput.AsSlice()))
+}
+
+fun LerpU8(a: I64, b: I64, num: I64, den: I64) -> U8 {
+	var n = num
+	if n < 0 {
+		n = 0
+	}
+	if n > den {
+		n = den
+	}
+	(a + (b - a) * n / den) as U8
+}
+
+fun SampleAcornPixel(x: I64, y: I64) -> Array[U8, 4] {
+	// 32x32 rounded squircle badge (margin 2px, corner radius 7px).
+	var dx: I64 = 0
+	if x < 9 {
+		dx = 9 - x
+	} else if x > 22 {
+		dx = x - 22
+	}
+	var dy: I64 = 0
+	if y < 9 {
+		dy = 9 - y
+	} else if y > 22 {
+		dy = y - 22
+	}
+	let cornerDistSq = dx * dx + dy * dy
+	if x < 2 || x > 29 || y < 2 || y > 29 || cornerDistSq > 54 {
+		return [0u8, 0u8, 0u8, 0u8]
+	}
+	let alpha: U8 = if cornerDistSq > 46 { 185u8 } else { 255u8 }
+
+	// Background emerald-to-forest gradient.
+	let grad = x + y
+	var r = LerpU8(6, 120, grad, 62)
+	var g = LerpU8(95, 53, grad, 62)
+	var b = LerpU8(70, 15, grad, 62)
+
+	// Top stem (x in 15..16, y in 5..9).
+	if (x == 15 || x == 16) && y >= 5 && y <= 9 {
+		return [209u8, 250u8, 229u8, 255u8]
+	}
+	// Emerald leaf to the right of stem.
+	if x >= 17 && x <= 23 && y >= 6 && y <= 9 {
+		let lx = x - 20
+		let ly = y - 7
+		if lx * lx + ly * ly * 3 <= 12 {
+			return [52u8, 211u8, 153u8, 255u8]
+		}
+	}
+
+	// Acorn cap dome (y in 9..15, elliptical arch centered at 15.5, 15).
+	let cx = x * 2 - 31
+	if y >= 9 && y <= 15 {
+		let cy = 15 - y
+		if cx * cx * 36 + cy * cy * 280 <= 12_500 {
+			r = LerpU8(254, 217, y - 9, 6)
+			g = LerpU8(243, 119, y - 9, 6)
+			b = LerpU8(199, 6, y - 9, 6)
+			if y == 15 {
+				r = 160u8
+				g = 82u8
+				b = 14u8
+			} else if (x + y) % 4 == 0 {
+				r = 190u8
+				g = 110u8
+				b = 20u8
+			}
+			return [r, g, b, 255u8]
+		}
+	}
+
+	// Acorn nut lower body (y in 16..27, tapering gracefully to a point).
+	if y >= 16 && y <= 27 {
+		let ny = y - 16
+		let halfW = 14 - ny * ny / 10
+		let ax = if cx < 0 { -cx } else { cx }
+		if halfW > 0 && ax <= halfW {
+			r = LerpU8(253, 180, ny, 11)
+			g = LerpU8(230, 83, ny, 11)
+			b = LerpU8(138, 9, ny, 11)
+			// Subtle warm specular highlight on left side of nut.
+			if cx <= -3 && cx >= -7 && ny >= 2 && ny <= 7 {
+				r = 255u8
+				g = 247u8
+				b = 224u8
+			}
+			return [r, g, b, 255u8]
+		}
+	}
+
+	[r, g, b, alpha]
+}
+
+/// Generates a valid 32x32 RGBA PNG byte stream of the Forest Acorn emblem.
+pub fun BuildAcornPng32Bytes() -> List[U8] {
+	let width: I64 = 32
+	let height: I64 = 32
+	let rawScanlines = List[U8].WithCapacity(height * (1 + width * 4))
+	var y: I64 = 0
+	for y < height {
+		rawScanlines.Push(0u8) // Filter type 0 (None)
+		var x: I64 = 0
+		for x < width {
+			let px = SampleAcornPixel(x, y)
+			rawScanlines.Push(px[0])
+			rawScanlines.Push(px[1])
+			rawScanlines.Push(px[2])
+			rawScanlines.Push(px[3])
+			x += 1
+		}
+		y += 1
+	}
+
+	// Wrap scanlines in a valid uncompressed zlib stream (RFC 1950 + stored DEFLATE block).
+	let n = rawScanlines.Len()
+	let zlibBuf = List[U8].WithCapacity(n + 11)
+	zlibBuf.Push(0x78u8)
+	zlibBuf.Push(0x01u8)
+	zlibBuf.Push(0x01u8) // BFINAL=1, BTYPE=00 (stored)
+	let lenU16 = n as U16
+	let nlenU16 = lenU16 ^ 0xFFFFu16
+	bytes.AppendU16Le(zlibBuf, lenU16)
+	bytes.AppendU16Le(zlibBuf, nlenU16)
+	zlibBuf.AppendSlice(rawScanlines.AsSlice())
+	bytes.AppendU32Be(zlibBuf, Adler32(rawScanlines.AsSlice()))
+
+	let ihdr = List[U8].WithCapacity(13)
+	bytes.AppendU32Be(ihdr, width as U32)
+	bytes.AppendU32Be(ihdr, height as U32)
+	ihdr.Push(8u8) // 8-bit depth
+	ihdr.Push(6u8) // Color type 6: RGBA
+	ihdr.Push(0u8) // Compression method
+	ihdr.Push(0u8) // Filter method
+	ihdr.Push(0u8) // Interlace none
+
+	let png = List[U8].WithCapacity(zlibBuf.Len() + 96)
+	let sig: Array[U8, 8] = [0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8]
+	png.AppendSlice(sig.AsSlice())
+	AppendPngChunk(png, b"IHDR", ihdr.AsSlice())
+	AppendPngChunk(png, b"IDAT", zlibBuf.AsSlice())
+	AppendPngChunk(png, b"IEND", b"")
+	png
+}
+
+/// Generates a crisp 32x32 RGBA PNG-embedded Windows `.ico` file for Explorer menus and `.acorn` files.
+pub fun BuildAcornIcoBytes() -> List[U8] {
+	let png = BuildAcornPng32Bytes()
+	let ico = List[U8].WithCapacity(22 + png.Len())
+	// ICONDIR (6 bytes)
+	bytes.AppendU16Le(ico, 0u16)
+	bytes.AppendU16Le(ico, 1u16) // Type 1 = ICO
+	bytes.AppendU16Le(ico, 1u16) // 1 image entry
+	// ICONDIRENTRY (16 bytes)
+	ico.Push(32u8) // Width
+	ico.Push(32u8) // Height
+	ico.Push(0u8) // Color count
+	ico.Push(0u8) // Reserved
+	bytes.AppendU16Le(ico, 1u16) // Color planes
+	bytes.AppendU16Le(ico, 32u16) // Bits per pixel
+	bytes.AppendU32Le(ico, png.Len() as U32)
+	bytes.AppendU32Le(ico, 22u32) // Image data offset
+	ico.AppendSlice(png.AsSlice())
+	ico
+}

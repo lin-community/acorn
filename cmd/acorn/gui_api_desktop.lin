@@ -1,0 +1,77 @@
+//! Authenticated desktop menu installer/uninstaller API handlers for `acorn gui`.
+//!
+//! Exposes `/api/desktop/install` and `/api/desktop/uninstall` (pure user-space, zero UAC/root).
+
+import acorn
+import std.json
+
+fun HandleDesktopOp(ctx: GuiApiContext, body: String, isInstall: Bool) -> GuiHttpResponse {
+	let obj = match ParseJsonObjBody(body, true) {
+		.Ok(o) => o
+		.Err(resp) => return resp
+	}
+	let target = match acorn.DesktopTarget.Parse(ObjStr(obj, "target", "auto")) {
+		.Ok(t) => t
+		.Err(e) => return JsonAcornErr(e)
+	}
+	let lang = match acorn.DesktopLang.Parse(ObjStr(obj, "lang", "auto")) {
+		.Ok(l) => l
+		.Err(e) => return JsonAcornErr(e)
+	}
+	let style = match acorn.DesktopMenuStyle.Parse(ObjStr(obj, "menuStyle", "smart")) {
+		.Ok(s) => s
+		.Err(e) => return JsonAcornErr(e)
+	}
+	let dryRun = ObjBool(obj, "dryRun", false)
+	let homeOverride = TrimAsciiWs(ObjStr(obj, "homeDir", ""))
+	let runHooks = ObjBool(obj, "runSystemHooks", homeOverride.Len() == 0)
+	let effectiveHome = if homeOverride.Len() > 0 {
+		homeOverride
+	} else {
+		ctx.homeDir
+	}
+
+	let opts = acorn.DesktopInstallOptions{
+		target: target
+		dryRun: dryRun
+		homeDir: effectiveHome
+		runSystemHooks: runHooks
+		lang: lang
+		menuStyle: style
+	}
+	let rep = match if isInstall {
+		acorn.InstallDesktop(opts)
+	} else {
+		acorn.UninstallDesktop(opts)
+	} {
+		.Ok(r) => r
+		.Err(e) => return JsonAcornErr(e)
+	}
+
+	let pathsJson = List[json.Value].WithCapacity(rep.paths.Len())
+	for p in rep.paths {
+		pathsJson.Push(.Str(p))
+	}
+	let cmdsJson = List[json.Value].WithCapacity(rep.commands.Len())
+	for c in rep.commands {
+		cmdsJson.Push(.Str(c))
+	}
+	let m: Map[String, json.Value] = [:]
+	m.Set("ok", .Bool(true))
+	m.Set("target", .Str(rep.target.Name()))
+	m.Set("action", .Str(rep.action))
+	m.Set("dryRun", .Bool(rep.dryRun))
+	m.Set("lang", .Str(lang.Name()))
+	m.Set("menuStyle", .Str(style.Name()))
+	m.Set("paths", .Arr(pathsJson))
+	m.Set("commands", .Arr(cmdsJson))
+	JsonResp(200, "OK", m)
+}
+
+fun HandleDesktopInstall(ctx: GuiApiContext, body: String) -> GuiHttpResponse {
+	HandleDesktopOp(ctx, body, true)
+}
+
+fun HandleDesktopUninstall(ctx: GuiApiContext, body: String) -> GuiHttpResponse {
+	HandleDesktopOp(ctx, body, false)
+}

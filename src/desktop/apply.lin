@@ -19,6 +19,8 @@ pub struct DesktopInstallOptions {
 	pub homeDir: String = ""
 	pub binPath: String = ""
 	pub runSystemHooks: Bool = true
+	pub lang: DesktopLang = .Auto
+	pub menuStyle: DesktopMenuStyle = .Smart
 }
 
 /// Summary report returned after installing, previewing, or uninstalling desktop menus.
@@ -130,7 +132,13 @@ pub fun InstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.Aco
 	}
 	let home = try ResolveHomeDir(opts.homeDir)
 	let bin = ResolveBinPath(opts.binPath)
-	let plan = try BuildDesktopPlan(target, home, bin)
+	let plan = try BuildDesktopPlanWithOptions(DesktopPlanOptions{
+		target: target
+		homeDir: home
+		binPath: bin
+		lang: opts.lang
+		menuStyle: opts.menuStyle
+	})
 
 	let paths: List[String] = []
 	let cmds: List[String] = []
@@ -146,9 +154,16 @@ pub fun InstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.Aco
 					.Err(e) => return .Err(acore.AcornError.New(.IoError, "mkdir failed: " + e.ToString()))
 				}
 			}
-			match fs.WriteText(f.path, f.content) {
-				.Ok(_) => {}
-				.Err(e) => return .Err(acore.AcornError.New(.IoError, "write desktop file failed: " + e.ToString()))
+			if f.binaryContent.Len() > 0 {
+				match fs.WriteBytes(f.path, f.binaryContent.AsSlice()) {
+					.Ok(_) => {}
+					.Err(e) => return .Err(acore.AcornError.New(.IoError, "write desktop binary failed: " + e.ToString()))
+				}
+			} else {
+				match fs.WriteText(f.path, f.content) {
+					.Ok(_) => {}
+					.Err(e) => return .Err(acore.AcornError.New(.IoError, "write desktop file failed: " + e.ToString()))
+				}
 			}
 			if f.executable {
 				RunChmodExecutable(f.path)
@@ -181,7 +196,13 @@ pub fun UninstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.A
 	}
 	let home = try ResolveHomeDir(opts.homeDir)
 	let bin = ResolveBinPath(opts.binPath)
-	let plan = try BuildDesktopPlan(target, home, bin)
+	let plan = try BuildDesktopPlanWithOptions(DesktopPlanOptions{
+		target: target
+		homeDir: home
+		binPath: bin
+		lang: opts.lang
+		menuStyle: opts.menuStyle
+	})
 
 	let paths: List[String] = []
 	let cmds: List[String] = []

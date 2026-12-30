@@ -1,0 +1,305 @@
+//! Tests for Bandizip-grade Smart Extract, Quick-Pack, Single-Read Session,
+//! targeted O(1) `.acorn` entry reads, safe bounded previewing, and RS block health maps.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.testing
+
+@Test
+fun TestStripArchiveStemAndSmartExtractPlanning(t: ^testing.Test) {
+	t.Equal(StripArchiveStem("/tmp/release.tar.zst"), "release")
+	t.Equal(StripArchiveStem("backup.tar.gz"), "backup")
+	t.Equal(StripArchiveStem("data.tar.lz4"), "data")
+	t.Equal(StripArchiveStem("assets.tar.br"), "assets")
+	t.Equal(StripArchiveStem("pkg.tgz"), "pkg")
+	t.Equal(StripArchiveStem("pkg.tzst"), "pkg")
+	t.Equal(StripArchiveStem("pkg.tlz4"), "pkg")
+	t.Equal(StripArchiveStem("pkg.tbr"), "pkg")
+	t.Equal(StripArchiveStem("vault.acorn"), "vault")
+	t.Equal(StripArchiveStem("vault.acrn"), "vault")
+	t.Equal(StripArchiveStem("bundle.zip"), "bundle")
+	t.Equal(StripArchiveStem("raw.tar"), "raw")
+	t.Equal(DeriveQuickPackStem(["/work/lin.code-workspace"]), "lin")
+	t.Equal(DeriveQuickPackStem(["/work/lin"]), "lin")
+
+	let singleEntries: List[EntryMeta] = [
+		EntryMeta{
+			path: "foo/a.txt"
+			kind: .File
+			mode: 0o644u32
+			mtimeUnix: 0
+			size: 10
+			compressedSize: 5
+			linkTarget: ""
+			blake3Hex: ""
+			isSolid: false
+		},
+		EntryMeta{
+			path: "foo/sub/b.txt"
+			kind: .File
+			mode: 0o644u32
+			mtimeUnix: 0
+			size: 20
+			compressedSize: 8
+			linkTarget: ""
+			blake3Hex: ""
+			isSolid: false
+		},
+	]
+	let p1 = PlanSmartExtract("/out/foo.acorn", "/out", singleEntries)
+	t.Equal(p1.mode.Name(), "direct_single_root")
+	t.Equal(p1.topLevelCount, 1)
+	t.Equal(p1.singleRootName, "foo")
+	t.Equal(p1.targetDir, "/out")
+
+	let multiEntries: List[EntryMeta] = [
+		EntryMeta{
+			path: "a.txt"
+			kind: .File
+			mode: 0o644u32
+			mtimeUnix: 0
+			size: 10
+			compressedSize: 5
+			linkTarget: ""
+			blake3Hex: ""
+			isSolid: false
+		},
+		EntryMeta{
+			path: "b.txt"
+			kind: .File
+			mode: 0o644u32
+			mtimeUnix: 0
+			size: 10
+			compressedSize: 5
+			linkTarget: ""
+			blake3Hex: ""
+			isSolid: false
+		},
+	]
+	let p2 = PlanSmartExtract("/out/bundle.tar.zst", "/out", multiEntries)
+	t.Equal(p2.mode.Name(), "create_subfolder")
+	t.Equal(p2.topLevelCount, 2)
+	t.Equal(p2.targetDir, "/out/bundle")
+}
+
+@Test
+fun TestReadAcornEntryBytesChunkedSolidAndEncrypted(t: ^testing.Test) {
+	let bigText = "acorn targeted chunk read verification payload 0123456789\n"
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < 250 {
+		sb.Append(bigText)
+		i += 1
+	}
+	let longContent = sb.Build()
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.Text("a/first.txt", "first file payload"),
+		ArchiveEntry.Text("b/large.txt", longContent),
+		ArchiveEntry.Text("c/last.txt", "last file payload!"),
+	]
+
+	// 1. Chunked encrypted archive (tests exact global chunkIndex & totalChunks AAD!)
+	let encChunked = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: false
+		chunkSize: 4_096
+		password: .Some("entry-read-secret")
+		hideNames: true
+		kdf: KdfParams.Fast()
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("Pack encChunked failed: " + e.ToString())
+			return
+		}
+	}
+	let decOpts = ExtractOptions{ password: .Some("entry-read-secret") }
+	let gotLarge = match ReadAcornEntryBytes(encChunked.AsSlice(), "b/large.txt", decOpts) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("ReadAcornEntryBytes chunked failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(String.FromBytes(gotLarge.AsSlice()), longContent)
+
+	let gotLast = match ReadAcornEntryBytes(encChunked.AsSlice(), "c/last.txt", decOpts) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("ReadAcornEntryBytes last failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(String.FromBytes(gotLast.AsSlice()), "last file payload!")
+
+	// 2. Solid archive targeted slice decode
+	let solidBuf = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		solidBlockSize: 8_192
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("Pack solid failed: " + e.ToString())
+			return
+		}
+	}
+	let gotSolid = match ReadAcornEntryBytes(solidBuf.AsSlice(), "b/large.txt", ExtractOptions.Default()) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("ReadAcornEntryBytes solid failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(String.FromBytes(gotSolid.AsSlice()), longContent)
+}
+
+@Test
+fun TestPreviewEntryBytesSafetyAndTruncation(t: ^testing.Test) {
+	// Text truncation respects cap
+	let pTxt = PreviewEntryBytes("notes.txt", b"hello world 1234567890", 11)
+	t.Assert(pTxt.isText)
+	t.Assert(!pTxt.isImage)
+	t.Assert(pTxt.truncated)
+	t.Equal(pTxt.totalSize, 22)
+	t.Equal(pTxt.textContent, "hello world")
+
+	// Valid PNG passes raster allowlist
+	let pngBytes = BuildAcornPng32Bytes()
+	let pPng = PreviewEntryBytes("icon.png", pngBytes.AsSlice(), DEFAULT_PREVIEW_MAX_BYTES)
+	t.Assert(pPng.isImage)
+	t.Assert(!pPng.isText)
+	t.Equal(pPng.mimeKind, "image/png")
+	t.Assert(pPng.imageBase64.Len() > 100)
+
+	// SVG is NEVER allowed as an image preview (only safe text or non-image)
+	let svgPayload = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"
+	let pSvg = PreviewEntryBytes("xss.svg", svgPayload, DEFAULT_PREVIEW_MAX_BYTES)
+	t.Assert(!pSvg.isImage)
+	t.Assert(pSvg.isText)
+
+	// Binary NUL payload is classified non-text, non-image
+	let binData: Array[U8, 4] = [0x00u8, 0xFFu8, 0x01u8, 0x02u8]
+	let pBin = PreviewEntryBytes("raw.bin", binData.AsSlice(), DEFAULT_PREVIEW_MAX_BYTES)
+	t.Assert(!pBin.isText)
+	t.Assert(!pBin.isImage)
+	t.Equal(pBin.mimeKind, "application/octet-stream")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestFsSmartExtractQuickPackSelectedSessionAndPreview(t: ^testing.Test) {
+	let root = t.TempDir()
+	let wsFile = root + "/lin.code-workspace"
+	_ = fs.WriteText(wsFile, #"{"folders": []}\#n"#)
+
+	// 1. QuickPackFile collision-safe naming (`lin.zip` then `lin (1).zip`)
+	let qp1 = match QuickPackFile([wsFile], .Zip, root, PackOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("QuickPackFile 1 failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(qp1.0, root + "/lin.zip")
+	t.Assert(fs.Exists(qp1.0))
+
+	let qp2 = match QuickPackFile([wsFile], .Zip, root, PackOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("QuickPackFile 2 failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(qp2.0, root + "/lin (1).zip")
+	t.Assert(fs.Exists(qp2.0))
+
+	// 2. Multi-root archive -> Smart Extract creates `<stem>/` and avoids collision `<stem> (1)/`
+	let multiArch = root + "/multi.acorn"
+	let pngBytes = BuildAcornPng32Bytes()
+	let multiEntries: List[ArchiveEntry] = [
+		ArchiveEntry.Text("alpha.txt", "alpha text"),
+		ArchiveEntry.Text("beta/info.md", "# Beta"),
+		ArchiveEntry.File("logo.png", pngBytes),
+	]
+	let packedMulti = match Pack(multiEntries, PackOptions{ codec: .Zstd; recoveryPercent: 10 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	_ = fs.WriteBytes(multiArch, packedMulti.AsSlice())
+
+	let sess = match OpenArchiveSession(multiArch, ExtractOptions.Default()) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("OpenArchiveSession failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(sess.entries.Len(), 3)
+	t.Assert(!sess.locked)
+	t.Equal(sess.smartPlan.mode.Name(), "create_subfolder")
+
+	let extBase = root + "/smart_out"
+	let s1 = match ExtractFileSmart(multiArch, extBase, ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("ExtractFileSmart 1 failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(s1.0, extBase + "/multi")
+	t.Equal(s1.1, 3)
+	t.Assert(fs.Exists(extBase + "/multi/alpha.txt"))
+
+	let s2 = match ExtractFileSmart(multiArch, extBase, ExtractOptions.Default()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("ExtractFileSmart 2 collision failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(s2.0, extBase + "/multi (1)")
+	t.Assert(fs.Exists(extBase + "/multi (1)/beta/info.md"))
+
+	// 3. ExtractSelectedToDir extracts only chosen path
+	let selDir = root + "/sel_out"
+	let selCnt = match ExtractSelectedToDir(multiArch, ["beta"], selDir, ExtractOptions.Default()) {
+		.Ok(n) => n
+		.Err(e) => {
+			t.Fail("ExtractSelectedToDir failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(selCnt, 1)
+	t.Assert(fs.Exists(selDir + "/beta/info.md"))
+	t.Assert(!fs.Exists(selDir + "/alpha.txt"))
+
+	// 4. PreviewArchiveEntry on text & PNG + InspectFileRecoveryBlocks
+	let prev = match PreviewArchiveEntry(multiArch, "logo.png", ExtractOptions.Default(), DEFAULT_PREVIEW_MAX_BYTES) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("PreviewArchiveEntry failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(prev.isImage)
+	t.Equal(prev.mimeKind, "image/png")
+
+	let blkMap = match InspectFileRecoveryBlocks(multiArch) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("InspectFileRecoveryBlocks failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(blkMap.present)
+	t.Assert(blkMap.dataBlocks > 0)
+	t.Assert(blkMap.parityBlocks > 0)
+	t.Equal(blkMap.corruptedDataBlocks, 0)
+}

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  LIN_VERSION: "0.22.0-rc.1"
+  LIN_VERSION: "0.22.0-rc.2"
 
 jobs:
   check:
@@ -46,6 +46,31 @@ jobs:
 
       - name: Verify toolchain
         run: lin --version
+
+      - name: Source hygiene gates (<=600L, 0 TODO, 0 FFI, 0 /Users/ leaks)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in $(find src cmd -name '*.lin' | sort); do
+            lines=$(wc -l < "$f")
+            if [ "$lines" -gt 600 ]; then
+              echo "FAIL: $f has $lines lines (> 600)"
+              exit 1
+            fi
+          done
+          if grep -rnE '//[[:space:]]*TODO\b' src/ cmd/; then
+            echo "FAIL: TODO comment found"
+            exit 1
+          fi
+          if grep -rnE 'import[[:space:]]+std\.ffi|@Extern|@Link' src/ cmd/ --exclude='*_test.lin'; then
+            echo "FAIL: FFI symbol found in non-test source"
+            exit 1
+          fi
+          if grep -rnE '/Users/' src/ cmd/ docs/ llms.txt; then
+            echo "FAIL: /Users/ host path leak detected"
+            exit 1
+          fi
 
       - name: Fetch dependencies
         run: lin fetch .

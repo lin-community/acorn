@@ -1,0 +1,286 @@
+//! Filesystem wrappers for Smart Extract, Quick-Pack, Single-Read Session,
+//! Selective Extraction, and Instant Entry Preview (`@file:When(BuildTarget.HAS_FS)`).
+
+@file:When(BuildTarget.HAS_FS)
+
+import acorn.core as acore
+import acorn.format as aformat
+import acorn.security as asec
+import std.fs
+
+fun IsNonEmptyDirOrFile(path: String) -> Bool {
+	match fs.Lstat(path) {
+		.Err(_) => false
+		.Ok(st) => {
+			if !st.isDir {
+				return true
+			}
+			match fs.ListEntries(path) {
+				.Ok(items) => {
+					for name in items {
+						if name != "." && name != ".." {
+							return true
+						}
+					}
+					false
+				}
+				.Err(_) => true
+			}
+		}
+	}
+}
+
+fun ResolveSafeTargetDir(baseDir: String, stem: String, overwrite: Bool) -> String {
+	let base = if baseDir.Len() == 0 { "." } else { baseDir }
+	let primary = JoinDirPath(base, stem)
+	if overwrite || !IsNonEmptyDirOrFile(primary) {
+		return primary
+	}
+	var n: I64 = 1
+	for n < 10_000 {
+		let cand = JoinDirPath(base, stem + " (${n})")
+		if !IsNonEmptyDirOrFile(cand) {
+			return cand
+		}
+		n += 1
+	}
+	primary
+}
+
+fun ResolveSafeArchiveOutputPath(outDir: String, stem: String, ext: String) -> String {
+	let base = if outDir.Len() == 0 { "." } else { outDir }
+	let primary = JoinDirPath(base, stem + ext)
+	if !fs.Exists(primary) {
+		return primary
+	}
+	var n: I64 = 1
+	for n < 10_000 {
+		let cand = JoinDirPath(base, stem + " (${n})" + ext)
+		if !fs.Exists(cand) {
+			return cand
+		}
+		n += 1
+	}
+	primary
+}
+
+fun MaterializeEntriesToDir(
+	entries: List[acore.ArchiveEntry],
+	destDir: String,
+	opts: asec.ExtractOptions,
+) -> I64 ! acore.AcornError {
+	match fs.EnsureDir(destDir) {
+		.Ok(_) => {}
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to create destination directory: " + e.ToString()))
+	}
+	var extractedFiles: I64 = 0
+	for e in entries {
+		let safeRel = try asec.ValidateArchivePath(e.path, opts.limits.maxPathLen)
+		let fullPath = asec.JoinSafeDestPath(destDir, safeRel)
+		if let .Ok(st) = fs.Lstat(fullPath) {
+			if st.isSymlink {
+				return .Err(acore.AcornError.New(.SymlinkEscape, "refusing to overwrite existing symlink on disk: " + safeRel))
+			}
+			if !opts.overwrite && e.kind == .File && st.isFile {
+				return .Err(acore.AcornError.New(.IoError, "destination file already exists (pass overwrite): " + safeRel))
+			}
+		}
+		match e.kind {
+			.Directory => {
+				match fs.EnsureDir(fullPath) {
+					.Ok(_) => {}
+					.Err(err) => return .Err(acore.AcornError.New(.IoError, "failed to create dir: " + err.ToString()))
+				}
+			}
+			.File => {
+				let parent = asec.ParentDirOf(fullPath)
+				if parent.Len() > 0 {
+					match fs.EnsureDir(parent) {
+						.Ok(_) => {}
+						.Err(err) => return .Err(acore.AcornError.New(.IoError, "failed to create parent dir: " + err.ToString()))
+					}
+				}
+				match fs.WriteBytes(fullPath, e.data.AsSlice()) {
+					.Ok(_) => extractedFiles += 1
+					.Err(err) => return .Err(acore.AcornError.New(.IoError, "failed to write extracted file: " + err.ToString()))
+				}
+			}
+			.Symlink => {
+				return .Err(acore.AcornError.New(.SymlinkEscape, "symlink materialization on disk is blocked by fail-closed policy"))
+			}
+		}
+	}
+	.Ok(extractedFiles)
+}
+
+/// Bandizip-grade Smart Extract: extracts 1 top-level root directly into `baseDir` (zero
+/// double-nesting) and multiple top-level items into a collision-safe `<stem>/` subfolder.
+/// Returns `(actualTargetDir, extractedFileCount, SmartExtractPlan)`.
+pub fun ExtractFileSmart(
+	archivePath: String,
+	baseDir: String,
+	opts: asec.ExtractOptions,
+) -> struct(String, I64, SmartExtractPlan) ! acore.AcornError {
+	try opts.Validate()
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let fmt = try DetectFormat(archivePath, data.AsSlice())
+	let entries = try ExtractFormat(fmt, data.AsSlice(), opts)
+	let metas = List[acore.EntryMeta].WithCapacity(entries.Len())
+	for e in entries {
+		metas.Push(acore.EntryMeta{
+			path: e.path
+			kind: e.kind
+			mode: e.mode
+			mtimeUnix: e.mtimeUnix
+			size: e.data.Len()
+			compressedSize: 0
+			linkTarget: e.linkTarget
+			blake3Hex: ""
+			isSolid: false
+		})
+	}
+	let cleanBase = if baseDir.Len() == 0 {
+		let p = asec.ParentDirOf(archivePath)
+		if p.Len() == 0 { "." } else { p }
+	} else {
+		baseDir
+	}
+	var plan = PlanSmartExtract(archivePath, cleanBase, metas)
+	let finalDir = if plan.mode == .CreateSubfolder {
+		let safeDir = ResolveSafeTargetDir(cleanBase, StripArchiveStem(archivePath), opts.overwrite)
+		plan.targetDir = safeDir
+		safeDir
+	} else {
+		cleanBase
+	}
+	let count = try MaterializeEntriesToDir(entries, finalDir, opts)
+	.Ok(.(finalDir, count, plan))
+}
+
+/// Always extracts `archivePath` into a collision-safe `<baseDir>/<stem>/` subfolder.
+/// Returns `(actualTargetDir, extractedFileCount)`.
+pub fun ExtractFileIntoFolder(
+	archivePath: String,
+	baseDir: String,
+	opts: asec.ExtractOptions,
+) -> struct(String, I64) ! acore.AcornError {
+	try opts.Validate()
+	let cleanBase = if baseDir.Len() == 0 {
+		let p = asec.ParentDirOf(archivePath)
+		if p.Len() == 0 { "." } else { p }
+	} else {
+		baseDir
+	}
+	let targetDir = ResolveSafeTargetDir(cleanBase, StripArchiveStem(archivePath), opts.overwrite)
+	let count = try ExtractFileToDir(archivePath, targetDir, opts)
+	.Ok(.(targetDir, count))
+}
+
+fun MatchesSelected(entryPath: String, selectedSet: List[String]) -> Bool {
+	for sel in selectedSet {
+		if entryPath == sel {
+			return true
+		}
+		if entryPath.StartsWith(sel + "/") {
+			return true
+		}
+	}
+	false
+}
+
+/// Extracts only the selected entry paths (exact file or directory prefix) to `destDir`.
+pub fun ExtractSelectedToDir(
+	archivePath: String,
+	selectedPaths: List[String],
+	destDir: String,
+	opts: asec.ExtractOptions,
+) -> I64 ! acore.AcornError {
+	try opts.Validate()
+	if selectedPaths.Len() == 0 {
+		return .Err(acore.AcornError.New(.InvalidArgument, "at least one selected path is required"))
+	}
+	let normSelected = List[String].WithCapacity(selectedPaths.Len())
+	for raw in selectedPaths {
+		normSelected.Push(try asec.ValidateArchivePath(raw, opts.limits.maxPathLen))
+	}
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let fmt = try DetectFormat(archivePath, data.AsSlice())
+	let allEntries = try ExtractFormat(fmt, data.AsSlice(), opts)
+	let filtered: List[acore.ArchiveEntry] = []
+	for e in allEntries {
+		if MatchesSelected(e.path, normSelected) {
+			filtered.Push(e)
+		}
+	}
+	if filtered.Len() == 0 {
+		return .Err(acore.AcornError.New(.InvalidArgument, "none of the selected paths matched archive entries"))
+	}
+	MaterializeEntriesToDir(filtered, destDir, opts)
+}
+
+/// Bandizip-style Quick-Pack: derives a collision-safe archive filename in `outDir`
+/// (or parent directory of the first input when `outDir` is empty) and packs atomically.
+/// Returns `(outputArchivePath, archiveBytesWritten)`.
+pub fun QuickPackFile(
+	inputs: List[String],
+	format: acore.ArchiveFormat,
+	outDir: String,
+	opts: acore.PackOptions,
+) -> struct(String, I64) ! acore.AcornError {
+	if inputs.Len() == 0 {
+		return .Err(acore.AcornError.New(.InvalidArgument, "at least one input path is required"))
+	}
+	let resolvedOutDir = if outDir.Len() > 0 {
+		outDir
+	} else {
+		let parent = asec.ParentDirOf(TrimTrailingSlash(inputs[0]))
+		if parent.Len() == 0 { "." } else { parent }
+	}
+	let stem = DeriveQuickPackStem(inputs)
+	let targetPath = ResolveSafeArchiveOutputPath(resolvedOutDir, stem, format.Extension())
+	let entries = try CollectEntriesFromPaths(inputs)
+	let encoded = try PackFormat(format, entries, opts)
+	let tmp = MakeTempOutputPath(targetPath)
+	try WriteBytesAtomic(targetPath, encoded.AsSlice(), tmp)
+	.Ok(.(targetPath, encoded.Len()))
+}
+
+/// Opens an archive file on disk with a single read and single root BLAKE3 verification.
+pub fun OpenArchiveSession(archivePath: String, opts: asec.ExtractOptions) -> ArchiveSession ! acore.AcornError {
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	OpenArchiveSessionBytes(archivePath, data.AsSlice(), opts)
+}
+
+/// Instant bounded entry preview (`<= 512 KiB`) using targeted chunk decoding for `.acorn`.
+pub fun PreviewArchiveEntry(
+	archivePath: String,
+	entryPath: String,
+	opts: asec.ExtractOptions,
+	maxBytes: I64,
+) -> PreviewEntryResult ! acore.AcornError {
+	try opts.Validate()
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	let raw = try ReadArchiveEntryFromBytes(archivePath, data.AsSlice(), entryPath, opts)
+	.Ok(PreviewEntryBytes(entryPath, raw.AsSlice(), maxBytes))
+}
+
+/// Inspects per-block Reed-Solomon health states for an `.acorn` file on disk.
+pub fun InspectFileRecoveryBlocks(archivePath: String) -> aformat.RecoveryBlockMap ! acore.AcornError {
+	let data = match fs.ReadBytes(archivePath) {
+		.Ok(b) => b
+		.Err(e) => return .Err(acore.AcornError.New(.IoError, "failed to read archive: " + e.ToString()))
+	}
+	.Ok(aformat.InspectAcornRecoveryBlocks(data.AsSlice()))
+}

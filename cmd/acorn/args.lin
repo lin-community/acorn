@@ -9,6 +9,7 @@ import std.os
 /// Supported top-level CLI subcommands.
 pub enum CliCommand {
 	Pack
+	QuickPack
 	Extract
 	List
 	Test
@@ -37,9 +38,17 @@ pub struct CliConfig {
 	pub force: Bool = false
 	pub kdfProfile: String = "standard"
 	pub dryRun: Bool = false
+	pub smart: Bool = false
+	pub intoFolder: Bool = false
+	pub onlyPaths: List[String] = []
+	pub format: String = ""
 	pub desktopTarget: String = "auto"
+	pub desktopLang: String = "auto"
+	pub desktopMenuStyle: String = "smart"
 	pub guiPort: I64 = 0
 	pub guiNoOpen: Bool = false
+	pub guiMode: String = ""
+	pub guiVault: Bool = false
 	pub positionals: List[String] = []
 }
 
@@ -100,6 +109,9 @@ pub fun ParseByteSize(raw: String, flagName: String) -> I64 ! String {
 fun ParseSubcommand(tok: String) -> ?CliCommand {
 	if tok == "a" || tok == "pack" || tok == "add" || tok == "compress" {
 		return .Some(.Pack)
+	}
+	if tok == "quick-pack" || tok == "qpack" || tok == "qp" {
+		return .Some(.QuickPack)
 	}
 	if tok == "x" || tok == "extract" || tok == "decompress" {
 		return .Some(.Extract)
@@ -174,6 +186,76 @@ pub fun ParseCliArgs(args: List[String]) -> CliConfig ! String {
 		}
 		if !endOfFlags && tok == "--dry-run" {
 			cfg.dryRun = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--smart" {
+			cfg.smart = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--into-folder" {
+			cfg.intoFolder = true
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--only" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --only")
+			}
+			cfg.onlyPaths.Push(args[i + 1])
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--format" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --format")
+			}
+			cfg.format = args[i + 1]
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--lang" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --lang")
+			}
+			cfg.desktopLang = args[i + 1]
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--menu-style" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --menu-style")
+			}
+			cfg.desktopMenuStyle = args[i + 1]
+			i += 2
+			continue
+		}
+		if !endOfFlags && tok == "--pack" {
+			cfg.guiMode = "pack"
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--vault" {
+			cfg.guiVault = true
+			if cfg.guiMode.Len() == 0 {
+				cfg.guiMode = "pack"
+			}
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--extract" {
+			cfg.guiMode = "extract"
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--test" {
+			cfg.guiMode = "test"
+			i += 1
+			continue
+		}
+		if !endOfFlags && tok == "--repair" {
+			cfg.guiMode = "repair"
 			i += 1
 			continue
 		}

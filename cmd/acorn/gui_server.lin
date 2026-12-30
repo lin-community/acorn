@@ -148,14 +148,24 @@
 			.Ok(d) => d
 			.Err(_) => "."
 		}
-		let initialArch = if cfg.positionals.Len() > 0 {
-			ResolveInitialArchive(cfg.positionals[0], cwd)
+		let initialPaths: List[String] = []
+		for raw in cfg.positionals {
+			let resolved = ResolveInitialArchive(raw, cwd)
+			if resolved.Len() > 0 {
+				initialPaths.Push(resolved)
+			}
+		}
+		let initialArch = if cfg.guiMode != "pack" && initialPaths.Len() > 0 {
+			initialPaths[0]
 		} else {
 			""
 		}
 		let apiCtx = GuiApiContext{
 			security: GuiSecurityConfig{ port: actualPort; token: token }
 			initialArchive: initialArch
+			initialMode: cfg.guiMode
+			initialPaths: initialPaths
+			initialVault: cfg.guiVault
 			hostOs: os.HostOs()
 			cwd: cwd
 			homeDir: ResolveUserHomeDir()

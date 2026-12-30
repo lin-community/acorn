@@ -2,7 +2,7 @@
 
 [中文文档](README.zh-CN.md) · [Official Website](https://lin-community.github.io/acorn/) · [`llms.txt`](llms.txt)
 
-**100% Pure-Lin (`0` FFI!) modern 7z-class archiver, library, and CLI** — the 4th flagship in the **Lin Forest Universe** (`Lin` → `grove` → `arbor` → `acorn`), built on `Lin >= 0.22.0-rc.1`.
+**100% Pure-Lin (`0` FFI!) modern 7z-class archiver, library, and CLI** — the 4th flagship in the **Lin Forest Universe** (`Lin` → `grove` → `arbor` → `acorn`), built on `Lin >= 0.22.0-rc.2`.
 
 ## Philosophy: Absorb vs Refuse
 
@@ -40,32 +40,35 @@ acorn x --password-env ACORN_PW --max-bytes 256MiB -o restored/ vault.acorn
 | Command | Aliases | Purpose |
 | --- | --- | --- |
 | `acorn pack` | `a`, `add` | Pack files/directories into `.acorn`, `.zip`, `.tar`, `.tar.{gz,zst,lz4,br}` |
-| `acorn extract` | `x` | Safely extract archive with Zip-Slip, symlink & bomb guards |
+| `acorn quick-pack` | `qpack`, `qp` | Bandizip-style collision-safe quick pack (`--format acorn|zip|tar.zst`) |
+| `acorn extract` | `x` | Safely extract archive (`--smart`, `--into-folder`, `--only <path>`) with Zip-Slip & bomb guards |
 | `acorn list` | `l`, `ls` | List entries, sizes, and BLAKE3 prefixes |
 | `acorn test` | `t`, `verify` | Verify BLAKE3 root/chunks, AEAD tags, and RS recovery block health |
 | `acorn repair` | `r`, `heal` | Self-heal corrupted `.acorn` sectors via embedded Reed-Solomon parity |
 | `acorn info` | `inspect` | Print container header, codec, flags, recovery geometry, and BLAKE3 root |
-| `acorn desktop` | `install`, `uninstall` | Register or cleanly remove user-space file associations & right-click menus |
-| `acorn gui` | `ui` | Launch 100% Pure-Lin offline desktop GUI (`127.0.0.1`, token-protected app window) |
+| `acorn desktop` | `install`, `uninstall` | Register/remove zero-UAC Bandizip-grade right-click menus (`--lang`, `--menu-style`) |
+| `acorn gui` | `ui` | Launch macOS Native Crisp Pure-Lin desktop GUI (`--pack`, `--vault`, `--extract`, `--test`, `--repair`) |
 | `acorn --version` | `version`, `-V` | Print semantic version |
 
-Key flags: `-c/--codec zstd|lz4|brotli|gzip|store`, `-l/--level 1..9`, `--solid`, `--recovery <0..50>`, `--password-env <VAR>`, `--hide-names`, `--kdf standard|high|fast`, `-j/--threads <N>`, `--max-bytes <size>`, `--max-files <N>`, `--max-ratio <N>`, `-o/--output <path>`, `-f/--force`, `--dry-run`, `--target auto|windows|macos|uos|kylin|kde|gnome|xdg`, `--port <N>`, `--no-open`.
+Key flags: `-c/--codec zstd|lz4|brotli|gzip|store`, `-l/--level 1..9`, `--solid`, `--recovery <0..50>`, `--password-env <VAR>`, `--hide-names`, `--kdf standard|high|fast`, `-j/--threads <N>`, `--max-bytes <size>`, `--max-files <N>`, `--max-ratio <N>`, `-o/--output <path>`, `-f/--force`, `--smart`, `--into-folder`, `--only <path>`, `--format acorn|zip|tar.zst`, `--dry-run`, `--target auto|windows|macos|uos|kylin|kde|gnome|xdg`, `--lang auto|zh|en`, `--menu-style smart|cascaded|flat`, `--port <N>`, `--no-open`.
 
-### Desktop GUI (`acorn gui`)
+### Desktop GUI (`acorn gui`) — v0.2.0 macOS Native Crisp Experience
 
 Launch a zero-FFI, zero-CDN offline desktop workspace directly from the same single binary:
 
 ```bash
-acorn gui                         # Ephemeral 127.0.0.1 port + frameless app window
-acorn gui release.acorn           # Open archive directly in Explorer View
-acorn ui --port 41234 --no-open   # Print authenticated loopback URL without launching a browser
+acorn gui                                   # Ephemeral 127.0.0.1 port + frameless app window
+acorn gui release.acorn                     # Open archive directly in Explorer View
+acorn gui --pack --vault src/ docs/         # Deep-link straight into Encrypted Vault preset
+acorn gui --test release.acorn              # Run BLAKE3 + RS Block Health Heatmap immediately
+acorn ui --port 41234 --no-open             # Print authenticated loopback URL without launching a browser
 ```
 
-Protected fail-closed by a 256-bit CSPRNG one-time `#token=<hex>` (scrubbed via `history.replaceState` and sent as `X-Acorn-Token`), strict `Host`/`Origin` validation, `<= 1 MiB` JSON cap, and `ExtractLimits`. Supports bilingual **中文 / EN**, Light/Dark Forest Acorn theme, built-in file/folder browser, `-mhe` password unlock, Pack/Extract/Test/RS-Repair workflows, and clean `Quit`.
+Protected fail-closed by a 256-bit CSPRNG one-time `#token=<hex>` (scrubbed via `history.replaceState` and sent as `X-Acorn-Token`), strict `Host`/`Origin` validation, `<= 1 MiB` JSON cap, and `ExtractLimits`. Features **macOS Native Crisp Light** default theme (plus `macOS Dark` & `Acorn Forest`), bilingual **中文 / EN**, Folder Tree + Breadcrumbs, multi-select `Extract Selected`, O(1) single-chunk **Quick Preview Drawer** (`Space`, `<= 512 KiB`, text & raster images only), **Bandizip Smart Extract** layout hints, 4-preset New Archive cards, **Reed-Solomon Block Health Heatmap**, and in-app Desktop Right-Click Menu installer.
 
 ## Install & Right-Click Context Menus (Zero Root / Zero UAC)
 
-Install `acorn` in user-space and register native Explorer / Finder / Linux & Xinchuang (统信 UOS · 银河麒麟 Kylin · Deepin · KDE · GNOME) right-click menus in one line:
+Install `acorn` in user-space and register Bandizip-grade Explorer (embedded `acorn.ico` + HKCU cascades, double-click opens GUI preview) / Finder Quick Actions / Linux & Xinchuang (统信 UOS · 银河麒麟 Kylin · Deepin · KDE · GNOME) right-click menus in one line:
 
 ```bash
 # macOS / Linux / 统信 UOS / 银河麒麟 Kylin (zero root)
@@ -73,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/lin-community/acorn/main/scripts/in
 
 # Or register/preview/remove menus directly from acorn CLI
 acorn desktop install --dry-run
-acorn desktop install --target auto      # windows | macos | uos | kylin | kde | gnome | xdg
+acorn desktop install --target auto --lang auto --menu-style smart
 acorn desktop uninstall --target auto
 ```
 
@@ -88,7 +91,7 @@ Add `acorn` in `lin.toml`:
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.1.1" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.2.0" }
 ```
 
 Pack, verify, self-heal, and extract in pure Lin:

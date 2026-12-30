@@ -1,0 +1,109 @@
+//! Archive integrity verification and Reed-Solomon self-healing repair API handlers for `acorn gui`.
+
+import acorn
+import std.json
+
+fun RecoveryBlocksToJson(blocks: acorn.RecoveryBlockMap, healedBefore: List[I64]) -> json.Value {
+	let m: Map[String, json.Value] = [:]
+	m.Set("present", .Bool(blocks.present))
+	m.Set("dataBlocks", .Int(blocks.dataBlocks))
+	m.Set("parityBlocks", .Int(blocks.parityBlocks))
+	m.Set("corruptedDataBlocks", .Int(blocks.corruptedDataBlocks))
+	m.Set("corruptedParityBlocks", .Int(blocks.corruptedParityBlocks))
+	m.Set("repairable", .Bool(blocks.repairable))
+	let stArr = List[json.Value].WithCapacity(blocks.states.Len())
+	var i: I64 = 0
+	for i < blocks.states.Len() {
+		let cur = blocks.states[i]
+		let val = if cur == 0 && i < healedBefore.Len() && healedBefore[i] == 1 {
+			2
+		} else {
+			cur
+		}
+		stArr.Push(.Int(val))
+		i += 1
+	}
+	m.Set("states", .Arr(stArr))
+	.Obj(m)
+}
+
+fun HandleArchiveTest(body: String) -> GuiHttpResponse {
+	let obj = match ParseJsonObjBody(body, false) {
+		.Ok(o) => o
+		.Err(resp) => return resp
+	}
+	let archPath = TrimAsciiWs(ObjStr(obj, "path", ""))
+	if archPath.Len() == 0 {
+		return JsonErr(400, "Bad Request", "InvalidArgument", "missing archive path")
+	}
+	let opts = match BuildSafeExtractOptions(obj) {
+		.Ok(o) => o
+		.Err(msg) => return JsonErr(400, "Bad Request", "InvalidArgument", msg)
+	}
+	let rep = match acorn.VerifyFile(archPath, opts) {
+		.Ok(r) => r
+		.Err(err) => return JsonAcornErr(err)
+	}
+	let blocks = match acorn.InspectFileRecoveryBlocks(archPath) {
+		.Ok(b) => b
+		.Err(_) => acorn.RecoveryBlockMap{}
+	}
+	let rm: Map[String, json.Value] = [:]
+	rm.Set("format", .Str(rep.format.Name()))
+	rm.Set("valid", .Bool(rep.valid))
+	rm.Set("entriesChecked", .Int(rep.entriesChecked))
+	rm.Set("chunksVerified", .Int(rep.chunksVerified))
+	rm.Set("totalUncompressed", .Int(rep.totalUncompressed))
+	rm.Set("rootHashVerified", .Bool(rep.rootHashVerified))
+	rm.Set("recoveryPresent", .Bool(rep.recoveryPresent))
+	rm.Set("corruptedDataBlocks", .Int(rep.corruptedDataBlocks))
+	rm.Set("corruptedParityBlocks", .Int(rep.corruptedParityBlocks))
+	rm.Set("repairable", .Bool(rep.repairable))
+	rm.Set("detail", .Str(rep.detail))
+	let m: Map[String, json.Value] = [:]
+	m.Set("ok", .Bool(true))
+	m.Set("path", .Str(archPath))
+	m.Set("report", .Obj(rm))
+	m.Set("recoveryBlocks", RecoveryBlocksToJson(blocks, []))
+	JsonResp(200, "OK", m)
+}
+
+fun HandleArchiveRepair(body: String) -> GuiHttpResponse {
+	let obj = match ParseJsonObjBody(body, false) {
+		.Ok(o) => o
+		.Err(resp) => return resp
+	}
+	let archPath = TrimAsciiWs(ObjStr(obj, "path", ""))
+	let outPath = TrimAsciiWs(ObjStr(obj, "output", ""))
+	if archPath.Len() == 0 {
+		return JsonErr(400, "Bad Request", "InvalidArgument", "missing archive path")
+	}
+	let beforeBlocks = match acorn.InspectFileRecoveryBlocks(archPath) {
+		.Ok(b) => b
+		.Err(_) => acorn.RecoveryBlockMap{}
+	}
+	let rep = match acorn.RepairFile(archPath, outPath) {
+		.Ok(r) => r
+		.Err(err) => return JsonAcornErr(err)
+	}
+	let finalDest = if outPath.Len() > 0 { outPath } else { archPath }
+	let afterBlocks = match acorn.InspectFileRecoveryBlocks(finalDest) {
+		.Ok(b) => b
+		.Err(_) => acorn.RecoveryBlockMap{}
+	}
+	let rm: Map[String, json.Value] = [:]
+	rm.Set("repaired", .Bool(rep.repaired))
+	rm.Set("alreadyHealthy", .Bool(rep.alreadyHealthy))
+	rm.Set("totalBlocks", .Int(rep.totalBlocks))
+	rm.Set("corruptedDataBlocks", .Int(rep.corruptedDataBlocks))
+	rm.Set("corruptedParityBlocks", .Int(rep.corruptedParityBlocks))
+	rm.Set("healedBlocks", .Int(rep.healedBlocks))
+	rm.Set("rootBlake3Hex", .Str(rep.rootBlake3Hex))
+	let m: Map[String, json.Value] = [:]
+	m.Set("ok", .Bool(true))
+	m.Set("path", .Str(archPath))
+	m.Set("output", .Str(finalDest))
+	m.Set("report", .Obj(rm))
+	m.Set("recoveryBlocks", RecoveryBlocksToJson(afterBlocks, beforeBlocks.states))
+	JsonResp(200, "OK", m)
+}

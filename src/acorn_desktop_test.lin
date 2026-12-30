@@ -1,5 +1,6 @@
 //! Tests for user-space desktop integration (`Windows`, `macOS`, `UOS`, `Kylin`, `KDE`, `GNOME`, `XDG`),
-//! `--dry-run`, full reversible `uninstall`, and strict shell/path injection rejection.
+//! Bandizip-grade menus, embedded `acorn.ico`/`acorn.svg`, `--dry-run`, full reversible `uninstall`,
+//! and strict shell/path injection rejection.
 
 @file:When(BuildTarget.IS_TEST)
 
@@ -28,14 +29,70 @@ fun TestDesktopBinPathInjectionTorture(t: ^testing.Test) {
 		}
 	}
 
-	// Legitimate Unix and Windows paths pass cleanly.
-	match ValidateDesktopBinPath("/Users/demo/.local/bin/acorn") {
+	match ValidateDesktopBinPath("/usr/local/bin/acorn") {
 		.Ok(_) => {}
 		.Err(e) => t.Fail("valid Unix path rejected: " + e.ToString())
 	}
-	match ValidateDesktopBinPath(#"C:\Users\demo\AppData\Local\acorn\bin\acorn.exe"#) {
+	match ValidateDesktopBinPath(#"C:\Tools\acorn\bin\acorn.exe"#) {
 		.Ok(_) => {}
 		.Err(e) => t.Fail("valid Windows path rejected: " + e.ToString())
+	}
+}
+
+@Test
+fun TestEmbeddedAcornIcoAndPngBytes(t: ^testing.Test) {
+	let ico = BuildAcornIcoBytes()
+	t.Assert(ico.Len() > 100)
+	// ICONDIR: 00 00 01 00 01 00 + 32x32 entry + PNG signature at offset 22
+	t.Equal(ico[0], 0u8)
+	t.Equal(ico[2], 1u8)
+	t.Equal(ico[4], 1u8)
+	t.Equal(ico[6], 32u8)
+	t.Equal(ico[7], 32u8)
+	t.Equal(ico[22], 0x89u8)
+	t.Equal(ico[23], 0x50u8)
+	t.Equal(ico[24], 0x4Eu8)
+	t.Equal(ico[25], 0x47u8)
+}
+
+@Test
+fun TestWindowsMenuStylesAndLanguagesZeroHklm(t: ^testing.Test) {
+	let styles: List[DesktopMenuStyle] = [.Smart, .Cascaded, .Flat]
+	let langs: List[DesktopLang] = [.Zh, .En]
+	for st in styles {
+		for lg in langs {
+			let plan = match BuildDesktopPlanWithOptions(DesktopPlanOptions{
+				target: .Windows
+				homeDir: "C:/HomeDemo"
+				binPath: "C:/HomeDemo/bin/acorn.exe"
+				lang: lg
+				menuStyle: st
+			}) {
+				.Ok(p) => p
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			var regText = ""
+			for f in plan.files {
+				if f.path.EndsWith("acorn-install.reg") {
+					regText = f.content
+				}
+			}
+			t.Assert(regText.Contains("Acorn " + VERSION))
+			t.Assert(!regText.Contains("HKEY_LOCAL_MACHINE"))
+			t.Assert(regText.Contains(#"gui \"%1\""#))
+			t.Assert(regText.Contains("quick-pack --format acorn --solid --recovery 5"))
+			t.Assert(regText.Contains("quick-pack --format zip"))
+			t.Assert(regText.Contains("x --smart"))
+			t.Assert(regText.Contains("x --into-folder"))
+			t.Assert(regText.Contains("acorn.ico"))
+			if st == .Smart || st == .Cascaded {
+				t.Assert(regText.Contains(#""MUIVerb"="#))
+				t.Assert(regText.Contains(#""SubCommands"="""#))
+			}
+		}
 	}
 }
 
@@ -46,7 +103,7 @@ fun TestAllDesktopTargetsInstallDryRunAndUninstall(t: ^testing.Test) {
 	for target in targets {
 		let home = t.TempDir()
 		let binPath = if target == .Windows {
-			#"C:\Users\demo\AppData\Local\acorn\bin\acorn.exe"#
+			#"C:\Tools\acorn\bin\acorn.exe"#
 		} else {
 			"/usr/local/bin/acorn"
 		}
@@ -91,8 +148,8 @@ fun TestAllDesktopTargetsInstallDryRunAndUninstall(t: ^testing.Test) {
 			t.Assert(fs.Exists(p))
 		}
 
-		// Spot-check key platform markers!
 		if target == .Windows {
+			t.Assert(fs.Exists(home + "/.acorn/desktop/acorn.ico"))
 			let reg = match fs.ReadText(home + "/.acorn/desktop/acorn-install.reg") {
 				.Ok(s) => s
 				.Err(e) => {
@@ -104,25 +161,25 @@ fun TestAllDesktopTargetsInstallDryRunAndUninstall(t: ^testing.Test) {
 			t.Assert(reg.Contains("Acorn.Archive"))
 			t.Assert(reg.Contains("--recovery 5"))
 		} else if target == .MacOS {
-			let plist = match fs.ReadText(home + "/Library/Services/Compress with Acorn.workflow/Contents/Info.plist") {
+			let plist = match fs.ReadText(home + "/Library/Services/Smart Extract (Acorn).workflow/Contents/Info.plist") {
 				.Ok(s) => s
 				.Err(e) => {
 					t.Fail(e.ToString())
 					return
 				}
 			}
-			t.Assert(plist.Contains("Compress with Acorn"))
-			let wflow = match fs.ReadText(home + "/Library/Services/Extract with Acorn.workflow/Contents/document.wflow") {
+			t.Assert(plist.Contains("Acorn"))
+			let wflow = match fs.ReadText(home + "/Library/Services/Smart Extract (Acorn).workflow/Contents/document.wflow") {
 				.Ok(s) => s
 				.Err(e) => {
 					t.Fail(e.ToString())
 					return
 				}
 			}
-			t.Assert(wflow.Contains("com.apple.RunShellScript"))
+			t.Assert(wflow.Contains("x --smart"))
 		} else if target == .Uos {
 			t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
-			t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-repair.desktop"))
+			t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-open.desktop"))
 		} else if target == .Kylin {
 			t.Assert(fs.Exists(home + "/.local/share/peony-extensions/acorn-menu.desktop"))
 		} else if target == .Kde {

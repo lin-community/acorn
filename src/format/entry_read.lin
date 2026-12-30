@@ -1,0 +1,246 @@
+//! Targeted single-entry reading and single-pass session opening for ACRN v1 `.acorn` archives.
+
+import acorn.core as acore
+import acorn.crypto as acrypto
+import acorn.parallel as aparallel
+import acorn.recovery as arecovery
+import acorn.security as asec
+import blake3
+import bytes
+
+fun BuildEntryMetaList(
+	header: AcornHeader,
+	manifest: AcornManifest,
+	maxPathLen: I64,
+) -> List[acore.EntryMeta] ! acore.AcornError {
+	let out = List[acore.EntryMeta].WithCapacity(manifest.entries.Len())
+	for e in manifest.entries {
+		let safePath = try asec.ValidateArchivePath(e.path, maxPathLen)
+		var compSz: I64 = 0
+		if !header.IsSolid() && e.kind == .File {
+			let startIdx = e.firstChunkOrSolidOffset as I64
+			let cnt = e.chunkCount as I64
+			var j: I64 = 0
+			for j < cnt {
+				if startIdx + j < manifest.chunks.Len() {
+					compSz += manifest.chunks[startIdx + j].storedLen as I64
+				}
+				j += 1
+			}
+		}
+		out.Push(acore.EntryMeta{
+			path: safePath
+			kind: e.kind
+			mode: e.mode
+			mtimeUnix: e.mtimeUnix
+			size: e.uncompressedSize as I64
+			compressedSize: compSz
+			linkTarget: e.linkTarget
+			blake3Hex: if e.kind == .File {
+				bytes.HexEncodeSlice(e.fileBlake3.AsSlice())
+			} else {
+				""
+			}
+			isSolid: header.IsSolid()
+		})
+	}
+	.Ok(out)
+}
+
+/// Opens an `.acorn` archive in a single pass, verifying the root BLAKE3 once and
+/// deriving KDF keys once. Returns `(ArchiveInfo, List[EntryMeta], locked)`.
+pub fun OpenAcornSessionBytes(
+	archiveBytes: Slice[U8],
+	opts: asec.ExtractOptions,
+) -> struct(acore.ArchiveInfo, List[acore.EntryMeta], Bool) ! acore.AcornError {
+	try opts.Validate()
+	let env = try ParseEnvelope(archiveBytes)
+	if !env.rootMatches {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "archive root BLAKE3 integrity check failed"))
+	}
+	var recPct: I64 = 0
+	var recData: I64 = 0
+	var recParity: I64 = 0
+	if env.header.HasRecovery() {
+		let recOff = env.footer.recoveryOffset as I64
+		let recLen = env.footer.recoveryLen as I64
+		let parsedRec = try arecovery.ParseRecoverySection(archiveBytes[recOff..recOff + recLen])
+		recPct = parsedRec.0.recoveryPercent
+		recData = parsedRec.0.dataShards
+		recParity = parsedRec.0.parityShards
+	}
+
+	let locked = env.header.HideNames() && opts.password == .None
+	var fileCount: I64 = 0
+	var totalUncomp: I64 = 0
+	var entries: List[acore.EntryMeta] = []
+
+	if !locked {
+		var cipherOpt = try OpenCipherIfNeeded(env.header, opts.password, env.header.HideNames())
+		defer {
+			if let .Some(c) = cipherOpt {
+				c.Zeroize()
+			}
+		}
+		let manifest = try OpenManifestFromEnvelope(archiveBytes, env, cipherOpt, opts.limits)
+		fileCount = manifest.entries.Len()
+		totalUncomp = manifest.totalUncompressed as I64
+		entries = try BuildEntryMetaList(env.header, manifest, opts.limits.maxPathLen)
+	}
+
+	let info = acore.ArchiveInfo{
+		format: .Acorn
+		versionMajor: env.header.versionMajor
+		versionMinor: env.header.versionMinor
+		codec: env.header.codec
+		solid: env.header.IsSolid()
+		encrypted: env.header.IsEncrypted()
+		hideNames: env.header.HideNames()
+		hasRecovery: env.header.HasRecovery()
+		recoveryPercent: recPct
+		recoveryDataBlocks: recData
+		recoveryParityBlocks: recParity
+		fileCount: fileCount
+		chunkCount: env.header.chunkCount as I64
+		totalUncompressed: totalUncomp
+		totalCompressed: env.header.chunkRegionLen as I64
+		archiveSize: archiveBytes.Len()
+		rootBlake3Hex: bytes.HexEncodeSlice(env.footer.archiveRootBlake3.AsSlice())
+	}
+	.Ok(.(info, entries, locked))
+}
+
+fun DecodeChunkAt(
+	archiveBytes: Slice[U8],
+	manifest: AcornManifest,
+	env: ParsedEnvelope,
+	idx: I64,
+	cipherOpt: ?acrypto.ArchiveCipher,
+	limits: asec.ExtractLimits,
+) -> List[U8] ! acore.AcornError {
+	let c = manifest.chunks[idx]
+	let absOff = HEADER_LEN + c.storedOffsetRel as I64
+	let sLen = c.storedLen as I64
+	let payload = List[U8].WithCapacity(sLen)
+	if sLen > 0 {
+		payload.AppendSlice(archiveBytes[absOff..absOff + sLen])
+	}
+	let task = aparallel.DecodeChunkTask{
+		index: idx
+		uncompressedLen: c.uncompressedLen as I64
+		storedPayload: payload
+		expectedBlake3: c.plainBlake3
+	}
+	aparallel.DecodeSingleChunk(
+		task,
+		manifest.chunks.Len(),
+		env.header.codec,
+		env.header.flags,
+		ACRN_MAGIC,
+		cipherOpt,
+		limits,
+	)
+}
+
+/// Decodes only the chunks belonging to `entryPath` inside an `.acorn` archive
+/// (O(1) chunk seek for chunked archives; minimal overlapping blocks for solid archives).
+pub fun ReadAcornEntryBytes(
+	archiveBytes: Slice[U8],
+	entryPath: String,
+	opts: asec.ExtractOptions,
+) -> List[U8] ! acore.AcornError {
+	try opts.Validate()
+	let safeTarget = try asec.ValidateArchivePath(entryPath, opts.limits.maxPathLen)
+	let env = try ParseEnvelope(archiveBytes)
+	if !env.rootMatches {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "archive root BLAKE3 integrity check failed"))
+	}
+	var cipherOpt = try OpenCipherIfNeeded(env.header, opts.password, true)
+	defer {
+		if let .Some(c) = cipherOpt {
+			c.Zeroize()
+		}
+	}
+	let manifest = try OpenManifestFromEnvelope(archiveBytes, env, cipherOpt, opts.limits)
+	let totalChunks = manifest.chunks.Len()
+
+	var found: ?ManifestEntry = .None
+	for e in manifest.entries {
+		let norm = try asec.ValidateArchivePath(e.path, opts.limits.maxPathLen)
+		if norm == safeTarget {
+			found = .Some(e)
+			break
+		}
+	}
+	let entry = match found {
+		.Some(e) => e
+		.None => return .Err(acore.AcornError.New(.InvalidArgument, "archive entry not found: " + safeTarget))
+	}
+	if entry.kind != .File {
+		return .Err(acore.AcornError.New(.InvalidArgument, "archive entry is not a regular file: " + safeTarget))
+	}
+	let sz = entry.uncompressedSize as I64
+	_ = try opts.limits.CheckEntryBudget(0, 0, sz)
+	if sz == 0 {
+		let empty: List[U8] = []
+		if !EqualDigest32(blake3.Hash(empty.AsSlice()), entry.fileBlake3) {
+			return .Err(acore.AcornError.New(.IntegrityMismatch, "file BLAKE3 mismatch: " + safeTarget))
+		}
+		return .Ok(empty)
+	}
+
+	let out = List[U8].WithCapacity(sz)
+	if env.header.IsSolid() {
+		let targetStart = entry.firstChunkOrSolidOffset as I64
+		let targetEnd = targetStart + sz
+		var chunkStart: I64 = 0
+		var idx: I64 = 0
+		for idx < totalChunks {
+			let uLen = manifest.chunks[idx].uncompressedLen as I64
+			let chunkEnd = chunkStart + uLen
+			if chunkEnd > targetStart && chunkStart < targetEnd {
+				let plain = try DecodeChunkAt(archiveBytes, manifest, env, idx, cipherOpt, opts.limits)
+				let sliceFrom = if targetStart > chunkStart {
+					targetStart - chunkStart
+				} else {
+					0
+				}
+				let sliceTo = if targetEnd < chunkEnd {
+					targetEnd - chunkStart
+				} else {
+					uLen
+				}
+				if sliceTo > sliceFrom {
+					out.AppendSlice(plain.AsSlice()[sliceFrom..sliceTo])
+				}
+			}
+			chunkStart = chunkEnd
+			if chunkStart >= targetEnd {
+				break
+			}
+			idx += 1
+		}
+	} else {
+		let first = entry.firstChunkOrSolidOffset as I64
+		let cnt = entry.chunkCount as I64
+		if first < 0 || cnt < 0 || first + cnt > totalChunks {
+			return .Err(acore.AcornError.New(.CorruptArchive, "entry chunk range out of bounds"))
+		}
+		var j: I64 = 0
+		for j < cnt {
+			let plain = try DecodeChunkAt(archiveBytes, manifest, env, first + j, cipherOpt, opts.limits)
+			if plain.Len() > 0 {
+				out.AppendSlice(plain.AsSlice())
+			}
+			j += 1
+		}
+	}
+
+	if out.Len() != sz {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "reconstructed entry size mismatch: " + safeTarget))
+	}
+	if !EqualDigest32(blake3.Hash(out.AsSlice()), entry.fileBlake3) {
+		return .Err(acore.AcornError.New(.IntegrityMismatch, "file BLAKE3 mismatch: " + safeTarget))
+	}
+	.Ok(out)
+}

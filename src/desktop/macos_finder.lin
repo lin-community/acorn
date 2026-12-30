@@ -1,0 +1,169 @@
+//! macOS Finder Quick Actions (`~/Library/Services/*.workflow`) generator for `acorn`.
+//!
+//! Pure user-space XML plists requiring zero root privileges, cleanly removable on uninstall.
+
+fun EscapeXml(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'&' {
+			sb.Append("&amp;")
+		} else if b == b'<' {
+			sb.Append("&lt;")
+		} else if b == b'>' {
+			sb.Append("&gt;")
+		} else if b == b'"' {
+			sb.Append("&quot;")
+		} else if b == b'\'' {
+			sb.Append("&apos;")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun BuildMacWorkflowPlist(menuTitle: String) -> String {
+	let titleXml = EscapeXml(menuTitle)
+	#"<?xml version="1.0" encoding="UTF-8"?>\#n"# + #"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\#n"# + """
+		<plist version="1.0">
+		<dict>
+		  <key>NSServices</key>
+		  <array>
+		    <dict>
+
+		""" + """
+		      <key>NSMenuItem</key>
+		      <dict>
+		        <key>default</key>
+
+		""" + "        <string>" + titleXml + "</string>\n      </dict>\n" + "      <key>NSMessage</key>\n      <string>runWorkflowAsService</string>\n" + "      <key>NSSendFileTypes</key>\n      <array>\n" + "        <string>public.item</string>\n      </array>\n" + "    </dict>\n  </array>\n</dict>\n</plist>\n"
+}
+
+fun BuildMacWorkflowDoc(shellScript: String) -> String {
+	let cmdXml = EscapeXml(shellScript)
+	#"<?xml version="1.0" encoding="UTF-8"?>\#n"# +
+		#"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\#n"# +
+		#"<plist version="1.0">\#n<dict>\#n"# +
+		"  <key>AMApplicationBuild</key>\n  <string>523</string>\n" +
+		"  <key>AMApplicationVersion</key>\n  <string>2.10</string>\n" + """
+		  <key>actions</key>
+		  <array>
+		    <dict>
+		      <key>action</key>
+		      <dict>
+
+		""" + "        <key>AMActionVersion</key>\n        <string>2.0.3</string>\n" + """
+		        <key>BundleIdentifier</key>
+		        <string>com.apple.RunShellScript</string>
+
+		""" + "        <key>ActionParameters</key>\n        <dict>\n" + "          <key>COMMAND_STRING</key>\n          <string>" + cmdXml + "</string>\n" + "          <key>inputMethod</key>\n          <integer>1</integer>\n" + "          <key>shell</key>\n          <string>/bin/sh</string>\n" + "        </dict>\n      </dict>\n    </dict>\n  </array>\n" + "  <key>workflowMetaData</key>\n  <dict>\n" + """
+		    <key>workflowTypeIdentifier</key>
+		    <string>com.apple.Automator.servicesMenu</string>
+
+		""" + "  </dict>\n</dict>\n</plist>\n"
+}
+
+fun PushMacWorkflow(
+	files: List[DesktopAction],
+	removeDirs: List[String],
+	home: String,
+	bundleName: String,
+	menuTitle: String,
+	script: String,
+) {
+	let wfDir = home + "/Library/Services/" + bundleName + ".workflow"
+	files.Push(DesktopAction{
+		path: wfDir + "/Contents/Info.plist"
+		content: BuildMacWorkflowPlist(menuTitle)
+		executable: false
+		kind: "file"
+	})
+	files.Push(DesktopAction{
+		path: wfDir + "/Contents/document.wflow"
+		content: BuildMacWorkflowDoc(script)
+		executable: false
+		kind: "file"
+	})
+	removeDirs.Push(wfDir)
+}
+
+/// Appends Bandizip-grade Finder Quick Actions workflows for macOS.
+pub fun AddMacOsFinderActions(
+	files: List[DesktopAction],
+	removeDirs: List[String],
+	home: String,
+	binPath: String,
+	lang: DesktopLang,
+) {
+	let isEn = lang == .En
+	let openTitle = if isEn {
+		"Open with Acorn"
+	} else {
+		"用 Acorn 打开"
+	}
+	let smartTitle = if isEn {
+		"Smart Extract (Acorn)"
+	} else {
+		"智能解压 (Acorn)"
+	}
+	let packAcornTitle = if isEn {
+		"Compress to .acorn (Self-Heal)"
+	} else {
+		"压缩为 .acorn (自愈)"
+	}
+	let packZipTitle = if isEn {
+		"Compress to .zip"
+	} else {
+		"压缩为 .zip"
+	}
+	let addDialogTitle = if isEn {
+		"Add to Archive (Acorn)..."
+	} else {
+		"添加到压缩文件 (Acorn)..."
+	}
+
+	PushMacWorkflow(
+		files,
+		removeDirs,
+		home,
+		"Open with Acorn",
+		openTitle,
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath + #"' gui "$1"\#n"#,
+	)
+	PushMacWorkflow(
+		files,
+		removeDirs,
+		home,
+		"Smart Extract (Acorn)",
+		smartTitle,
+		#"set -eu\#nfor f in "$@"; do\#n  '"# + binPath + #"' x --smart -- "$f"\#ndone\#n"#,
+	)
+	PushMacWorkflow(
+		files,
+		removeDirs,
+		home,
+		"Compress to .acorn (Acorn)",
+		packAcornTitle,
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath +
+			#"' quick-pack --format acorn --solid --recovery 5 -- "$@"\#n"#,
+	)
+	PushMacWorkflow(
+		files,
+		removeDirs,
+		home,
+		"Compress to .zip (Acorn)",
+		packZipTitle,
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath + #"' quick-pack --format zip -- "$@"\#n"#,
+	)
+	PushMacWorkflow(
+		files,
+		removeDirs,
+		home,
+		"Add to Archive (Acorn)",
+		addDialogTitle,
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath + #"' gui --pack -- "$@"\#n"#,
+	)
+}

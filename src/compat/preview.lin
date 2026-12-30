@@ -1,0 +1,219 @@
+//! Safe bounded instant entry previewing (`<= 512 KiB`, UTF-8 text + raster image allowlist).
+//!
+//! Strictly forbids raw SVG/HTML/XML from `isImage` preview rendering to block XSS/script vectors.
+
+import acorn.core as acore
+import acorn.format as aformat
+import acorn.security as asec
+import zip
+
+/// Strict hard upper bound for instant entry preview payloads (512 KiB).
+pub const DEFAULT_PREVIEW_MAX_BYTES: I64 = 524_288
+
+/// Safe bounded preview payload returned by `PreviewArchiveEntry` / `PreviewEntryBytes`.
+pub struct PreviewEntryResult {
+	pub path: String
+	pub mimeKind: String
+	pub isText: Bool
+	pub isImage: Bool
+	pub truncated: Bool
+	pub totalSize: I64
+	pub textContent: String
+	pub imageBase64: String
+}
+
+fun DetectSafeRasterMime(raw: Slice[U8]) -> String {
+	if raw.Len() >= 8 && raw[0] == 0x89u8 && raw[1] == 0x50u8 && raw[2] == 0x4Eu8 &&
+			raw[3] == 0x47u8 && raw[4] == 0x0Du8 && raw[5] == 0x0Au8 && raw[6] == 0x1Au8 &&
+			raw[7] == 0x0Au8 {
+		return "image/png"
+	}
+	if raw.Len() >= 3 && raw[0] == 0xFFu8 && raw[1] == 0xD8u8 && raw[2] == 0xFFu8 {
+		return "image/jpeg"
+	}
+	if raw.Len() >= 6 && raw[0] == b'G' && raw[1] == b'I' && raw[2] == b'F' &&
+			raw[3] == b'8' && (raw[4] == b'7' || raw[4] == b'9') && raw[5] == b'a' {
+		return "image/gif"
+	}
+	if raw.Len() >= 12 && raw[0] == b'R' && raw[1] == b'I' && raw[2] == b'F' &&
+			raw[3] == b'F' && raw[8] == b'W' && raw[9] == b'E' && raw[10] == b'B' && raw[11] == b'P' {
+		return "image/webp"
+	}
+	""
+}
+
+fun IsValidUtf8Text(data: Slice[U8]) -> Bool {
+	var i: I64 = 0
+	for i < data.Len() {
+		let b0 = data[i]
+		if b0 == 0u8 {
+			return false
+		}
+		if b0 < 0x80u8 {
+			if b0 < 32u8 && b0 != b'\n' && b0 != b'\r' && b0 != b'\t' && b0 != 0x0Cu8 {
+				return false
+			}
+			i += 1
+			continue
+		}
+		if (b0 & 0xE0u8) == 0xC0u8 {
+			if i + 1 >= data.Len() || (data[i + 1] & 0xC0u8) != 0x80u8 || b0 < 0xC2u8 {
+				return false
+			}
+			i += 2
+			continue
+		}
+		if (b0 & 0xF0u8) == 0xE0u8 {
+			if i + 2 >= data.Len() || (data[i + 1] & 0xC0u8) != 0x80u8 || (data[i + 2] & 0xC0u8) != 0x80u8 {
+				return false
+			}
+			i += 3
+			continue
+		}
+		if (b0 & 0xF8u8) == 0xF0u8 {
+			if i + 3 >= data.Len() || b0 > 0xF4u8 || (data[i + 1] & 0xC0u8) != 0x80u8 ||
+					(data[i + 2] & 0xC0u8) != 0x80u8 || (data[i + 3] & 0xC0u8) != 0x80u8 {
+				return false
+			}
+			i += 4
+			continue
+		}
+		return false
+	}
+	true
+}
+
+fun EncodeBase64(data: Slice[U8]) -> String {
+	let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	let sb = StringBuilder.WithCapacity((data.Len() + 2) / 3 * 4)
+	var i: I64 = 0
+	for i < data.Len() {
+		let b0 = data[i] as I64
+		let has1 = i + 1 < data.Len()
+		let has2 = i + 2 < data.Len()
+		let b1 = if has1 { data[i + 1] as I64 } else { 0 }
+		let b2 = if has2 { data[i + 2] as I64 } else { 0 }
+		let n = (b0 << 16) | (b1 << 8) | b2
+		sb.AppendByte(alphabet.ByteAt((n >> 18) & 63))
+		sb.AppendByte(alphabet.ByteAt((n >> 12) & 63))
+		sb.AppendByte(if has1 {
+			alphabet.ByteAt((n >> 6) & 63)
+		} else {
+			b'='
+		})
+		sb.AppendByte(if has2 { alphabet.ByteAt(n & 63) } else { b'=' })
+		i += 3
+	}
+	sb.Build()
+}
+
+/// Classifies and safely formats raw entry bytes into a bounded `PreviewEntryResult` (`<= 512 KiB`).
+pub fun PreviewEntryBytes(entryPath: String, raw: Slice[U8], maxBytes: I64) -> PreviewEntryResult {
+	var cap = maxBytes
+	if cap <= 0 || cap > DEFAULT_PREVIEW_MAX_BYTES {
+		cap = DEFAULT_PREVIEW_MAX_BYTES
+	}
+	let totalSize = raw.Len()
+	let rasterMime = DetectSafeRasterMime(raw)
+	if rasterMime.Len() > 0 && totalSize <= cap {
+		return PreviewEntryResult{
+			path: entryPath
+			mimeKind: rasterMime
+			isText: false
+			isImage: true
+			truncated: false
+			totalSize: totalSize
+			textContent: ""
+			imageBase64: EncodeBase64(raw)
+		}
+	}
+	let truncated = totalSize > cap
+	var take = if truncated { cap } else { totalSize }
+	if truncated {
+		for take > 0 && (raw[take - 1] & 0xC0u8) == 0x80u8 {
+			take -= 1
+		}
+		if take > 0 && raw[take - 1] >= 0xC0u8 {
+			take -= 1
+		}
+	}
+	let slice = raw[0..take]
+	if IsValidUtf8Text(slice) {
+		return PreviewEntryResult{
+			path: entryPath
+			mimeKind: "text/plain"
+			isText: true
+			isImage: false
+			truncated: truncated
+			totalSize: totalSize
+			textContent: if slice.Len() > 0 {
+				String.FromBytes(slice)
+			} else {
+				""
+			}
+			imageBase64: ""
+		}
+	}
+	PreviewEntryResult{
+		path: entryPath
+		mimeKind: if rasterMime.Len() > 0 {
+			rasterMime
+		} else {
+			"application/octet-stream"
+		}
+		isText: false
+		isImage: false
+		truncated: truncated
+		totalSize: totalSize
+		textContent: ""
+		imageBase64: ""
+	}
+}
+
+/// Reads raw bytes for a single entry from any supported in-memory archive format.
+pub fun ReadArchiveEntryFromBytes(
+	archivePath: String,
+	archiveBytes: Slice[U8],
+	entryPath: String,
+	opts: asec.ExtractOptions,
+) -> List[U8] ! acore.AcornError {
+	let safeTarget = try asec.ValidateArchivePath(entryPath, opts.limits.maxPathLen)
+	let fmt = try DetectFormat(archivePath, archiveBytes)
+	if fmt == .Acorn {
+		return aformat.ReadAcornEntryBytes(archiveBytes, safeTarget, opts)
+	}
+	if fmt == .Zip {
+		let buf = List[U8].WithCapacity(archiveBytes.Len())
+		buf.AppendSlice(archiveBytes)
+		let zLimits = ZipLimitsFrom(opts.limits)
+		let arch = match zip.Archive.OpenWithLimits(buf, zLimits) {
+			.Ok(a) => a
+			.Err(err) => return .Err(MapZipError(err))
+		}
+		for ze in arch.Entries() {
+			let safe = try asec.ValidateArchivePath(ze.name, opts.limits.maxPathLen)
+			if safe == safeTarget {
+				if ze.IsDir() || ze.IsSymlink() {
+					return .Err(acore.AcornError.New(.InvalidArgument, "archive entry is not a regular file: " + safeTarget))
+				}
+				let payload = match arch.ReadEntrySecure(ze, zLimits) {
+					.Ok(b) => b
+					.Err(err) => return .Err(MapZipError(err))
+				}
+				try opts.limits.CheckExpansionRatio(ze.CompressedSize64(), payload.Len())
+				return .Ok(payload)
+			}
+		}
+		return .Err(acore.AcornError.New(.InvalidArgument, "archive entry not found: " + safeTarget))
+	}
+	let entries = try ExtractFormat(fmt, archiveBytes, opts)
+	for e in entries {
+		if e.path == safeTarget {
+			if e.kind != .File {
+				return .Err(acore.AcornError.New(.InvalidArgument, "archive entry is not a regular file: " + safeTarget))
+			}
+			return .Ok(e.data)
+		}
+	}
+	.Err(acore.AcornError.New(.InvalidArgument, "archive entry not found: " + safeTarget))
+}

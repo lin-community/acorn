@@ -53,6 +53,17 @@ fun TestGuiCliArgsParsing(t: ^testing.Test) {
 		.Ok(_) => t.Fail("port > 65535 must be rejected")
 		.Err(_) => {}
 	}
+
+	let c3 = match ParseCliArgs(["acorn", "gui", "--pack", "--vault", "src", "docs"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ParseCliArgs gui --pack --vault failed: " + e)
+			return
+		}
+	}
+	t.Equal(c3.guiMode, "pack")
+	t.Assert(c3.guiVault)
+	t.Equal(c3.positionals.Len(), 2)
 }
 
 @Test
@@ -134,11 +145,17 @@ fun TestGuiStaticAssetsAndHostCheck(t: ^testing.Test) {
 	let css = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/app.css"; host: host })
 	t.Equal(css.status, 200)
 	t.Assert(css.body.Contains("--paper"))
+	t.Assert(css.body.Contains("#f5f5f7"))
+	t.Assert(css.body.Contains("#007aff"))
+	t.Assert(css.body.Contains("macos-dark"))
+	t.Assert(css.body.Contains("acorn-forest"))
 
 	let js = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/app.js"; host: host })
 	t.Equal(js.status, 200)
 	t.Assert(js.body.Contains("history.replaceState"))
 	t.Assert(js.body.Contains("X-Acorn-Token"))
+	t.Assert(js.body.Contains("/api/archive/preview"))
+	t.Assert(js.body.Contains("/api/desktop/install"))
 
 	let svg = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/acorn.svg"; host: host })
 	t.Equal(svg.status, 200)
@@ -177,7 +194,7 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 	let unauth = HandleGuiRequest(ctx, GuiHttpRequest{ method: "GET"; path: "/api/status"; host: host })
 	t.Equal(unauth.status, 403)
 
-	// 2. Authorized status returns version 0.1.1
+	// 2. Authorized status returns version 0.2.0
 	let st = HandleGuiRequest(ctx, GuiHttpRequest{
 		method: "GET"
 		path: "/api/status"
@@ -186,7 +203,7 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 		token: .Some(tok)
 	})
 	t.Equal(st.status, 200)
-	t.Assert(st.body.Contains(#""version":"0.1.1""#))
+	t.Assert(st.body.Contains(#""version":"0.2.0""#))
 
 	// 3. FS browser lists temp root and sees docs dir
 	let fsBody: Map[String, json.Value] = [:]
@@ -272,6 +289,24 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 	t.Equal(listOk.status, 200)
 	t.Assert(listOk.body.Contains(#""locked":false"#))
 	t.Assert(listOk.body.Contains("docs/readme.txt"))
+	t.Assert(listOk.body.Contains(#""smartPlan""#))
+
+	// 7b. Instant entry preview via /api/archive/preview
+	let prevMap: Map[String, json.Value] = [:]
+	prevMap.Set("path", .Str(archPath))
+	prevMap.Set("entryPath", .Str("docs/readme.txt"))
+	prevMap.Set("password", .Str(secretPw))
+	let prevResp = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/preview"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(prevMap).Stringify()
+	})
+	t.Equal(prevResp.status, 200)
+	t.Assert(prevResp.body.Contains(#""isText":true"#))
+	t.Assert(prevResp.body.Contains("Forest Acorn pure-Lin GUI"))
 
 	// 8. Corrupt a byte -> /api/archive/test reports repairable -> /api/archive/repair heals!
 	let raw = match fs.ReadBytes(archPath) {
@@ -295,6 +330,7 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 	t.Equal(testBad.status, 200)
 	t.Assert(testBad.body.Contains(#""valid":false"#))
 	t.Assert(testBad.body.Contains(#""repairable":true"#))
+	t.Assert(testBad.body.Contains(#""recoveryBlocks""#))
 
 	let repMap: Map[String, json.Value] = [:]
 	repMap.Set("path", .Str(archPath))
@@ -308,6 +344,7 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 	})
 	t.Equal(repResp.status, 200)
 	t.Assert(repResp.body.Contains(#""repaired":true"#))
+	t.Assert(repResp.body.Contains(#""recoveryBlocks""#))
 
 	let testOk = HandleGuiRequest(ctx, GuiHttpRequest{
 		method: "POST"
@@ -342,6 +379,52 @@ fun TestGuiApiEndToEndPackListEncryptCorruptRepairExtractShutdown(t: ^testing.Te
 		}
 	}
 	t.Equal(restored, "Forest Acorn pure-Lin GUI end-to-end payload!\n")
+
+	// 9b. Extract Selected via /api/archive/extract-selected
+	let selDir = root + "/sel_restored"
+	let selMap: Map[String, json.Value] = [:]
+	selMap.Set("path", .Str(archPath))
+	selMap.Set("dest", .Str(selDir))
+	selMap.Set("password", .Str(secretPw))
+	selMap.Set("selectedPaths", .Arr([.Str("docs/notes.md")]))
+	let selResp = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/archive/extract-selected"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(selMap).Stringify()
+	})
+	t.Equal(selResp.status, 200)
+	t.Assert(fs.Exists(selDir + "/docs/notes.md"))
+	t.Assert(!fs.Exists(selDir + "/docs/readme.txt"))
+
+	// 9c. Desktop menu dry-run install & uninstall via /api/desktop/*
+	let deskMap: Map[String, json.Value] = [:]
+	deskMap.Set("target", .Str("windows"))
+	deskMap.Set("lang", .Str("zh"))
+	deskMap.Set("menuStyle", .Str("smart"))
+	deskMap.Set("dryRun", .Bool(true))
+	deskMap.Set("homeDir", .Str(root))
+	let deskInst = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/desktop/install"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(deskMap).Stringify()
+	})
+	t.Equal(deskInst.status, 200)
+	t.Assert(deskInst.body.Contains("acorn.ico"))
+	let deskUn = HandleGuiRequest(ctx, GuiHttpRequest{
+		method: "POST"
+		path: "/api/desktop/uninstall"
+		host: host
+		origin: origin
+		token: .Some(tok)
+		body: json.Value.Obj(deskMap).Stringify()
+	})
+	t.Equal(deskUn.status, 200)
 
 	// 10. Shutdown endpoint sets shouldShutdown=true
 	let shut = HandleGuiRequest(ctx, GuiHttpRequest{

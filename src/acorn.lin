@@ -112,34 +112,57 @@ pub import acorn.format {
 	FOOTER_MAGIC
 	HEADER_LEN
 	InspectAcorn
+	InspectAcornRecoveryBlocks
 	ListAcorn
 	MANIFEST_MAGIC
 	ManifestEntry
+	OpenAcornSessionBytes
 	PackAcorn
+	ReadAcornEntryBytes
+	RecoveryBlockMap
 	RepairAcorn
 	VerifyAcorn
 }
 
 // --- acorn.compat ---
 pub import acorn.compat {
+	ArchiveSession
+	DEFAULT_PREVIEW_MAX_BYTES
+	DeriveQuickPackStem
 	DetectFormat
 	DetectFormatFromBytes
 	DetectFormatFromPath
 	ExtractFormat
 	InspectFormat
 	ListFormat
+	OpenArchiveSessionBytes
 	PackFormat
+	ParseQuickPackFormat
+	PlanSmartExtract
+	PreviewEntryBytes
+	PreviewEntryResult
+	ReadArchiveEntryFromBytes
+	SmartExtractMode
+	SmartExtractPlan
+	StripArchiveStem
 	VerifyFormat
 }
 
 @When(BuildTarget.HAS_FS)
 pub import acorn.compat {
 	CollectEntriesFromPaths
+	ExtractFileIntoFolder
+	ExtractFileSmart
 	ExtractFileToDir
+	ExtractSelectedToDir
 	InspectFile
+	InspectFileRecoveryBlocks
 	ListFile
 	MakeTempOutputPath
+	OpenArchiveSession
 	PackPathsToFile
+	PreviewArchiveEntry
+	QuickPackFile
 	RepairFile
 	VerifyFile
 	WriteBytesAtomic
@@ -147,9 +170,16 @@ pub import acorn.compat {
 
 // --- acorn.desktop ---
 pub import acorn.desktop {
+	BuildAcornIcoBytes
+	BuildAcornPng32Bytes
+	BuildAcornSvg
 	BuildDesktopPlan
+	BuildDesktopPlanWithOptions
 	DesktopAction
+	DesktopLang
+	DesktopMenuStyle
 	DesktopPlan
+	DesktopPlanOptions
 	DesktopTarget
 	ValidateDesktopBinPath
 }

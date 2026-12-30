@@ -1,0 +1,316 @@
+//! Embedded offline HTML5 modal dialogs for `acorn gui` (FS browser, 4-preset Pack,
+//! Smart Extract, RS Block Health Heatmap, Desktop Menu Settings, and Password unlock).
+
+fun GuiHtmlModals() -> String {
+	"""
+	  <!-- File / Folder Browser Modal -->
+	  <div class="modal-backdrop hidden" id="fsModal">
+	    <div class="modal modal-lg">
+	      <div class="modal-head">
+	        <h2 id="fsModalTitle">浏览文件</h2>
+	        <button class="icon-close" data-close="fsModal" type="button">×</button>
+	      </div>
+	      <div class="modal-body">
+	        <div class="fs-jumps" id="fsJumps"></div>
+	        <div class="fs-nav-row">
+	          <button class="mini-btn" id="fsUpBtn" type="button">.. 上级</button>
+	          <input class="input" id="fsPathInput" type="text">
+	          <button class="mini-btn" id="fsGoBtn" type="button" data-i18n="fs.go">前往</button>
+	        </div>
+	        <input class="input" id="fsFilterInput" type="search" placeholder="筛选当前目录..." data-i18n-ph="fs.filter">
+	        <div class="fs-list" id="fsList"></div>
+	      </div>
+	      <div class="modal-foot">
+	        <span class="muted" id="fsSelHint"></span>
+	        <div class="foot-actions">
+	          <button class="btn" data-close="fsModal" type="button" data-i18n="common.cancel">取消</button>
+	          <button class="btn primary" id="fsConfirmBtn" type="button" data-i18n="common.confirm">确定</button>
+	        </div>
+	      </div>
+	    </div>
+	  </div>
+
+	  <!-- Pack Modal (4 Preset Cards) -->
+	  <div class="modal-backdrop hidden" id="packModal">
+	    <div class="modal modal-lg">
+	      <div class="modal-head">
+	        <h2 data-i18n="pack.title">新建压缩归档</h2>
+	        <button class="icon-close" data-close="packModal" type="button">×</button>
+	      </div>
+	      <div class="modal-body form-stack">
+	        <div class="preset-grid" id="packPresets">
+	          <button class="preset-card" data-preset="zip" type="button">
+	            <strong data-i18n="preset.zip.title">通用 .zip</strong>
+	            <span class="muted" data-i18n="preset.zip.desc">跨平台通用兼容</span>
+	          </button>
+	          <button class="preset-card active" data-preset="acorn" type="button">
+	            <strong data-i18n="preset.acorn.title">自愈 .acorn</strong>
+	            <span class="muted" data-i18n="preset.acorn.desc">Zstd + Solid + RS 5%</span>
+	          </button>
+	          <button class="preset-card" data-preset="vault" type="button">
+	            <strong data-i18n="preset.vault.title">加密保险箱</strong>
+	            <span class="muted" data-i18n="preset.vault.desc">AES-GCM + -mhe + RS 10%</span>
+	          </button>
+	          <button class="preset-card" data-preset="tarzst" type="button">
+	            <strong data-i18n="preset.tarzst.title">极速 .tar.zst</strong>
+	            <span class="muted" data-i18n="preset.tarzst.desc">Linux / CI 分发首选</span>
+	          </button>
+	        </div>
+	        <div class="field">
+	          <div class="field-row">
+	            <label data-i18n="pack.inputs">待压缩文件 / 目录</label>
+	            <button class="mini-btn" id="packPickInputs" type="button" data-i18n="pack.addFiles">选择文件/目录...</button>
+	          </div>
+	          <div class="chips-box" id="packInputsList"></div>
+	        </div>
+	        <div class="grid-2">
+	          <div class="field">
+	            <label data-i18n="pack.output">输出归档路径</label>
+	            <div class="input-with-btn">
+	              <input class="input" id="packOutput" type="text" placeholder="/path/to/archive.acorn">
+	              <button class="mini-btn" id="packPickDir" type="button" data-i18n="common.browse">目录...</button>
+	            </div>
+	          </div>
+	          <div class="field">
+	            <label data-i18n="pack.format">归档格式</label>
+	            <select class="input" id="packFormat">
+	              <option value="acorn">.acorn (ACRN v1)</option>
+	              <option value="zip">.zip</option>
+	              <option value="tar.zst">.tar.zst</option>
+	              <option value="tar.gz">.tar.gz</option>
+	              <option value="tar.lz4">.tar.lz4</option>
+	              <option value="tar.br">.tar.br</option>
+	              <option value="tar">.tar</option>
+	            </select>
+	          </div>
+	        </div>
+	        <div class="grid-3">
+	          <div class="field">
+	            <label data-i18n="pack.codec">压缩算法</label>
+	            <select class="input" id="packCodec">
+	              <option value="zstd">zstd</option>
+	              <option value="lz4">lz4</option>
+	              <option value="brotli">brotli</option>
+	              <option value="gzip">gzip</option>
+	              <option value="store">store</option>
+	            </select>
+	          </div>
+	          <div class="field">
+	            <label><span data-i18n="pack.level">压缩等级</span> (<span id="packLevelVal">3</span>)</label>
+	            <input id="packLevel" type="range" min="1" max="9" value="3">
+	          </div>
+	          <div class="field">
+	            <label><span data-i18n="pack.recovery">RS 自愈冗余</span> (<span id="packRecVal">5</span>%)</label>
+	            <input id="packRecovery" type="range" min="0" max="50" value="5">
+	          </div>
+	        </div>
+	        <div class="grid-2">
+	          <div class="field">
+	            <label data-i18n="pack.password">AES-256-GCM 密码（可选）</label>
+	            <input class="input" id="packPassword" type="password" autocomplete="new-password" placeholder="留空则不加密">
+	          </div>
+	          <div class="field">
+	            <label data-i18n="pack.kdf">Argon2id 强度</label>
+	            <select class="input" id="packKdf">
+	              <option value="standard">standard (19 MiB, t=2)</option>
+	              <option value="high">high (64 MiB, t=3)</option>
+	              <option value="fast">fast (1 MiB, t=1)</option>
+	            </select>
+	          </div>
+	        </div>
+	        <div class="check-row">
+	          <label class="check"><input id="packSolid" type="checkbox" checked> <span data-i18n="pack.solid">固实压缩 (--solid)</span></label>
+	          <label class="check"><input id="packHideNames" type="checkbox"> <span data-i18n="pack.hideNames">隐藏文件名 (-mhe)</span></label>
+	        </div>
+	        <div class="result-box hidden" id="packResult"></div>
+	      </div>
+	      <div class="modal-foot">
+	        <span class="muted" id="packHint"></span>
+	        <div class="foot-actions">
+	          <button class="btn" data-close="packModal" type="button" data-i18n="common.cancel">取消</button>
+	          <button class="btn primary" id="packSubmitBtn" type="button" data-i18n="pack.run">开始压缩</button>
+	        </div>
+	      </div>
+	    </div>
+	  </div>
+
+	  <!-- Smart Extract Modal -->
+	  <div class="modal-backdrop hidden" id="extractModal">
+	    <div class="modal">
+	      <div class="modal-head">
+	        <h2 id="extModalTitle" data-i18n="ext.title">智能安全解压</h2>
+	        <button class="icon-close" data-close="extractModal" type="button">×</button>
+	      </div>
+	      <div class="modal-body form-stack">
+	        <div class="smart-hint-box" id="extSmartHint"></div>
+	        <div class="grid-2">
+	          <div class="field">
+	            <label data-i18n="ext.mode">解压策略</label>
+	            <select class="input" id="extMode">
+	              <option value="smart" data-i18n="ext.modeSmart">智能解压（单根直出 / 多根建目录）</option>
+	              <option value="into-folder" data-i18n="ext.modeFolder">总是解压到同名目录</option>
+	              <option value="direct" data-i18n="ext.modeDirect">直接解压到指定目录</option>
+	            </select>
+	          </div>
+	          <div class="field">
+	            <label data-i18n="ext.dest">目标基准目录</label>
+	            <div class="input-with-btn">
+	              <input class="input" id="extDest" type="text">
+	              <button class="mini-btn" id="extPickDest" type="button" data-i18n="common.browse">浏览...</button>
+	            </div>
+	          </div>
+	        </div>
+	        <div class="field">
+	          <label data-i18n="ext.password">密码（如已加密）</label>
+	          <input class="input" id="extPassword" type="password" autocomplete="current-password">
+	        </div>
+	        <div class="grid-3">
+	          <div class="field"><label>Max MiB</label><input class="input" id="extMaxMiB" type="number" min="1" value="1024"></div>
+	          <div class="field"><label>Max Files</label><input class="input" id="extMaxFiles" type="number" min="1" value="100000"></div>
+	          <div class="field"><label>Max Ratio</label><input class="input" id="extMaxRatio" type="number" min="1" value="100"></div>
+	        </div>
+	        <label class="check"><input id="extOverwrite" type="checkbox"> <span data-i18n="ext.overwrite">覆盖已存在的同名文件</span></label>
+	        <div class="result-box hidden" id="extResult"></div>
+	      </div>
+	      <div class="modal-foot">
+	        <span class="muted" data-i18n="ext.guard">Zip-Slip / 符号链接 / 炸弹防护已启用</span>
+	        <div class="foot-actions">
+	          <button class="btn" data-close="extractModal" type="button" data-i18n="common.cancel">取消</button>
+	          <button class="btn primary" id="extSubmitBtn" type="button" data-i18n="ext.run">立即解压</button>
+	        </div>
+	      </div>
+	    </div>
+	  </div>
+
+	  <!-- Test & Repair Modal with RS Block Health Heatmap -->
+	  <div class="modal-backdrop hidden" id="healthModal">
+	    <div class="modal modal-lg">
+	      <div class="modal-head">
+	        <h2 id="healthTitle">校验与自愈报告</h2>
+	        <button class="icon-close" data-close="healthModal" type="button">×</button>
+	      </div>
+	      <div class="modal-body form-stack">
+	        <div class="rs-heatmap-box hidden" id="rsHeatmapBox">
+	          <div class="field-row">
+	            <strong data-i18n="rs.title">Reed-Solomon 分块健康热力图</strong>
+	            <div class="rs-legend">
+	              <span><i class="rs-dot healthy"></i><span data-i18n="rs.healthy">健康</span></span>
+	              <span><i class="rs-dot corrupt"></i><span data-i18n="rs.corrupt">损坏</span></span>
+	              <span><i class="rs-dot healed"></i><span data-i18n="rs.healed">已自愈</span></span>
+	            </div>
+	          </div>
+	          <div class="rs-grid" id="rsHeatmapGrid"></div>
+	        </div>
+	        <div class="field" id="repairOutField">
+	          <label data-i18n="rep.output">修复输出路径（留空则原位原子修复）</label>
+	          <input class="input" id="repairOutput" type="text" placeholder="留空表示原子覆写当前归档">
+	        </div>
+	        <div class="result-box" id="healthResult"></div>
+	      </div>
+	      <div class="modal-foot">
+	        <span class="muted">BLAKE3 + Reed-Solomon GF(2^8)</span>
+	        <div class="foot-actions">
+	          <button class="btn" data-close="healthModal" type="button" data-i18n="common.close">关闭</button>
+	          <button class="btn primary" id="healthActionBtn" type="button" data-i18n="rep.run">执行修复</button>
+	        </div>
+	      </div>
+	    </div>
+	  </div>
+
+	  <!-- Settings & Desktop Context Menu Modal -->
+	  <div class="modal-backdrop hidden" id="settingsModal">
+	    <div class="modal">
+	      <div class="modal-head">
+	        <h2 data-i18n="settings.title">外观与桌面右键菜单</h2>
+	        <button class="icon-close" data-close="settingsModal" type="button">×</button>
+	      </div>
+	      <div class="modal-body form-stack">
+	        <div class="grid-2">
+	          <div class="field">
+	            <label data-i18n="settings.theme">界面主题</label>
+	            <select class="input" id="setTheme">
+	              <option value="macos-light">macOS Light (Default)</option>
+	              <option value="macos-dark">macOS Dark</option>
+	              <option value="acorn-forest">Acorn Forest</option>
+	            </select>
+	          </div>
+	          <div class="field">
+	            <label data-i18n="settings.lang">界面语言</label>
+	            <select class="input" id="setLang">
+	              <option value="zh">简体中文</option>
+	              <option value="en">English</option>
+	            </select>
+	          </div>
+	        </div>
+	        <hr class="divider">
+	        <strong data-i18n="settings.menuTitle">Bandizip 级系统右键菜单（零 Root / 零 UAC）</strong>
+	        <div class="grid-3">
+	          <div class="field">
+	            <label data-i18n="settings.target">桌面环境</label>
+	            <select class="input" id="deskTarget">
+	              <option value="auto">auto</option>
+	              <option value="windows">windows</option>
+	              <option value="macos">macos</option>
+	              <option value="uos">uos</option>
+	              <option value="kylin">kylin</option>
+	              <option value="kde">kde</option>
+	              <option value="gnome">gnome</option>
+	              <option value="xdg">xdg</option>
+	            </select>
+	          </div>
+	          <div class="field">
+	            <label data-i18n="settings.menuStyle">菜单风格</label>
+	            <select class="input" id="deskStyle">
+	              <option value="smart">smart</option>
+	              <option value="cascaded">cascaded</option>
+	              <option value="flat">flat</option>
+	            </select>
+	          </div>
+	          <div class="field">
+	            <label data-i18n="settings.menuLang">菜单语言</label>
+	            <select class="input" id="deskLang">
+	              <option value="auto">auto</option>
+	              <option value="zh">zh</option>
+	              <option value="en">en</option>
+	            </select>
+	          </div>
+	        </div>
+	        <div class="check-row">
+	          <button class="btn primary" id="btnDeskInstall" type="button" data-i18n="settings.install">安装右键菜单</button>
+	          <button class="btn" id="btnDeskDryRun" type="button" data-i18n="settings.preview">预览清单</button>
+	          <button class="btn danger" id="btnDeskUninstall" type="button" data-i18n="settings.uninstall">卸载右键菜单</button>
+	        </div>
+	        <div class="result-box hidden" id="deskResult"></div>
+	      </div>
+	      <div class="modal-foot">
+	        <span class="muted">HKCU / Finder Quick Actions / XDG</span>
+	        <div class="foot-actions">
+	          <button class="btn" data-close="settingsModal" type="button" data-i18n="common.close">关闭</button>
+	        </div>
+	      </div>
+	    </div>
+	  </div>
+
+	  <!-- Password Unlock Modal -->
+	  <div class="modal-backdrop hidden" id="pwModal">
+	    <div class="modal modal-sm">
+	      <div class="modal-head">
+	        <h2 data-i18n="pw.title">输入归档密码</h2>
+	        <button class="icon-close" data-close="pwModal" type="button">×</button>
+	      </div>
+	      <div class="modal-body form-stack">
+	        <p class="muted" id="pwDesc" data-i18n="pw.desc">密码仅保存在当前会话内存中，绝不写入日志或磁盘。</p>
+	        <input class="input" id="pwInput" type="password" autocomplete="current-password">
+	        <div class="result-box hidden" id="pwError"></div>
+	      </div>
+	      <div class="modal-foot">
+	        <span></span>
+	        <div class="foot-actions">
+	          <button class="btn" data-close="pwModal" type="button" data-i18n="common.cancel">取消</button>
+	          <button class="btn primary" id="pwSubmitBtn" type="button" data-i18n="pw.unlock">解锁</button>
+	        </div>
+	      </div>
+	    </div>
+	  </div>
+	"""
+}

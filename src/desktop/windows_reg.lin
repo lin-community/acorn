@@ -1,0 +1,277 @@
+//! Zero-UAC Windows Explorer (`HKCU\Software\Classes`) Bandizip-grade context menu `.reg` generator.
+//!
+//! Features:
+//! - 100% HKCU user-scope (zero HKLM, zero UAC on install/uninstall)
+//! - Double-click `.acorn` opens safe GUI preview (`acorn gui "%1"`)
+//! - Bilingual Chinese/English labels with keyboard mnemonics and `acorn.ico` on EVERY entry
+//! - Smart / Cascaded / Flat menu styles using pure HKCU `MUIVerb` + `SubCommands=""` nested `shell\` keys
+//! - Complete reversible `BuildWindowsUninstallReg()` cleaning every registered HKCU key
+
+import acorn.core as acore
+
+struct WinMenuStrings {
+	progDesc: String
+	openPreview: String
+	smartExtract: String
+	extractHere: String
+	extractFolder: String
+	verifySubmenu: String
+	verifyBlake3: String
+	repairRs: String
+	packAcorn: String
+	packZip: String
+	packDialog: String
+	moreSubmenu: String
+	packTarZst: String
+	packVault: String
+	packAdmin: String
+	rootMenu: String
+}
+
+fun WinStringsFor(lang: DesktopLang) -> WinMenuStrings {
+	if lang == .En {
+		return WinMenuStrings{
+			progDesc: "Acorn Self-Healing Archive"
+			openPreview: "Open Preview with Acorn(&O)"
+			smartExtract: "Smart Extract (Acorn)(&E)"
+			extractHere: "Extract Here (Acorn)(&H)"
+			extractFolder: "Extract to Subfolder (Acorn)(&F)"
+			verifySubmenu: "Acorn Verify & Heal"
+			verifyBlake3: "Verify Integrity (BLAKE3)(&T)"
+			repairRs: "Reed-Solomon Self-Heal Repair(&R)"
+			packAcorn: #"Add to "<name>.acorn" [Self-Heal](&A)"#
+			packZip: #"Add to "<name>.zip"(&Q)"#
+			packDialog: "Add to Archive (Acorn)...(&L)"
+			moreSubmenu: "Acorn More"
+			packTarZst: "Add to .tar.zst(&Z)"
+			packVault: "Create Encrypted Vault (-mhe)...(&V)"
+			packAdmin: "Compress as Administrator(&Y)"
+			rootMenu: "Acorn Archiver"
+		}
+	}
+	WinMenuStrings{
+		progDesc: "Acorn 橡果自愈归档文件"
+		openPreview: "用 Acorn 打开预览(&O)"
+		smartExtract: "智能解压 (Acorn)(&E)"
+		extractHere: "解压到当前文件夹(&H)"
+		extractFolder: "解压到同名文件夹(&F)"
+		verifySubmenu: "Acorn 校验与自愈"
+		verifyBlake3: "校验完整性 (BLAKE3)(&T)"
+		repairRs: "Reed-Solomon 自愈修复(&R)"
+		packAcorn: #"添加到 "<名>.acorn" [自愈](&A)"#
+		packZip: #"添加到 "<名>.zip"(&Q)"#
+		packDialog: "添加到压缩文件 (Acorn)...(&L)"
+		moreSubmenu: "Acorn 更多"
+		packTarZst: "添加到 .tar.zst(&Z)"
+		packVault: "创建加密保险箱 (-mhe)...(&V)"
+		packAdmin: "以管理员身份压缩(&Y)"
+		rootMenu: "Acorn 橡果归档"
+	}
+}
+
+fun EscapeRegValue(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'\\' || b == b'"' {
+			sb.AppendByte(b'\\')
+		}
+		sb.AppendByte(b)
+		i += 1
+	}
+	sb.Build()
+}
+
+fun ToWindowsPath(p: String) -> String {
+	let sb = StringBuilder.WithCapacity(p.Len())
+	var i: I64 = 0
+	for i < p.Len() {
+		let b = p.ByteAt(i)
+		if b == b'/' {
+			sb.AppendByte(b'\\')
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun AppendWinVerb(sb: StringBuilder, keyPath: String, label: String, iconReg: String, cmd: String) {
+	sb.Append("[" + keyPath + "]\n")
+	sb.Append("@=\"" + EscapeRegValue(label) + "\"\n")
+	sb.Append(#""Icon"=""# + iconReg + "\"\n\n")
+	sb.Append("[" + keyPath + "\\command]\n")
+	sb.Append("@=\"" + cmd + "\"\n\n")
+}
+
+fun AppendWinSubmenuHead(sb: StringBuilder, keyPath: String, label: String, iconReg: String) {
+	sb.Append("[" + keyPath + "]\n")
+	sb.Append(#""MUIVerb"=""# + EscapeRegValue(label) + "\"\n")
+	sb.Append(#""SubCommands"=""\#n"#)
+	sb.Append(#""Icon"=""# + iconReg + "\"\n\n")
+}
+
+fun AppendPackTargetKeys(
+	sb: StringBuilder,
+	baseClass: String,
+	exe: String,
+	iconReg: String,
+	s: WinMenuStrings,
+	style: DesktopMenuStyle,
+) {
+	let cmdAcorn = #"\""# + exe + #"\" quick-pack --format acorn --solid --recovery 5 \"%1\""#
+	let cmdZip = #"\""# + exe + #"\" quick-pack --format zip \"%1\""#
+	let cmdGuiPack = #"\""# + exe + #"\" gui --pack \"%1\""#
+	let cmdTarZst = #"\""# + exe + #"\" quick-pack --format tar.zst \"%1\""#
+	let cmdVault = #"\""# + exe + #"\" gui --pack --vault \"%1\""#
+	let cmdAdmin = #"powershell.exe -NoProfile -WindowStyle Hidden -Command \"Start-Process -Verb RunAs -FilePath '"# +
+		exe + #"' -ArgumentList 'gui','--pack','%1'\""#
+
+	if style == .Cascaded {
+		let root = baseClass + #"\shell\AcornMenu"#
+		AppendWinSubmenuHead(sb, root, s.rootMenu, iconReg)
+		AppendWinVerb(sb, root + #"\shell\01PackAcorn"#, s.packAcorn, iconReg, cmdAcorn)
+		AppendWinVerb(sb, root + #"\shell\02PackZip"#, s.packZip, iconReg, cmdZip)
+		AppendWinVerb(sb, root + #"\shell\03PackGui"#, s.packDialog, iconReg, cmdGuiPack)
+		AppendWinVerb(sb, root + #"\shell\04PackTarZst"#, s.packTarZst, iconReg, cmdTarZst)
+		AppendWinVerb(sb, root + #"\shell\05PackVault"#, s.packVault, iconReg, cmdVault)
+		AppendWinVerb(sb, root + #"\shell\06PackAdmin"#, s.packAdmin, iconReg, cmdAdmin)
+		return
+	}
+
+	AppendWinVerb(sb, baseClass + #"\shell\AcornPackAcorn"#, s.packAcorn, iconReg, cmdAcorn)
+	AppendWinVerb(sb, baseClass + #"\shell\AcornPackZip"#, s.packZip, iconReg, cmdZip)
+	AppendWinVerb(sb, baseClass + #"\shell\AcornPackGui"#, s.packDialog, iconReg, cmdGuiPack)
+	if style == .Flat {
+		AppendWinVerb(sb, baseClass + #"\shell\AcornPackTarZst"#, s.packTarZst, iconReg, cmdTarZst)
+		AppendWinVerb(sb, baseClass + #"\shell\AcornPackVault"#, s.packVault, iconReg, cmdVault)
+		AppendWinVerb(sb, baseClass + #"\shell\AcornPackAdmin"#, s.packAdmin, iconReg, cmdAdmin)
+		return
+	}
+	let more = baseClass + #"\shell\AcornMore"#
+	AppendWinSubmenuHead(sb, more, s.moreSubmenu, iconReg)
+	AppendWinVerb(sb, more + #"\shell\01TarZst"#, s.packTarZst, iconReg, cmdTarZst)
+	AppendWinVerb(sb, more + #"\shell\02Vault"#, s.packVault, iconReg, cmdVault)
+	AppendWinVerb(sb, more + #"\shell\03Admin"#, s.packAdmin, iconReg, cmdAdmin)
+}
+
+fun AppendArchiveActionKeys(
+	sb: StringBuilder,
+	baseClass: String,
+	exe: String,
+	iconReg: String,
+	s: WinMenuStrings,
+	style: DesktopMenuStyle,
+	includeOpenDefault: Bool,
+) {
+	let cmdGui = #"\""# + exe + #"\" gui \"%1\""#
+	let cmdSmart = #"\""# + exe + #"\" x --smart \"%1\""#
+	let cmdHere = #"\""# + exe + #"\" x \"%1\""#
+	let cmdFolder = #"\""# + exe + #"\" x --into-folder \"%1\""#
+	let cmdTest = #"\""# + exe + #"\" gui --test \"%1\""#
+	let cmdRepair = #"\""# + exe + #"\" gui --repair \"%1\""#
+
+	if includeOpenDefault {
+		AppendWinVerb(sb, baseClass + #"\shell\open"#, s.openPreview, iconReg, cmdGui)
+	}
+	if style == .Cascaded {
+		let root = baseClass + #"\shell\AcornExtractMenu"#
+		AppendWinSubmenuHead(sb, root, s.rootMenu, iconReg)
+		AppendWinVerb(sb, root + #"\shell\01Open"#, s.openPreview, iconReg, cmdGui)
+		AppendWinVerb(sb, root + #"\shell\02Smart"#, s.smartExtract, iconReg, cmdSmart)
+		AppendWinVerb(sb, root + #"\shell\03Here"#, s.extractHere, iconReg, cmdHere)
+		AppendWinVerb(sb, root + #"\shell\04Folder"#, s.extractFolder, iconReg, cmdFolder)
+		AppendWinVerb(sb, root + #"\shell\05Test"#, s.verifyBlake3, iconReg, cmdTest)
+		AppendWinVerb(sb, root + #"\shell\06Repair"#, s.repairRs, iconReg, cmdRepair)
+		return
+	}
+
+	if !includeOpenDefault {
+		AppendWinVerb(sb, baseClass + #"\shell\AcornOpen"#, s.openPreview, iconReg, cmdGui)
+	}
+	AppendWinVerb(sb, baseClass + #"\shell\AcornSmartExtract"#, s.smartExtract, iconReg, cmdSmart)
+	AppendWinVerb(sb, baseClass + #"\shell\AcornExtractHere"#, s.extractHere, iconReg, cmdHere)
+	AppendWinVerb(sb, baseClass + #"\shell\AcornExtractFolder"#, s.extractFolder, iconReg, cmdFolder)
+	if style == .Flat {
+		AppendWinVerb(sb, baseClass + #"\shell\AcornVerify"#, s.verifyBlake3, iconReg, cmdTest)
+		AppendWinVerb(sb, baseClass + #"\shell\AcornRepair"#, s.repairRs, iconReg, cmdRepair)
+		return
+	}
+	let heal = baseClass + #"\shell\AcornVerifyHeal"#
+	AppendWinSubmenuHead(sb, heal, s.verifySubmenu, iconReg)
+	AppendWinVerb(sb, heal + #"\shell\01Verify"#, s.verifyBlake3, iconReg, cmdTest)
+	AppendWinVerb(sb, heal + #"\shell\02Repair"#, s.repairRs, iconReg, cmdRepair)
+}
+
+fun WindowsCompatExtensions() -> List[String] {
+	[".zip", ".tar", ".gz", ".tgz", ".zst", ".lz4", ".br"]
+}
+
+/// Builds the complete zero-UAC Windows `HKCU\Software\Classes` install `.reg` file.
+pub fun BuildWindowsInstallReg(
+	binPath: String,
+	iconPath: String,
+	lang: DesktopLang,
+	style: DesktopMenuStyle,
+) -> String {
+	let exe = EscapeRegValue(ToWindowsPath(binPath))
+	let iconReg = EscapeRegValue(ToWindowsPath(iconPath))
+	let s = WinStringsFor(lang)
+	let sb = StringBuilder.New()
+
+	sb.Append("Windows Registry Editor Version 5.00\n\n")
+	sb.Append("; Acorn " + acore.VERSION + " User-Scope File Association & Explorer Context Menu (Zero UAC / HKCU)\n\n")
+
+	let hkcu = #"HKEY_CURRENT_USER\Software\Classes"#
+	sb.Append("[" + hkcu + "\\.acorn]\n")
+	sb.Append(#"@="Acorn.Archive"\#n"#)
+	sb.Append(#""Content Type"="application/x-acorn"\#n\#n"#)
+
+	sb.Append("[" + hkcu + "\\Acorn.Archive]\n")
+	sb.Append("@=\"" + EscapeRegValue(s.progDesc) + "\"\n\n")
+	sb.Append("[" + hkcu + #"\Acorn.Archive\DefaultIcon]\#n"#)
+	sb.Append("@=\"" + iconReg + "\"\n\n")
+
+	AppendArchiveActionKeys(sb, hkcu + "\\Acorn.Archive", exe, iconReg, s, style, true)
+	AppendPackTargetKeys(sb, hkcu + "\\*", exe, iconReg, s, style)
+	AppendPackTargetKeys(sb, hkcu + "\\Directory", exe, iconReg, s, style)
+
+	for ext in WindowsCompatExtensions() {
+		AppendArchiveActionKeys(sb, hkcu + #"\SystemFileAssociations\"# + ext, exe, iconReg, s, style, false)
+	}
+	sb.Build()
+}
+
+/// Builds the matching zero-UAC Windows uninstall `.reg` file cleaning every registered HKCU key.
+pub fun BuildWindowsUninstallReg() -> String {
+	let sb = StringBuilder.New()
+	let hkcu = #"HKEY_CURRENT_USER\Software\Classes"#
+	sb.Append("Windows Registry Editor Version 5.00\n\n")
+	sb.Append("; Acorn " + acore.VERSION + " Clean Uninstall (HKCU)\n\n")
+	sb.Append("[-" + hkcu + "\\.acorn]\n")
+	sb.Append("[-" + hkcu + "\\Acorn.Archive]\n")
+
+	let packTargets: List[String] = [hkcu + "\\*", hkcu + "\\Directory"]
+	let packKeys: List[String] = [
+		"AcornCompress", "AcornPackAcorn", "AcornPackZip", "AcornPackGui", "AcornPackTarZst",
+		"AcornPackVault", "AcornPackAdmin", "AcornMore", "AcornMenu",
+	]
+	for tgt in packTargets {
+		for k in packKeys {
+			sb.Append("[-" + tgt + #"\shell\"# + k + "]\n")
+		}
+	}
+
+	let archKeys: List[String] = [
+		"AcornExtract", "AcornOpen", "AcornSmartExtract", "AcornExtractHere", "AcornExtractFolder",
+		"AcornVerify", "AcornRepair", "AcornVerifyHeal", "AcornExtractMenu",
+	]
+	for ext in WindowsCompatExtensions() {
+		for k in archKeys {
+			sb.Append("[-" + hkcu + #"\SystemFileAssociations\"# + ext + #"\shell\"# + k + "]\n")
+		}
+	}
+	sb.Build()
+}

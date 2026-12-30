@@ -1,0 +1,188 @@
+//! Core client state, token scrub, theme/i18n switches, API client, shortcuts, and deep-link boot.
+
+fun GuiJsCoreBundle() -> String {
+	#"""
+	  let SESSION_TOKEN = "";
+	  const hash = location.hash || "";
+	  const m = hash.match(/token=([0-9a-f]{64})/i);
+	  if (m) {
+	    SESSION_TOKEN = m[1].toLowerCase();
+	    try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+	  }
+
+	  const state = {
+	    lang: "zh", theme: "macos-light", cwd: ".", home: "", os: "", desktopTarget: "auto",
+	    archivePath: "", archivePassword: "", info: null, entries: [], locked: false, smartPlan: null,
+	    currentFolder: "", selectedEntries: new Set(), focusedPath: "",
+	    sortKey: "path", sortAsc: true, packInputs: [], extractSelectedOnly: false,
+	    fsMode: "open", fsPath: "", fsParent: "", fsEntries: [],
+	    fsSelected: new Set(), fsCallback: null, healthMode: "test"
+	  };
+
+	  const $ = (id) => document.getElementById(id);
+	  const t = (key) => (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+	  const setStatus = (msg) => { $("statusText").textContent = msg; };
+	  const openModal = (id) => $(id).classList.remove("hidden");
+	  const closeModal = (id) => $(id).classList.add("hidden");
+
+	  function fmtBytes(n) {
+	    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GiB";
+	    if (n >= 1048576) return (n / 1048576).toFixed(2) + " MiB";
+	    if (n >= 1024) return (n / 1024).toFixed(1) + " KiB";
+	    return String(n || 0) + " B";
+	  }
+	  function joinPath(base, name) {
+	    if (!base) return name;
+	    return (base.endsWith("/") || base.endsWith("\\")) ? (base + name) : (base + "/" + name);
+	  }
+	  function parentDirOf(p) {
+	    if (!p) return "";
+	    const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+	    return idx > 0 ? p.slice(0, idx) : (idx === 0 ? "/" : "");
+	  }
+
+	  let toastTimer = null;
+	  function showToast(msg) {
+	    const el = $("toast");
+	    el.textContent = msg;
+	    el.classList.remove("hidden");
+	    if (toastTimer) clearTimeout(toastTimer);
+	    toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+	  }
+
+	  function applyTheme(theme) {
+	    const valid = (theme === "macos-dark" || theme === "acorn-forest") ? theme : "macos-light";
+	    state.theme = valid;
+	    document.documentElement.dataset.theme = valid;
+	    $("themeSelect").value = valid;
+	    $("setTheme").value = valid;
+	    try { localStorage.setItem("acorn-gui-theme", valid); } catch {}
+	  }
+
+	  function applyLang(lang) {
+	    state.lang = lang === "en" ? "en" : "zh";
+	    document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+	    $("btnLang").textContent = state.lang === "zh" ? "EN" : "中文";
+	    $("setLang").value = state.lang;
+	    document.querySelectorAll("[data-i18n]").forEach((el) => {
+	      el.textContent = t(el.dataset.i18n);
+	    });
+	    document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
+	      el.placeholder = t(el.dataset.i18nPh);
+	    });
+	    try { localStorage.setItem("acorn-gui-lang", state.lang); } catch {}
+	    if (state.archivePath && state.info) {
+	      renderBreadcrumbs();
+	      renderSmartPlanBadge();
+	    }
+	  }
+
+	  async function api(path, method, payload) {
+	    if (!SESSION_TOKEN) throw new Error(t("msg.noToken"));
+	    const opts = { method: method || "POST", headers: { "X-Acorn-Token": SESSION_TOKEN } };
+	    if (payload !== undefined) {
+	      opts.headers["Content-Type"] = "application/json";
+	      opts.body = JSON.stringify(payload);
+	    }
+	    const res = await fetch(path, opts);
+	    const data = await res.json().catch(() => ({ ok: false, error: "HTTP " + res.status }));
+	    if (!res.ok || !data.ok) {
+	      const err = new Error(data.error || ("HTTP " + res.status));
+	      err.code = data.code || "";
+	      err.needsPassword = Boolean(data.needsPassword);
+	      throw err;
+	    }
+	    return data;
+	  }
+
+	  function updateToolbarState() {
+	    const hasArch = state.archivePath.length > 0;
+	    $("btnExtract").disabled = !hasArch;
+	    $("btnTest").disabled = !hasArch;
+	    $("btnRepair").disabled = !hasArch;
+	    $("btnExtractSel").disabled = !hasArch || state.selectedEntries.size === 0;
+	    $("btnPreview").disabled = !hasArch || !state.focusedPath;
+	  }
+
+	  function isAnyModalOpen() {
+	    return Array.from(document.querySelectorAll(".modal-backdrop")).some((el) => !el.classList.contains("hidden"));
+	  }
+
+	  function closeTopModalOrDrawer() {
+	    const modals = ["pwModal", "fsModal", "settingsModal", "healthModal", "extractModal", "packModal"];
+	    for (const id of modals) {
+	      if (!$(id).classList.contains("hidden")) { closeModal(id); return true; }
+	    }
+	    if (!$("previewDrawer").classList.contains("hidden")) {
+	      $("previewDrawer").classList.add("hidden");
+	      return true;
+	    }
+	    return false;
+	  }
+	"""#
+}
+
+fun GuiJsBootBundle() -> String {
+	"""
+	  // Keyboard shortcuts (Cmd/Ctrl+O, N, E, Space preview, Esc close)
+	  document.addEventListener("keydown", (ev) => {
+	    const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : "";
+	    const inInput = tag === "input" || tag === "textarea" || tag === "select";
+	    if (ev.key === "Escape") {
+	      if (closeTopModalOrDrawer()) ev.preventDefault();
+	      return;
+	    }
+	    if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey) {
+	      const k = ev.key.toLowerCase();
+	      if (k === "o") { ev.preventDefault(); $("btnOpen").click(); return; }
+	      if (k === "n") { ev.preventDefault(); openPackModal(); return; }
+	      if (k === "e" && state.archivePath) { ev.preventDefault(); openExtractModal(false); return; }
+	    }
+	    if (ev.code === "Space" && !inInput && !isAnyModalOpen() && state.focusedPath) {
+	      ev.preventDefault();
+	      openQuickPreview(state.focusedPath);
+	    }
+	  });
+
+	  // Boot theme (default: macOS Native Crisp Light), language, and deep-link mode
+	  let savedTheme = "";
+	  let savedLang = "";
+	  try {
+	    savedTheme = localStorage.getItem("acorn-gui-theme") || "";
+	    savedLang = localStorage.getItem("acorn-gui-lang") || "";
+	  } catch {}
+	  applyTheme(savedTheme || "macos-light");
+	  applyLang(savedLang || ((navigator.language || "").toLowerCase().startsWith("en") ? "en" : "zh"));
+
+	  (async () => {
+	    try {
+	      const st = await api("/api/status", "GET");
+	      state.cwd = st.cwd || ".";
+	      state.home = st.home || "";
+	      state.os = st.os || "";
+	      state.desktopTarget = st.desktopTarget || "auto";
+	      $("deskTarget").value = state.desktopTarget;
+	      $("appVersion").textContent = "v" + st.version;
+	      $("welcomeEnv").textContent = "127.0.0.1 · " + st.os + " · " + st.cwd;
+	      setStatus(t("msg.ready"));
+
+	      const mode = st.initialMode || "";
+	      const initPaths = Array.isArray(st.initialPaths) ? st.initialPaths : [];
+	      if (mode === "pack") {
+	        state.packInputs = initPaths.slice();
+	        openPackModal(st.initialVault ? "vault" : "acorn");
+	        return;
+	      }
+	      if (st.initialArchive) {
+	        await loadArchive(st.initialArchive, "");
+	        if (mode === "extract") openExtractModal(false);
+	        else if (mode === "test") openHealthModal("test");
+	        else if (mode === "repair") openHealthModal("repair");
+	      }
+	    } catch (err) {
+	      setStatus(err.message);
+	      showToast(err.message);
+	    }
+	  })();
+	"""
+}

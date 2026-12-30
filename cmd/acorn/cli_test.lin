@@ -179,13 +179,72 @@ fun TestCliDesktopInstallDryRunAndUninstall(t: ^testing.Test) {
 	t.Equal(RunDesktop(instCfg), 0)
 	t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
 
-	let unCfg = match ParseCliArgs(["acorn", "desktop", "uninstall", "--target", "uos", "-o", home]) {
+	let unCfg = match ParseCliArgs([
+		"acorn", "desktop", "uninstall", "--target", "uos", "--lang", "en", "--menu-style",
+		"cascaded", "-o", home,
+	]) {
 		.Ok(c) => c
 		.Err(e) => {
 			t.Fail(e)
 			return
 		}
 	}
+	t.Equal(unCfg.desktopLang, "en")
+	t.Equal(unCfg.desktopMenuStyle, "cascaded")
 	t.Equal(RunDesktop(unCfg), 0)
 	t.Assert(!fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS)
+@Test
+fun TestCliQuickPackAndSmartExtractFlags(t: ^testing.Test) {
+	let root = t.TempDir()
+	let src = root + "/notes.txt"
+	_ = fs.WriteText(src, "quick-pack & smart-extract cli test\n")
+
+	let qpCfg = match ParseCliArgs(["acorn", "quick-pack", "--format", "acorn", "--solid", "--recovery", "5", "-o", root, src]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunQuickPack(qpCfg), 0)
+	t.Assert(fs.Exists(root + "/notes.acorn"))
+
+	let smartOut = root + "/smart_dir"
+	let sxCfg = match ParseCliArgs(["acorn", "x", "--smart", "-o", smartOut, root + "/notes.acorn"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(sxCfg.smart)
+	t.Equal(RunExtract(sxCfg), 0)
+	t.Assert(fs.Exists(smartOut + "/notes.txt"))
+
+	let foldOut = root + "/fold_dir"
+	let fxCfg = match ParseCliArgs(["acorn", "x", "--into-folder", "-o", foldOut, root + "/notes.acorn"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(fxCfg.intoFolder)
+	t.Equal(RunExtract(fxCfg), 0)
+	t.Assert(fs.Exists(foldOut + "/notes/notes.txt"))
+
+	let onlyOut = root + "/only_dir"
+	let oxCfg = match ParseCliArgs(["acorn", "x", "--only", "notes.txt", "-o", onlyOut, root + "/notes.acorn"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(oxCfg.onlyPaths.Len(), 1)
+	t.Equal(RunExtract(oxCfg), 0)
+	t.Assert(fs.Exists(onlyOut + "/notes.txt"))
 }

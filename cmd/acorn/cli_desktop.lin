@@ -1,0 +1,106 @@
+//! CLI usage formatting, byte formatting, and `acorn desktop` subcommand runner.
+
+import acorn
+import std.os
+
+fun PrintUsage() {
+	Println("acorn " + acorn.VERSION + " (橡果) — 100% Pure-Lin modern 7z-class archiver")
+	Println("")
+	Println("Usage:")
+	Println("  acorn a|pack       [opts] <archive> <paths...>      Pack files/dirs (.acorn/.zip/.tar.*)")
+	Println("  acorn quick-pack   [--format F] [-o dir] <paths...> Bandizip-style collision-safe quick pack")
+	Println("  acorn x|extract    [opts] <archive> [-o <dir>]      Extract (--smart, --into-folder, --only P)")
+	Println("  acorn l|list       [opts] <archive>                 List archive contents & BLAKE3 digests")
+	Println("  acorn t|test       [opts] <archive>                 Verify BLAKE3/AEAD & RS recovery health")
+	Println("  acorn r|repair     <archive> [-o <repaired>]        Self-heal bit-rot via Reed-Solomon")
+	Println("  acorn info         [opts] <archive>                 Inspect header, flags & BLAKE3 root")
+	Println("  acorn desktop      install|uninstall [opts]         Manage user-space right-click menus")
+	Println("  acorn gui|ui       [--pack|--vault|--extract|--test|--repair] [paths...]")
+	Println("  acorn --version                                     Print version")
+	Println("")
+	Println("Options: -c/--codec, -l/--level, --solid, --recovery N, --password-env VAR, --hide-names,")
+	Println("  --kdf standard|high|fast, -j/--threads N, --max-bytes S, --max-files N, --max-ratio N,")
+	Println("  -o/--output P, -f/--force, --smart, --into-folder, --only P, --format acorn|zip|tar.zst,")
+	Println("  --dry-run, --target auto|windows|macos|uos|kylin|kde|gnome|xdg, --lang auto|zh|en,")
+	Println("  --menu-style smart|cascaded|flat, --port N, --no-open")
+}
+
+fun FormatBytes(n: I64) -> String {
+	if n >= 1_073_741_824 {
+		let whole = n / 1_073_741_824
+		let frac = n % 1_073_741_824 * 10 / 1_073_741_824
+		return "${whole}.${frac} GiB"
+	}
+	if n >= 1_048_576 {
+		let whole = n / 1_048_576
+		let frac = n % 1_048_576 * 10 / 1_048_576
+		return "${whole}.${frac} MiB"
+	}
+	if n >= 1_024 {
+		let whole = n / 1_024
+		let frac = n % 1_024 * 10 / 1_024
+		return "${whole}.${frac} KiB"
+	}
+	"${n} B"
+}
+
+fun RunDesktop(cfg: CliConfig) -> I64 {
+	if cfg.positionals.Len() < 1 {
+		os.WriteStderr("acorn desktop: expected `install` or `uninstall` (optional --dry-run --target ...)\n")
+		return 2
+	}
+	let action = cfg.positionals[0]
+	if action != "install" && action != "uninstall" {
+		os.WriteStderr("acorn desktop: unknown subcommand '" + action + "' (expected install or uninstall)\n")
+		return 2
+	}
+	let target = match acorn.DesktopTarget.Parse(cfg.desktopTarget) {
+		.Ok(t) => t
+		.Err(e) => {
+			os.WriteStderr(e.ToString() + "\n")
+			return 2
+		}
+	}
+	let lang = match acorn.DesktopLang.Parse(cfg.desktopLang) {
+		.Ok(l) => l
+		.Err(e) => {
+			os.WriteStderr(e.ToString() + "\n")
+			return 2
+		}
+	}
+	let style = match acorn.DesktopMenuStyle.Parse(cfg.desktopMenuStyle) {
+		.Ok(s) => s
+		.Err(e) => {
+			os.WriteStderr(e.ToString() + "\n")
+			return 2
+		}
+	}
+	let opts = acorn.DesktopInstallOptions{
+		target: target
+		dryRun: cfg.dryRun
+		homeDir: cfg.output
+		lang: lang
+		menuStyle: style
+	}
+	let repRes = if action == "install" {
+		acorn.InstallDesktop(opts)
+	} else {
+		acorn.UninstallDesktop(opts)
+	}
+	let rep = match repRes {
+		.Ok(r) => r
+		.Err(e) => {
+			os.WriteStderr(e.ToString() + "\n")
+			return 1
+		}
+	}
+	let modeTag = if rep.dryRun { "[dry-run] " } else { "" }
+	Println(modeTag + "acorn desktop " + rep.action + " (target=" + rep.target.Name() + ", ${rep.paths.Len()} paths)")
+	for p in rep.paths {
+		Println("  " + p)
+	}
+	for c in rep.commands {
+		Println("  hook: " + c)
+	}
+	0
+}

@@ -1,0 +1,233 @@
+//! Bandizip-grade Smart Extract planning, single-read archive sessions, and quick-pack
+//! stem derivation (target-agnostic, zero FFI).
+
+import acorn.core as acore
+import acorn.format as aformat
+import acorn.security as asec
+import bytes
+
+/// Extraction layout mode computed by `PlanSmartExtract`.
+pub enum SmartExtractMode {
+	DirectSingleRoot
+	CreateSubfolder
+}
+
+def SmartExtractMode: Eq, ToString {
+	pub fun Eq(self, other: SmartExtractMode) -> Bool {
+		self.Name() == other.Name()
+	}
+
+	pub fun ToString(self) -> String {
+		self.Name()
+	}
+}
+
+def SmartExtractMode {
+	/// Returns canonical lowercase identifier (`direct_single_root` or `create_subfolder`).
+	pub fun Name(self) -> String {
+		match self {
+			.DirectSingleRoot => "direct_single_root"
+			.CreateSubfolder => "create_subfolder"
+		}
+	}
+}
+
+/// Deterministic extraction layout recommendation modeled after Bandizip Smart Extract.
+pub struct SmartExtractPlan {
+	pub mode: SmartExtractMode
+	pub topLevelCount: I64
+	pub singleRootName: String
+	pub targetDir: String
+	pub reason: String
+}
+
+/// Result of a single-read archive inspection & listing session.
+pub struct ArchiveSession {
+	pub info: acore.ArchiveInfo
+	pub entries: List[acore.EntryMeta]
+	pub locked: Bool
+	pub smartPlan: SmartExtractPlan
+}
+
+fun FileBaseName(path: String) -> String {
+	var end = path.Len()
+	for end > 1 && (path.ByteAt(end - 1) == b'/' || path.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	var i = end - 1
+	for i >= 0 {
+		if path.ByteAt(i) == b'/' || path.ByteAt(i) == b'\\' {
+			return path[i + 1..end]
+		}
+		i -= 1
+	}
+	path[0..end]
+}
+
+fun JoinDirPath(baseDir: String, child: String) -> String {
+	if baseDir.Len() == 0 || baseDir == "." {
+		return child
+	}
+	if baseDir.EndsWith("/") || baseDir.EndsWith("\\") {
+		return baseDir + child
+	}
+	baseDir + "/" + child
+}
+
+/// Strips compound and single archive extensions (`.tar.zst`, `.tar.gz`, `.tar.lz4`,
+/// `.tar.br`, `.tgz`, `.tzst`, `.tlz4`, `.tbr`, `.acorn`, `.acrn`, `.zip`, `.tar`)
+/// from an archive filename or path, returning a clean folder stem.
+pub fun StripArchiveStem(archivePath: String) -> String {
+	let base = FileBaseName(archivePath)
+	let low = bytes.AsciiLower(base)
+	let exts: List[String] = [
+		".tar.zst", ".tar.gz", ".tar.lz4", ".tar.br", ".tgz", ".tzst", ".tlz4", ".tbr", ".acorn",
+		".acrn", ".zip", ".tar",
+	]
+	for ext in exts {
+		if low.EndsWith(ext) && base.Len() > ext.Len() {
+			return base[0..base.Len() - ext.Len()]
+		}
+	}
+	if base.Len() == 0 {
+		return "extracted"
+	}
+	base
+}
+
+fun TopLevelComponent(entryPath: String) -> String {
+	var start: I64 = 0
+	for start < entryPath.Len() && entryPath.ByteAt(start) == b'/' {
+		start += 1
+	}
+	var i = start
+	for i < entryPath.Len() {
+		if entryPath.ByteAt(i) == b'/' {
+			return entryPath[start..i]
+		}
+		i += 1
+	}
+	entryPath[start..entryPath.Len()]
+}
+
+/// Computes Bandizip-style Smart Extract layout:
+/// - Exactly 1 top-level item -> `DirectSingleRoot` directly into `baseDir` (zero `foo/foo/` double-nesting).
+/// - 0 or >= 2 top-level items -> `CreateSubfolder` into `<baseDir>/<stem>`.
+pub fun PlanSmartExtract(archivePath: String, baseDir: String, entries: List[acore.EntryMeta]) -> SmartExtractPlan {
+	let seen: Map[String, Bool] = [:]
+	var firstRoot = ""
+	var topCount: I64 = 0
+	for e in entries {
+		let top = TopLevelComponent(e.path)
+		if top.Len() == 0 {
+			continue
+		}
+		if seen.Get(top) == .None {
+			seen.Set(top, true)
+			if topCount == 0 {
+				firstRoot = top
+			}
+			topCount += 1
+		}
+	}
+	let cleanBase = if baseDir.Len() == 0 { "." } else { baseDir }
+	if topCount == 1 {
+		return SmartExtractPlan{
+			mode: .DirectSingleRoot
+			topLevelCount: 1
+			singleRootName: firstRoot
+			targetDir: cleanBase
+			reason: "single top-level item '" + firstRoot + "' extracts directly without double-nesting"
+		}
+	}
+	let stem = StripArchiveStem(archivePath)
+	SmartExtractPlan{
+		mode: .CreateSubfolder
+		topLevelCount: topCount
+		singleRootName: ""
+		targetDir: JoinDirPath(cleanBase, stem)
+		reason: "${topCount} top-level items extract into subfolder '" + stem + "/'"
+	}
+}
+
+/// Derives a clean default archive stem for Quick-Pack (single file `foo.txt` -> `foo`,
+/// single dir `lin` -> `lin`, multiple inputs -> first input's stem or `archive`).
+pub fun DeriveQuickPackStem(inputs: List[String]) -> String {
+	if inputs.Len() == 0 {
+		return "archive"
+	}
+	let first = FileBaseName(inputs[0])
+	if first.Len() == 0 || first == "." || first == ".." || first == "/" {
+		return "archive"
+	}
+	var dotIdx: I64 = -1
+	var i = first.Len() - 1
+	for i > 0 {
+		if first.ByteAt(i) == b'.' {
+			dotIdx = i
+			break
+		}
+		i -= 1
+	}
+	if dotIdx > 0 {
+		return first[0..dotIdx]
+	}
+	first
+}
+
+/// Parses a quick-pack format flag (`acorn`, `zip`, `tar.zst`, `tar.gz`, `tar.lz4`, `tar.br`, `tar`).
+pub fun ParseQuickPackFormat(raw: String) -> acore.ArchiveFormat ! acore.AcornError {
+	let s = bytes.AsciiLower(raw)
+	if s == "" || s == "acorn" || s == ".acorn" {
+		return .Ok(.Acorn)
+	}
+	if s == "zip" || s == ".zip" {
+		return .Ok(.Zip)
+	}
+	if s == "tar.zst" || s == ".tar.zst" || s == "tzst" {
+		return .Ok(.TarZst)
+	}
+	if s == "tar.gz" || s == ".tar.gz" || s == "tgz" {
+		return .Ok(.TarGz)
+	}
+	if s == "tar.lz4" || s == ".tar.lz4" || s == "tlz4" {
+		return .Ok(.TarLz4)
+	}
+	if s == "tar.br" || s == ".tar.br" || s == "tbr" {
+		return .Ok(.TarBr)
+	}
+	if s == "tar" || s == ".tar" {
+		return .Ok(.Tar)
+	}
+	.Err(acore.AcornError.New(.UnsupportedFormat, "unsupported quick-pack format: " + raw))
+}
+
+/// Opens an archive session from in-memory bytes in a single pass (single root BLAKE3 & KDF).
+pub fun OpenArchiveSessionBytes(
+	archivePath: String,
+	data: Slice[U8],
+	opts: asec.ExtractOptions,
+) -> ArchiveSession ! acore.AcornError {
+	let fmt = try DetectFormat(archivePath, data)
+	let baseDir = asec.ParentDirOf(archivePath)
+	let planBase = if baseDir.Len() == 0 { "." } else { baseDir }
+	if fmt == .Acorn {
+		let opened = try aformat.OpenAcornSessionBytes(data, opts)
+		let plan = PlanSmartExtract(archivePath, planBase, opened.1)
+		return .Ok(ArchiveSession{
+			info: opened.0
+			entries: opened.1
+			locked: opened.2
+			smartPlan: plan
+		})
+	}
+	let entries = try ListFormat(fmt, data, opts)
+	let info = try InspectFormat(fmt, data, opts)
+	let plan = PlanSmartExtract(archivePath, planBase, entries)
+	.Ok(ArchiveSession{
+		info: info
+		entries: entries
+		locked: false
+		smartPlan: plan
+	})
+}

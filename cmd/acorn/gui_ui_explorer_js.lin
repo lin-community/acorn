@@ -1,0 +1,317 @@
+//! Explorer view: Folder Tree sidebar, Breadcrumb bar, checkbox multi-select table,
+//! and safe Quick Preview drawer (`/api/archive/preview`).
+
+fun GuiJsExplorerBundle() -> String {
+	#"""
+	  function renderSmartPlanBadge() {
+	    const el = $("smartPlanBadge");
+	    if (!state.smartPlan) { el.textContent = ""; return; }
+	    el.textContent = state.smartPlan.mode === "direct_single_root"
+	      ? t("smart.single")
+	      : t("smart.multi");
+	  }
+
+	  function collectFolderSet() {
+	    const folders = new Set([""]);
+	    for (const e of state.entries) {
+	      const parts = e.path.split("/").filter(Boolean);
+	      const limit = e.kind === "dir" ? parts.length : (parts.length - 1);
+	      let cur = "";
+	      for (let i = 0; i < limit; i++) {
+	        cur = cur ? (cur + "/" + parts[i]) : parts[i];
+	        folders.add(cur);
+	      }
+	    }
+	    return Array.from(folders).sort((a, b) => a.localeCompare(b));
+	  }
+
+	  function renderFolderTree() {
+	    const folders = collectFolderSet();
+	    $("treeCount").textContent = String(Math.max(0, folders.length - 1));
+	    const box = $("folderTree");
+	    box.textContent = "";
+	    for (const f of folders) {
+	      const depth = f ? f.split("/").length : 0;
+	      const label = f ? f.split("/").pop() : t("tree.root");
+	      const node = document.createElement("div");
+	      node.className = "tree-node" + (state.currentFolder === f ? " active" : "");
+	      node.style.paddingLeft = (8 + depth * 12) + "px";
+	      node.textContent = (f ? "📁 " : "🌰 ") + label;
+	      node.addEventListener("click", () => {
+	        state.currentFolder = f;
+	        renderFolderTree();
+	        renderBreadcrumbs();
+	        renderEntriesTable();
+	      });
+	      box.appendChild(node);
+	    }
+	  }
+
+	  function renderBreadcrumbs() {
+	    const nav = $("breadcrumbs");
+	    nav.textContent = "";
+	    const addCrumb = (label, folder, isCur) => {
+	      const b = document.createElement("button");
+	      b.type = "button";
+	      b.className = "crumb" + (isCur ? " current" : "");
+	      b.textContent = label;
+	      b.addEventListener("click", () => {
+	        state.currentFolder = folder;
+	        renderFolderTree();
+	        renderBreadcrumbs();
+	        renderEntriesTable();
+	      });
+	      nav.appendChild(b);
+	    };
+	    const parts = state.currentFolder ? state.currentFolder.split("/") : [];
+	    addCrumb(t("tree.root"), "", parts.length === 0);
+	    let acc = "";
+	    parts.forEach((seg, idx) => {
+	      const sep = document.createElement("span");
+	      sep.className = "crumb-sep";
+	      sep.textContent = "/";
+	      nav.appendChild(sep);
+	      acc = acc ? (acc + "/" + seg) : seg;
+	      addCrumb(seg, acc, idx === parts.length - 1);
+	    });
+	  }
+
+	  function visibleRowsForCurrentFolder() {
+	    const q = ($("entrySearch").value || "").trim().toLowerCase();
+	    if (q) {
+	      return state.entries
+	        .filter((e) => e.path.toLowerCase().includes(q))
+	        .map((e) => ({ name: e.path, path: e.path, kind: e.kind, size: e.size, blake3Hex: e.blake3Hex }));
+	    }
+	    const prefix = state.currentFolder ? (state.currentFolder + "/") : "";
+	    const seenDirs = new Map();
+	    const files = [];
+	    for (const e of state.entries) {
+	      if (prefix && !e.path.startsWith(prefix)) continue;
+	      const rel = prefix ? e.path.slice(prefix.length) : e.path;
+	      if (!rel) continue;
+	      const slash = rel.indexOf("/");
+	      if (slash >= 0) {
+	        const dirName = rel.slice(0, slash);
+	        const dirPath = prefix + dirName;
+	        if (!seenDirs.has(dirPath)) {
+	          seenDirs.set(dirPath, { name: dirName, path: dirPath, kind: "dir", size: 0, blake3Hex: "" });
+	        }
+	      } else if (e.kind === "dir") {
+	        if (!seenDirs.has(e.path)) {
+	          seenDirs.set(e.path, { name: rel, path: e.path, kind: "dir", size: 0, blake3Hex: "" });
+	        }
+	      } else {
+	        files.push({ name: rel, path: e.path, kind: e.kind, size: e.size, blake3Hex: e.blake3Hex });
+	      }
+	    }
+	    return Array.from(seenDirs.values()).concat(files);
+	  }
+
+	  function renderEntriesTable() {
+	    const rows = visibleRowsForCurrentFolder();
+	    rows.sort((a, b) => {
+	      if (a.kind === "dir" && b.kind !== "dir") return -1;
+	      if (a.kind !== "dir" && b.kind === "dir") return 1;
+	      let cmp = 0;
+	      if (state.sortKey === "size") cmp = (a.size || 0) - (b.size || 0);
+	      else if (state.sortKey === "kind") cmp = String(a.kind).localeCompare(String(b.kind));
+	      else cmp = String(a.name).localeCompare(String(b.name));
+	      return state.sortAsc ? cmp : -cmp;
+	    });
+
+	    const tb = $("entryTbody");
+	    tb.textContent = "";
+	    let allChecked = rows.length > 0;
+	    for (const e of rows) {
+	      const checked = state.selectedEntries.has(e.path);
+	      if (!checked) allChecked = false;
+	      const tr = document.createElement("tr");
+	      if (state.focusedPath === e.path) tr.classList.add("focused");
+
+	      const tdChk = document.createElement("td");
+	      tdChk.className = "col-chk";
+	      const cb = document.createElement("input");
+	      cb.type = "checkbox";
+	      cb.checked = checked;
+	      cb.addEventListener("click", (ev) => {
+	        ev.stopPropagation();
+	        if (cb.checked) state.selectedEntries.add(e.path);
+	        else state.selectedEntries.delete(e.path);
+	        updateToolbarState();
+	      });
+	      tdChk.appendChild(cb);
+
+	      const tdPath = document.createElement("td");
+	      tdPath.className = "entry-path";
+	      tdPath.textContent = (e.kind === "dir" ? "📁 " : "📄 ") + e.name;
+
+	      const tdKind = document.createElement("td");
+	      tdKind.className = "col-sm muted";
+	      tdKind.textContent = e.kind;
+
+	      const tdSize = document.createElement("td");
+	      tdSize.className = "col-num";
+	      tdSize.textContent = e.kind === "dir" ? "-" : fmtBytes(e.size);
+
+	      const tdHash = document.createElement("td");
+	      tdHash.className = "col-hash";
+	      tdHash.textContent = e.blake3Hex ? e.blake3Hex.slice(0, 12) : "-";
+
+	      const tdAct = document.createElement("td");
+	      tdAct.className = "col-act";
+	      if (e.kind === "file") {
+	        const pb = document.createElement("button");
+	        pb.type = "button";
+	        pb.className = "mini-btn";
+	        pb.textContent = "👁";
+	        pb.title = t("tb.preview") + " (Space)";
+	        pb.addEventListener("click", (ev) => {
+	          ev.stopPropagation();
+	          state.focusedPath = e.path;
+	          openQuickPreview(e.path);
+	          renderEntriesTable();
+	        });
+	        tdAct.appendChild(pb);
+	      }
+
+	      tr.addEventListener("click", () => {
+	        state.focusedPath = e.kind === "file" ? e.path : "";
+	        updateToolbarState();
+	        renderEntriesTable();
+	      });
+	      tr.addEventListener("dblclick", () => {
+	        if (e.kind === "dir") {
+	          state.currentFolder = e.path;
+	          renderFolderTree();
+	          renderBreadcrumbs();
+	          renderEntriesTable();
+	        } else {
+	          state.focusedPath = e.path;
+	          openQuickPreview(e.path);
+	        }
+	      });
+	      tr.append(tdChk, tdPath, tdKind, tdSize, tdHash, tdAct);
+	      tb.appendChild(tr);
+	    }
+	    $("chkAll").checked = allChecked && rows.length > 0;
+	    updateToolbarState();
+	  }
+
+	  function renderExplorer() {
+	    if (!state.archivePath || !state.info) {
+	      $("welcomeView").classList.remove("hidden");
+	      $("explorerView").classList.add("hidden");
+	      updateToolbarState();
+	      return;
+	    }
+	    $("welcomeView").classList.add("hidden");
+	    $("explorerView").classList.remove("hidden");
+	    const info = state.info;
+	    $("curArchivePath").textContent = state.archivePath;
+	    $("btnUnlock").hidden = !info.encrypted;
+
+	    const pills = $("summaryPills");
+	    pills.textContent = "";
+	    const addPill = (txt, cls) => {
+	      const s = document.createElement("span");
+	      s.className = "pill" + (cls ? " " + cls : "");
+	      s.textContent = txt;
+	      pills.appendChild(s);
+	    };
+	    addPill("." + info.format, "good");
+	    addPill(info.codec);
+	    if (info.solid) addPill("SOLID", "good");
+	    if (info.encrypted) addPill(info.hideNames ? "AES-256-GCM + -mhe" : "AES-256-GCM", "warn");
+	    if (info.hasRecovery) addPill("RS " + info.recoveryPercent + "% (" + info.recoveryDataBlocks + "+" + info.recoveryParityBlocks + ")", "good");
+
+	    $("metaEntries").textContent = String(info.fileCount);
+	    $("metaRaw").textContent = fmtBytes(info.totalUncompressed);
+	    $("metaArch").textContent = fmtBytes(info.archiveSize);
+	    const ratio = info.archiveSize > 0 && info.totalUncompressed > 0
+	      ? (info.totalUncompressed / info.archiveSize).toFixed(2) + "x" : "-";
+	    $("metaRatio").textContent = ratio;
+	    $("metaHash").textContent = info.rootBlake3Hex || "-";
+	    $("lockedBanner").classList.toggle("hidden", !state.locked);
+	    renderSmartPlanBadge();
+	    renderFolderTree();
+	    renderBreadcrumbs();
+	    renderEntriesTable();
+	  }
+
+	  async function loadArchive(archPath, password) {
+	    setStatus(t("msg.working"));
+	    try {
+	      const data = await api("/api/archive/list", "POST", { path: archPath, password: password || "" });
+	      state.archivePath = archPath;
+	      state.archivePassword = password || "";
+	      state.info = data.info;
+	      state.entries = data.entries || [];
+	      state.locked = Boolean(data.locked);
+	      state.smartPlan = data.smartPlan || null;
+	      state.currentFolder = "";
+	      state.selectedEntries.clear();
+	      state.focusedPath = "";
+	      $("previewDrawer").classList.add("hidden");
+	      renderExplorer();
+	      setStatus(archPath);
+	      if (state.locked) openPasswordModal();
+	    } catch (err) {
+	      setStatus(err.message);
+	      if (err.needsPassword) {
+	        state.archivePath = archPath;
+	        updateToolbarState();
+	        openPasswordModal(err.message);
+	      } else {
+	        showToast(err.message);
+	      }
+	    }
+	  }
+
+	  async function openQuickPreview(entryPath) {
+	    if (!state.archivePath || !entryPath) return;
+	    $("previewDrawer").classList.remove("hidden");
+	    $("previewName").textContent = entryPath;
+	    $("previewMeta").textContent = t("msg.working");
+	    const body = $("previewBody");
+	    body.textContent = "";
+	    try {
+	      const res = await api("/api/archive/preview", "POST", {
+	        path: state.archivePath,
+	        entryPath,
+	        password: state.archivePassword
+	      });
+	      const metaParts = [res.mimeKind, fmtBytes(res.totalSize)];
+	      if (res.isText) {
+	        const lines = res.textContent ? res.textContent.split("\n").length : 0;
+	        metaParts.push(lines + " lines");
+	      }
+	      if (res.truncated) metaParts.push(t("preview.truncated"));
+	      $("previewMeta").textContent = metaParts.join(" · ");
+	      if (res.isImage && res.imageBase64) {
+	        const img = document.createElement("img");
+	        img.className = "preview-img";
+	        img.alt = entryPath;
+	        img.src = "data:" + res.mimeKind + ";base64," + res.imageBase64;
+	        body.appendChild(img);
+	      } else if (res.isText) {
+	        const pre = document.createElement("pre");
+	        pre.className = "preview-code";
+	        pre.textContent = res.textContent || "";
+	        body.appendChild(pre);
+	      } else {
+	        const p = document.createElement("p");
+	        p.className = "muted";
+	        p.textContent = t("preview.binary");
+	        body.appendChild(p);
+	      }
+	    } catch (err) {
+	      $("previewMeta").textContent = "error";
+	      const p = document.createElement("p");
+	      p.className = "result-box err";
+	      p.textContent = err.message;
+	      body.appendChild(p);
+	    }
+	  }
+	"""#
+}

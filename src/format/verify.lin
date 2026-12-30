@@ -140,3 +140,97 @@ pub fun RepairAcorn(archiveBytes: Slice[U8]) -> struct(List[U8], acore.RepairRep
 	}
 	.Ok(.(out, report))
 }
+
+/// Per-block Reed-Solomon health map (`0 = healthy`, `1 = corrupted`) for GUI heatmaps.
+pub struct RecoveryBlockMap {
+	pub present: Bool = false
+	pub dataBlocks: I64 = 0
+	pub parityBlocks: I64 = 0
+	pub corruptedDataBlocks: I64 = 0
+	pub corruptedParityBlocks: I64 = 0
+	pub repairable: Bool = false
+	pub states: List[I64] = []
+}
+
+fun ExtractDataShardCopy(archiveBytes: Slice[U8], protectedLen: I64, shardIdx: I64, shardLen: I64) -> List[U8] {
+	let shard = List[U8].WithCapacity(shardLen)
+	let start = shardIdx * shardLen
+	var copyLen: I64 = 0
+	if start < protectedLen && start < archiveBytes.Len() {
+		let maxAvail = if protectedLen < archiveBytes.Len() {
+			protectedLen
+		} else {
+			archiveBytes.Len()
+		}
+		let rem = maxAvail - start
+		copyLen = if rem < shardLen { rem } else { shardLen }
+		shard.AppendSlice(archiveBytes[start..start + copyLen])
+	}
+	var pad = copyLen
+	for pad < shardLen {
+		shard.Push(0u8)
+		pad += 1
+	}
+	shard
+}
+
+/// Inspects per-block Reed-Solomon health states (`0 = healthy`, `1 = corrupted`) for GUI heatmaps.
+pub fun InspectAcornRecoveryBlocks(archiveBytes: Slice[U8]) -> RecoveryBlockMap {
+	var hintOff: I64 = 0
+	var hintLen: I64 = 0
+	if let .Ok(ftr) = DecodeFooter(archiveBytes) {
+		hintOff = ftr.recoveryOffset as I64
+		hintLen = ftr.recoveryLen as I64
+	}
+	let loc = match arecovery.LocateRecoverySection(archiveBytes, hintOff, hintLen) {
+		.Ok(v) => v
+		.Err(_) => return RecoveryBlockMap{}
+	}
+	let secOff = loc.0
+	let secLen = loc.1
+	let parsed = match arecovery.ParseRecoverySection(archiveBytes[secOff..secOff + secLen]) {
+		.Ok(v) => v
+		.Err(_) => return RecoveryBlockMap{}
+	}
+	let meta = parsed.0
+	let parityAbsOff = secOff + parsed.1
+	let k = meta.dataShards
+	let m = meta.parityShards
+	let states = List[I64].WithCapacity(k + m)
+	var badData: I64 = 0
+	var badParity: I64 = 0
+	var i: I64 = 0
+	for i < k {
+		let shard = ExtractDataShardCopy(archiveBytes, meta.protectedLen, i, meta.shardLen)
+		if EqualDigest32(blake3.Hash(shard.AsSlice()), meta.shardHashes[i]) {
+			states.Push(0)
+		} else {
+			states.Push(1)
+			badData += 1
+		}
+		i += 1
+	}
+	i = 0
+	for i < m {
+		let pStart = parityAbsOff + i * meta.shardLen
+		let pEnd = pStart + meta.shardLen
+		if pEnd <= archiveBytes.Len() &&
+				EqualDigest32(blake3.Hash(archiveBytes[pStart..pEnd]), meta.shardHashes[k + i]) {
+			states.Push(0)
+		} else {
+			states.Push(1)
+			badParity += 1
+		}
+		i += 1
+	}
+	let presentCount = k + m - (badData + badParity)
+	RecoveryBlockMap{
+		present: true
+		dataBlocks: k
+		parityBlocks: m
+		corruptedDataBlocks: badData
+		corruptedParityBlocks: badParity
+		repairable: presentCount >= k
+		states: states
+	}
+}

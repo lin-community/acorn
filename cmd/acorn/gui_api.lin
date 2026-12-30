@@ -32,6 +32,9 @@ pub struct GuiHttpResponse {
 pub struct GuiApiContext {
 	pub security: GuiSecurityConfig
 	pub initialArchive: String = ""
+	pub initialMode: String = ""
+	pub initialPaths: List[String] = []
+	pub initialVault: Bool = false
 	pub hostOs: String = ""
 	pub cwd: String = "."
 	pub homeDir: String = ""
@@ -138,6 +141,14 @@ fun HandleStatus(ctx: GuiApiContext) -> GuiHttpResponse {
 	m.Set("cwd", .Str(ctx.cwd))
 	m.Set("home", .Str(ctx.homeDir))
 	m.Set("initialArchive", .Str(ctx.initialArchive))
+	m.Set("initialMode", .Str(ctx.initialMode))
+	m.Set("initialVault", .Bool(ctx.initialVault))
+	let initPathsJson = List[json.Value].WithCapacity(ctx.initialPaths.Len())
+	for p in ctx.initialPaths {
+		initPathsJson.Push(.Str(p))
+	}
+	m.Set("initialPaths", .Arr(initPathsJson))
+	m.Set("desktopTarget", .Str(acorn.DetectHostDesktopTarget().Name()))
 	let fmts: List[json.Value] = [
 		.Str("acorn"), .Str("zip"), .Str("tar.zst"), .Str("tar.gz"), .Str("tar.lz4"),
 		.Str("tar.br"), .Str("tar"),
@@ -306,11 +317,23 @@ pub fun HandleGuiRequest(ctx: GuiApiContext, req: GuiHttpRequest) -> GuiHttpResp
 		if route == "/api/archive/extract" && req.method == "POST" {
 			return HandleArchiveExtract(req.body)
 		}
+		if route == "/api/archive/extract-selected" && req.method == "POST" {
+			return HandleArchiveExtractSelected(req.body)
+		}
+		if route == "/api/archive/preview" && req.method == "POST" {
+			return HandleArchivePreview(req.body)
+		}
 		if route == "/api/archive/test" && req.method == "POST" {
 			return HandleArchiveTest(req.body)
 		}
 		if route == "/api/archive/repair" && req.method == "POST" {
 			return HandleArchiveRepair(req.body)
+		}
+		if route == "/api/desktop/install" && req.method == "POST" {
+			return HandleDesktopInstall(ctx, req.body)
+		}
+		if route == "/api/desktop/uninstall" && req.method == "POST" {
+			return HandleDesktopUninstall(ctx, req.body)
 		}
 		if route == "/api/shutdown" && req.method == "POST" {
 			let m: Map[String, json.Value] = [:]
