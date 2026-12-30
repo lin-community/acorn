@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Encrypted Vault, Reed-Solomon Repair &amp; Desktop GUI Guide — acorn | Lin Programming Language</title>
   <meta name="description" content="Practical guide to acorn (Lin Programming Language / Lin Lang): create Argon2id + AES-256-GCM encrypted vaults with --hide-names, heal bit-rot with Reed-Solomon recovery records, and launch the offline Pure-Lin acorn gui desktop app.">
-  <link rel="canonical" href="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
-  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
-  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
-  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../llms.txt">
+  <link rel="canonical" href="https://lin-community.github.io/acorn/guides/vault-and-repair/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/guides/vault-and-repair/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/guides/vault-and-repair/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="acorn · Lin Programming Language">
   <meta property="og:title" content="Encrypted Vault, Reed-Solomon Repair &amp; Desktop GUI Guide — acorn">
   <meta property="og:description" content="Step-by-step workflows for encrypted self-healing .acorn vaults, Reed-Solomon repair, safe extraction limits, and the zero-FFI acorn gui desktop workspace.">
-  <meta property="og:url" content="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
+  <meta property="og:url" content="https://lin-community.github.io/acorn/guides/vault-and-repair/">
   <meta property="og:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
@@ -22,13 +22,13 @@
   <meta name="twitter:title" content="acorn Guide: Encrypted Self-Healing Vault &amp; acorn gui">
   <meta name="twitter:description" content="Protect cold backups with Argon2id + AES-256-GCM + Reed-Solomon parity, built in Pure Lin (Lin Programming Language).">
   <meta name="twitter:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
-  <link rel="icon" type="image/svg+xml" href="../assets/acorn.svg">
+  <link rel="icon" type="image/svg+xml" href="../../assets/acorn.svg">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Encrypted Vault, Reed-Solomon Repair and Desktop GUI Guide for acorn",
-    "url": "https://lin-community.github.io/acorn/guides/vault-and-repair.html",
+    "url": "https://lin-community.github.io/acorn/guides/vault-and-repair/",
     "about": {
       "@type": "SoftwareApplication",
       "name": "acorn",
@@ -55,7 +55,7 @@
       root.dataset.theme = theme;
     })();
   </script>
-  <link rel="stylesheet" href="../index.css">
+  <link rel="stylesheet" href="../../index.css">
   <style>
     .doc-hero { padding: 56px 0 36px; border-bottom: 1px solid var(--line); background: var(--canvas); }
     .doc-hero h1 { font-size: clamp(30px, 4.4vw, 48px); letter-spacing: -0.03em; margin-top: 12px; max-width: 26ch; }
@@ -74,15 +74,15 @@
 <body>
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="../">
-        <img class="brand-logo" src="../assets/acorn.svg" width="30" height="30" alt="acorn logo">
+      <a class="brand" href="../../">
+        <img class="brand-logo" src="../../assets/acorn.svg" width="30" height="30" alt="acorn logo">
         <span class="brand-word">acorn</span>
         <span class="brand-ver">v0.1.1</span>
       </a>
       <nav class="main-nav" aria-label="Subpage navigation">
-        <a href="../">Overview</a>
-        <a href="../zh/">中文</a>
-        <a href="../vs/7zip-zstd-tar.html">vs 7-Zip / tar+zstd</a>
+        <a href="../../">Overview</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../vs/7zip-zstd-tar/">vs 7-Zip / tar+zstd</a>
         <a href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
       <div class="header-actions">
@@ -94,7 +94,7 @@
   <main>
     <section class="doc-hero">
       <div class="container">
-        <div class="doc-nav-crumbs"><a href="../">acorn</a> <span>/</span> <span>Guides</span> <span>/</span> <span>Vault, Repair &amp; Desktop GUI</span></div>
+        <div class="doc-nav-crumbs"><a href="../../">acorn</a> <span>/</span> <span>Guides</span> <span>/</span> <span>Vault, Repair &amp; Desktop GUI</span></div>
         <h1>Encrypted Self-Healing Vault &amp; <code>acorn gui</code></h1>
         <p>Create Argon2id + AES-256-GCM encrypted archives with hidden filenames, heal real bit-rot byte-for-byte via Cauchy Reed-Solomon recovery records, and launch the zero-FFI offline desktop GUI built in the <strong>Lin Programming Language</strong>.</p>
       </div>
@@ -181,7 +181,7 @@ acorn desktop uninstall --target auto</code></pre>
       <section class="doc-block">
         <h2>Related Reading</h2>
         <ul>
-          <li>Compare formats: <a href="../vs/7zip-zstd-tar.html" style="color:var(--accent);text-decoration:underline;">Acorn vs 7-Zip vs tar+zstd</a></li>
+          <li>Compare formats: <a href="../../vs/7zip-zstd-tar/" style="color:var(--accent);text-decoration:underline;">Acorn vs 7-Zip vs tar+zstd</a></li>
           <li>Lin Forest Universe: <a href="https://linlang-dev.github.io/lin/" style="color:var(--accent);text-decoration:underline;">Lin</a> · <a href="https://lin-community.github.io/grove/" style="color:var(--accent);text-decoration:underline;">grove</a> · <a href="https://lin-community.github.io/arbor/" style="color:var(--accent);text-decoration:underline;">arbor</a></li>
         </ul>
       </section>
@@ -190,14 +190,14 @@ acorn desktop uninstall --target auto</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <a class="brand" href="../"><img src="../assets/acorn.svg" width="26" height="26" alt=""><span class="brand-word">acorn</span></a>
+      <a class="brand" href="../../"><img src="../../assets/acorn.svg" width="26" height="26" alt=""><span class="brand-word">acorn</span></a>
       <span class="license">Apache-2.0 &middot; Built for Lin Programming Language (&ge; 0.22.0-rc.1)</span>
       <nav class="footer-links" aria-label="Footer">
-        <a href="../">Overview</a>
-        <a href="../zh/">中文</a>
-        <a href="../vs/7zip-zstd-tar.html">vs 7-Zip / tar+zstd</a>
+        <a href="../../">Overview</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../vs/7zip-zstd-tar/">vs 7-Zip / tar+zstd</a>
         <a href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="../llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
+        <a href="../../llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
         <a href="https://linlang-dev.github.io/lin/" target="_blank" rel="noopener noreferrer">Lin</a>
         <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin</a>
         <a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">grove</a>

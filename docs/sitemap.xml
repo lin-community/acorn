@@ -18,12 +18,12 @@
     <priority>0.95</priority>
   </url>
   <url>
-    <loc>https://lin-community.github.io/acorn/vs/7zip-zstd-tar.html</loc>
+    <loc>https://lin-community.github.io/acorn/vs/7zip-zstd-tar/</loc>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://lin-community.github.io/acorn/guides/vault-and-repair.html</loc>
+    <loc>https://lin-community.github.io/acorn/guides/vault-and-repair/</loc>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
