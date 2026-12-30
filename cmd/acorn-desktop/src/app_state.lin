@@ -1,62 +1,8 @@
-//! Pure testable application state, archive actions, and native dialog flows for `acorn-desktop`.
+//! Pure testable application state and archive operations for `acorn-desktop`.
 
 import acorn
-import dialogs
 import gui
 import gui_kit
-
-/// Built-in visual theme presets for `acorn-desktop` (defaults to macOS Native Crisp Light).
-pub enum ThemeChoice {
-	MacOsLight
-	MacOsDark
-	AcornForest
-}
-
-def ThemeChoice: Eq {
-	pub fun Eq(self, other: ThemeChoice) -> Bool {
-		self.Name() == other.Name()
-	}
-}
-
-def ThemeChoice {
-	/// Canonical label shown in UI controls and CLI flags.
-	pub fun Name(self) -> String {
-		match self {
-			.MacOsLight => "macOS Light"
-			.MacOsDark => "macOS Dark"
-			.AcornForest => "Acorn Forest"
-		}
-	}
-
-	/// Parses CLI `--theme light|dark|forest` (defaults to `MacOsLight`).
-	pub fun Parse(raw: String) -> ThemeChoice {
-		if raw == "dark" || raw == "macos-dark" {
-			return .MacOsDark
-		}
-		if raw == "forest" || raw == "acorn" || raw == "acorn-forest" {
-			return .AcornForest
-		}
-		.MacOsLight
-	}
-
-	/// Resolves this choice into a `gui_kit.KitTheme`.
-	pub fun ToKitTheme(self) -> gui_kit.KitTheme {
-		match self {
-			.MacOsLight => gui_kit.KitTheme.MacOsLight()
-			.MacOsDark => gui_kit.KitTheme.MacOsDark()
-			.AcornForest => gui_kit.KitTheme.AcornForest(false)
-		}
-	}
-
-	/// Cycles `MacOsLight -> MacOsDark -> AcornForest -> MacOsLight`.
-	pub fun Next(self) -> ThemeChoice {
-		match self {
-			.MacOsLight => .MacOsDark
-			.MacOsDark => .AcornForest
-			.AcornForest => .MacOsLight
-		}
-	}
-}
 
 /// Ephemeral toast notification displayed on `Z_LAYER_TOAST`.
 pub struct DesktopToast {
@@ -80,7 +26,7 @@ pub struct AcornDesktopState {
 	pub currentPrefix: String = ""
 	pub visibleEntries: List[acorn.EntryMeta] = []
 	pub folderPrefixes: List[String] = []
-	pub listState: gui.UniformListState = gui.UniformListState.New(0, 28.0, 560.0)
+	pub listState: gui.UniformListState = gui.UniformListState.New(0, TABLE_ROW_H, 560.0)
 	pub selectedRow: I64 = -1
 	pub multiSelected: Map[I64, Bool]
 	pub multiSelectedCount: I64 = 0
@@ -95,7 +41,7 @@ pub struct AcornDesktopState {
 	pub ctxX: F64 = 0.0
 	pub ctxY: F64 = 0.0
 	pub ctxHovered: I64 = 0
-	pub statusText: String = "Ready — Open (O), New Pack (N), or drop an archive (.acorn, .zip, .tar.*)"
+	pub statusText: String = "就绪 · 拖放归档或点击「打开」开始"
 	pub toast: DesktopToast = DesktopToast{}
 	pub mouseX: F64 = -1.0
 	pub mouseY: F64 = -1.0
@@ -122,10 +68,18 @@ def AcornDesktopState {
 		acorn.ExtractOptions{ password: self.activePassword }
 	}
 
-	/// Returns the computed virtual table viewport height in logical pixels.
+	/// Returns the computed explorer table viewport height in logical pixels.
 	pub fun TableViewportHeight(self) -> F64 {
-		let h = self.windowHeight as F64 - 40.0 - 38.0 - 28.0 - 28.0 - 24.0
+		let h = self.windowHeight as F64 - HEADER_H - BREADCRUMB_H - TABLE_HEADER_H - STATUSBAR_H
 		if h < 120.0 { 120.0 } else { h }
+	}
+
+	pub fun SetTheme(var self, choice: ThemeChoice) {
+		if self.themeChoice == choice {
+			return
+		}
+		self.themeChoice = choice
+		self.dirty = true
 	}
 
 	pub fun SetToast(var self, level: gui_kit.ToastLevel, title: String, msg: String) {
@@ -142,6 +96,7 @@ def AcornDesktopState {
 		self.ctxMenuOpen = false
 		self.healthOpen = false
 		self.previewOpen = false
+		self.toast.active = false
 		self.dirty = true
 	}
 
@@ -158,7 +113,7 @@ def AcornDesktopState {
 			}
 		}
 		self.visibleEntries = filtered
-		self.listState = gui.UniformListState.New(filtered.Len(), 28.0, self.TableViewportHeight())
+		self.listState = gui.UniformListState.New(filtered.Len(), TABLE_ROW_H, self.TableViewportHeight())
 		self.multiSelected = Map.New()
 		self.multiSelectedCount = 0
 		if filtered.Len() > 0 {
@@ -170,13 +125,27 @@ def AcornDesktopState {
 		self.dirty = true
 	}
 
+	fun FormatSessionSummaryStatus(self, sess: acorn.ArchiveSession) -> String {
+		if sess.locked {
+			return "${self.archiveTitle} · 已加密保险库 · 按 U 解锁"
+		}
+		let codecTxt = FormatCodecDisplay(sess.info.codec)
+		let solidTxt = if sess.info.solid { " Solid" } else { "" }
+		let rsTxt = if sess.info.hasRecovery {
+			" · RS ${sess.info.recoveryPercent}% 自愈"
+		} else {
+			""
+		}
+		"${self.archiveTitle} · ${codecTxt}${solidTxt}${rsTxt} · BLAKE3 已校验"
+	}
+
 	/// Opens an archive from disk using an optional in-memory password (never logged or saved).
 	pub fun OpenArchivePathWithPassword(var self, path: String, pw: ?String) -> Unit ! String {
 		let opts = acorn.ExtractOptions{ password: pw }
 		let sess = match acorn.OpenArchiveSession(path, opts) {
 			.Ok(s) => s
 			.Err(err) => {
-				self.SetToast(.Error, "Open Failed", err.ToString())
+				self.SetToast(.Error, "打开归档失败", err.ToString())
 				return .Err(err.ToString())
 			}
 		}
@@ -195,12 +164,11 @@ def AcornDesktopState {
 		self.healthCells = []
 		self.ctxMenuOpen = false
 		self.RebuildVisibleEntries()
+		self.statusText = self.FormatSessionSummaryStatus(sess)
 		if sess.locked {
-			self.statusText = "Encrypted vault ${self.archiveTitle} — press U to unlock"
-			self.SetToast(.Warning, "Encrypted Archive", "Press U to enter password and unlock")
+			self.SetToast(.Warning, "归档已加密", "按 U 输入密码解锁目录与内容")
 		} else {
-			self.statusText = "Opened ${self.archiveTitle} (${sess.entries.Len()} entries, ${sess.info.codec.Name()})"
-			self.SetToast(.Success, "Archive Opened", "${self.archiveTitle} · ${sess.entries.Len()} items")
+			self.toast.active = false
 		}
 		.Ok(.())
 	}
@@ -210,77 +178,10 @@ def AcornDesktopState {
 		self.OpenArchivePathWithPassword(path, .None)
 	}
 
-	/// Prompts for an archive password via native masked dialog (never logged or persisted).
-	pub fun UnlockArchiveDialog(var self) -> Bool {
-		if self.archivePath.Len() == 0 {
-			self.SetToast(.Info, "No Archive", "Open an encrypted archive first")
-			return false
-		}
-		self.lastDialogAction = "unlock"
-		if self.headlessTestMode {
-			self.dirty = true
-			return false
-		}
-		let opts = dialogs.InputBoxOptions.New("Unlock Encrypted Archive", "Enter password for " + self.archiveTitle)
-		match dialogs.PasswordBoxWithFallback(opts) {
-			.Ok(.Some(pw)) => {
-				if pw.Len() == 0 {
-					return false
-				}
-				match self.OpenArchivePathWithPassword(self.archivePath, .Some(pw)) {
-					.Ok(_) => true
-					.Err(_) => false
-				}
-			}
-			.Ok(.None) => {
-				self.statusText = "Unlock cancelled"
-				self.dirty = true
-				false
-			}
-			.Err(err) => {
-				self.SetToast(.Warning, "Password Dialog Unavailable", err.ToString())
-				false
-			}
-		}
-	}
-
-	/// Opens a native OS file picker via `dialogs.OpenFileWithFallback` and loads the archive.
-	pub fun OpenArchiveDialog(var self) -> Bool {
-		self.lastDialogAction = "open"
-		if self.headlessTestMode {
-			self.dirty = true
-			return false
-		}
-		let filter = dialogs.FileFilter.New("Archives", ["acorn", "zip", "tar", "gz", "tgz", "zst", "lz4", "br"])
-		let opts = dialogs.OpenFileOptions.New().WithTitle("Open Archive").AddFilter(filter)
-		match dialogs.OpenFileWithFallback(opts) {
-			.Ok(.Some(path)) => match self.OpenArchivePath(path) {
-				.Ok(_) => {
-					if let .Some(sess) = self.session {
-						if sess.locked {
-							_ = self.UnlockArchiveDialog()
-						}
-					}
-					true
-				}
-				.Err(_) => false
-			}
-			.Ok(.None) => {
-				self.statusText = "Open cancelled"
-				self.dirty = true
-				false
-			}
-			.Err(err) => {
-				self.SetToast(.Warning, "File Dialog Unavailable", err.ToString())
-				false
-			}
-		}
-	}
-
 	/// Atomically packs `inputs` into `outputPath` (solid + RS 5% for `.acorn`) and opens it.
 	pub fun PackPathsAndOpen(var self, inputs: List[String], outputPath: String) -> Bool {
 		if inputs.Len() == 0 || outputPath.Len() == 0 {
-			self.SetToast(.Warning, "New Pack", "Select at least one file and destination")
+			self.SetToast(.Warning, "新建压缩", "请至少选择一个文件并指定输出路径")
 			return false
 		}
 		let finalPath = if acorn.DetectFormatFromPath(outputPath) == .None {
@@ -302,54 +203,13 @@ def AcornDesktopState {
 		match acorn.PackPathsToFile(inputs, finalPath, packOpts) {
 			.Ok(written) => match self.OpenArchivePath(finalPath) {
 				.Ok(_) => {
-					self.statusText = "Packed ${inputs.Len()} source(s) -> ${BaseName(finalPath)} (${FormatByteSize(written)})"
-					self.SetToast(.Success, "Archive Created", "${BaseName(finalPath)} · ${FormatByteSize(written)}")
+					self.SetToast(.Success, "归档已创建", "${BaseName(finalPath)} · ${FormatByteSize(written)}")
 					true
 				}
 				.Err(_) => false
 			}
 			.Err(err) => {
-				self.SetToast(.Error, "Pack Failed", err.ToString())
-				false
-			}
-		}
-	}
-
-	/// Native New Pack flow: `OpenFilesWithFallback` -> `SaveFileWithFallback` -> atomic pack & open.
-	pub fun NewPackDialog(var self) -> Bool {
-		self.lastDialogAction = "new_pack"
-		if self.headlessTestMode {
-			self.dirty = true
-			return false
-		}
-		let openOpts = dialogs.OpenFileOptions.New().WithTitle("Select Files to Pack")
-		let inputs = match dialogs.OpenFilesWithFallback(openOpts) {
-			.Ok(paths) => paths
-			.Err(err) => {
-				self.SetToast(.Warning, "File Dialog Unavailable", err.ToString())
-				return false
-			}
-		}
-		if inputs.Len() == 0 {
-			self.statusText = "New pack cancelled"
-			self.dirty = true
-			return false
-		}
-		let saveFilter = dialogs.FileFilter.New("Acorn Archives", ["acorn", "zip"])
-		let saveOpts = dialogs.SaveFileOptions
-			.New()
-			.WithTitle("Save Archive As")
-			.WithDefaultFileName("archive.acorn")
-			.AddFilter(saveFilter)
-		match dialogs.SaveFileWithFallback(saveOpts) {
-			.Ok(.Some(outPath)) => self.PackPathsAndOpen(inputs, outPath)
-			.Ok(.None) => {
-				self.statusText = "Save archive cancelled"
-				self.dirty = true
-				false
-			}
-			.Err(err) => {
-				self.SetToast(.Warning, "Save Dialog Unavailable", err.ToString())
+				self.SetToast(.Error, "创建压缩失败", err.ToString())
 				false
 			}
 		}
@@ -359,10 +219,8 @@ def AcornDesktopState {
 	pub fun SetFolderPrefix(var self, prefix: String) {
 		self.currentPrefix = prefix
 		self.RebuildVisibleEntries()
-		self.statusText = if prefix.Len() == 0 {
-			"Viewing archive root"
-		} else {
-			"Folder: " + prefix
+		if let .Some(sess) = self.session {
+			self.statusText = self.FormatSessionSummaryStatus(sess)
 		}
 	}
 
@@ -374,57 +232,25 @@ def AcornDesktopState {
 		let res = match acorn.ExtractFileSmart(self.archivePath, destDir, self.CurrentExtractOptions()) {
 			.Ok(v) => v
 			.Err(err) => {
-				self.SetToast(.Error, "Extract Failed", err.ToString())
+				self.SetToast(.Error, "智能解压失败", err.ToString())
 				return .Err(err.ToString())
 			}
 		}
 		let targetDir = res.0
 		let count = res.1
-		self.statusText = "Smart extracted ${count} files -> ${targetDir}"
-		self.SetToast(.Success, "Smart Extract Complete", "${count} files extracted")
+		self.statusText = "智能解压完成 · 已提取 ${count} 项至 ${BaseName(targetDir)}"
+		self.SetToast(.Success, "智能解压完成", "已提取 ${count} 项")
 		.Ok(.(targetDir, count))
 	}
 
-	/// Prompts for an output folder via `dialogs.SelectFolderWithFallback` and runs Smart Extract.
-	pub fun SmartExtractDialog(var self) -> Bool {
-		if self.archivePath.Len() == 0 {
-			self.SetToast(.Info, "No Archive", "Open an archive first")
-			return false
-		}
-		self.lastDialogAction = "smart_extract"
-		if self.headlessTestMode {
-			self.dirty = true
-			return false
-		}
-		if let .Some(sess) = self.session {
-			if sess.info.encrypted && self.activePassword == .None {
-				if !self.UnlockArchiveDialog() {
-					return false
-				}
-			}
-		}
-		let opts = dialogs.FolderOptions.New().WithTitle("Smart Extract Destination")
-		match dialogs.SelectFolderWithFallback(opts) {
-			.Ok(.Some(dir)) => match self.SmartExtractToDir(dir) {
-				.Ok(_) => true
-				.Err(_) => false
-			}
-			.Ok(.None) => false
-			.Err(err) => {
-				self.SetToast(.Warning, "Folder Dialog Unavailable", err.ToString())
-				false
-			}
-		}
-	}
-
-	fun LoadPreviewForRow(var self, row: I64) -> Bool {
+	pub fun LoadPreviewForRow(var self, row: I64) -> Bool {
 		if self.archivePath.Len() == 0 || row < 0 || row >= self.visibleEntries.Len() {
 			return false
 		}
 		let entry = self.visibleEntries[row]
 		if entry.kind != .File {
 			self.previewEntry = .None
-			self.previewLines = ["(Directory entry — select a regular file to preview)"]
+			self.previewLines = ["目录条目 — 请选择具体文件进行快速预览"]
 			self.previewOpen = true
 			self.dirty = true
 			return true
@@ -440,15 +266,17 @@ def AcornDesktopState {
 				if prev.isText {
 					self.previewLines = SplitPreviewLines(prev.textContent, 48)
 				} else if prev.isImage {
-					self.previewLines = ["Image: " + prev.mimeKind, "Size: " + FormatByteSize(prev.totalSize)]
+					self.previewLines = [
+						"图像文件 · " + prev.mimeKind,
+						"大小 · " + FormatByteSize(prev.totalSize),
+					]
 				} else {
 					self.previewLines = [
-						"Binary payload (" + prev.mimeKind + ")",
-						"Size: " + FormatByteSize(prev.totalSize),
+						"二进制数据 · " + prev.mimeKind,
+						"大小 · " + FormatByteSize(prev.totalSize),
 					]
 				}
 				self.previewOpen = true
-				self.statusText = "Previewing " + entry.path
 				self.dirty = true
 				true
 			}
@@ -458,7 +286,7 @@ def AcornDesktopState {
 						return self.LoadPreviewForRow(row)
 					}
 				}
-				self.SetToast(.Error, "Preview Error", err.ToString())
+				self.SetToast(.Error, "预览失败", err.ToString())
 				false
 			}
 		}
@@ -471,19 +299,35 @@ def AcornDesktopState {
 			self.dirty = true
 			return false
 		}
-		self.LoadPreviewForRow(self.selectedRow)
+		var target = self.selectedRow
+		if target < 0 || target >= self.visibleEntries.Len() {
+			target = 0
+		}
+		if target >= 0 && target < self.visibleEntries.Len() && self.visibleEntries[target].kind != .File {
+			var k: I64 = 0
+			for k < self.visibleEntries.Len() {
+				if self.visibleEntries[k].kind == .File {
+					target = k
+					self.selectedRow = k
+					self.listState.SelectAndScrollTo(k)
+					break
+				}
+				k += 1
+			}
+		}
+		self.LoadPreviewForRow(target)
 	}
 
 	/// Runs BLAKE3 verification + Reed-Solomon block health inspection and opens the heatmap modal.
 	pub fun RunVerifyAndHeatmap(var self) -> Bool {
 		if self.archivePath.Len() == 0 {
-			self.SetToast(.Info, "No Archive", "Open an archive to verify")
+			self.SetToast(.Info, "未打开归档", "请先打开归档再进行校验与自愈检查")
 			return false
 		}
 		let repOpt: ?acorn.VerifyReport = match acorn.VerifyFile(self.archivePath, self.CurrentExtractOptions()) {
 			.Ok(r) => .Some(r)
 			.Err(err) => {
-				self.SetToast(.Error, "Verify Failed", err.ToString())
+				self.SetToast(.Error, "校验失败", err.ToString())
 				.None
 			}
 		}
@@ -501,16 +345,11 @@ def AcornDesktopState {
 			.None => false
 		}
 		if ok {
-			self.statusText = "Verified OK · RS blocks: ${rmap.dataBlocks}D + ${rmap.parityBlocks}P"
-			self.SetToast(
-				.Success,
-				"BLAKE3 & RS Verified",
-				"${rmap.dataBlocks} data + ${rmap.parityBlocks} parity healthy",
-			)
+			self.statusText = "校验通过 · RS 块：${rmap.dataBlocks} 数据 + ${rmap.parityBlocks} 校验"
 		} else {
-			self.statusText = "Integrity issue detected · Repairable: ${rmap.repairable}"
-			self.SetToast(.Warning, "Corruption Detected", "Click Repair Now or press R to self-heal")
+			self.statusText = "检测到损坏数据块 · 可修复：${rmap.repairable}"
 		}
+		self.dirty = true
 		ok
 	}
 
@@ -529,15 +368,15 @@ def AcornDesktopState {
 				self.healthCells = BuildHealthCells(rmap, self.verifyReport, rep.repaired)
 				self.healthOpen = true
 				self.statusText = if rep.alreadyHealthy {
-					"Archive already 100% healthy (${rep.totalBlocks} blocks)"
+					"归档 100% 健康（共 ${rep.totalBlocks} 个块，无需修复）"
 				} else {
-					"Self-healed ${rep.healedBlocks} blocks via Reed-Solomon"
+					"已通过 Reed-Solomon 自愈修复 ${rep.healedBlocks} 个损坏块"
 				}
-				self.SetToast(.Success, "RS Repair", self.statusText)
+				self.SetToast(.Success, "自愈修复完成", self.statusText)
 				true
 			}
 			.Err(err) => {
-				self.SetToast(.Error, "Repair Failed", err.ToString())
+				self.SetToast(.Error, "修复失败", err.ToString())
 				false
 			}
 		}

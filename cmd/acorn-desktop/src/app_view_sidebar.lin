@@ -1,0 +1,270 @@
+//! Finder-grade 228px sidebar and archive summary card for `acorn-desktop`.
+
+import acorn
+import gui
+
+fun PaintSidebarRow(
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	pal: AppPalette,
+	r: gui.Rect,
+	icon: IconSprite,
+	iconTint: gui.Color,
+	label: String,
+	badgeText: String,
+	active: Bool,
+	hovered: Bool,
+	indentPx: F64,
+) {
+	let radii = gui.Corners.All(7.0)
+	if active {
+		scene.PaintQuad(r, pal.accentPillBg, radii, gui.Color.Transparent(), gui.Edges.Zero())
+	} else if hovered {
+		scene.PaintQuad(r, pal.rowHover, radii, gui.Color.Transparent(), gui.Edges.Zero())
+	}
+	let fg = if active {
+		pal.accentPillText
+	} else {
+		pal.textPrimary
+	}
+	let tint = if active { pal.accentPillText } else { iconTint }
+	let ix = r.x + 10.0 + indentPx
+	PaintIconSprite(var scene, icon, gui.Rect.New(ix, r.y + (r.height - 14.0) * 0.5, 14.0, 14.0), tint)
+
+	let maxLblW = if badgeText.Len() > 0 {
+		r.width - 68.0 - indentPx
+	} else {
+		r.width - 36.0 - indentPx
+	}
+	let lblStyle = gui.TextRunStyle{
+		fontPx: 13.0
+		lineHeightFactor: 1.2
+		color: fg
+		wrapWidthPx: if maxLblW > 32.0 { maxLblW } else { 32.0 }
+		maxLines: 1
+		ellipsis: true
+	}
+	let lm = ts.MeasureTextPx("测", lblStyle)
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(ix + 21.0, r.y + (r.height - lm.y) * 0.5), label, lblStyle)
+
+	if badgeText.Len() > 0 {
+		let bs = ts.MeasureTextPx(badgeText, gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2 })
+		let bw = if bs.x + 12.0 > 24.0 {
+			bs.x + 12.0
+		} else {
+			24.0
+		}
+		let br = gui.Rect.New(r.Right() - bw - 8.0, r.y + (r.height - 18.0) * 0.5, bw, 18.0)
+		let bBg = if active { pal.accentPillBg } else { pal.pillBg }
+		let bFg = if active {
+			pal.accentPillText
+		} else {
+			pal.textTertiary
+		}
+		scene.PaintQuad(br, bBg, gui.Corners.All(9.0), gui.Color.Transparent(), gui.Edges.Zero())
+		PaintSingleLineCentered(var scene, ts, br, badgeText, 11.0, bFg)
+	}
+}
+
+fun PaintArchiveSummaryCard(
+	sess: acorn.ArchiveSession,
+	pal: AppPalette,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	cardRect: gui.Rect,
+) {
+	scene.PaintShadow(cardRect, gui.Corners.All(10.0), pal.shadowBtn)
+	scene.PaintQuad(cardRect, pal.cardBg, gui.Corners.All(10.0), pal.cardBorder, gui.Edges.All(1.0))
+
+	let fmtTxt = FormatArchiveFormatDisplay(sess.info.format)
+	let codecTxt = FormatCodecDisplay(sess.info.codec) + (if sess.info.solid { " Solid" } else { "" })
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 11.0),
+		"${fmtTxt} · ${codecTxt}",
+		gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textPrimary },
+	)
+
+	let rawSz = FormatByteSize(sess.info.totalUncompressed)
+	let arcSz = FormatByteSize(sess.info.archiveSize)
+	let sizeLine = if sess.info.totalUncompressed > 0 && sess.info.archiveSize < sess.info.totalUncompressed {
+		let savedPct = (sess.info.totalUncompressed - sess.info.archiveSize) * 100 / sess.info.totalUncompressed
+		"${rawSz} → ${arcSz} · 省 ${savedPct}%"
+	} else {
+		"原始 ${rawSz} · 归档 ${arcSz}"
+	}
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 31.0),
+		sizeLine,
+		gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textSecondary },
+	)
+
+	let smartLbl = match sess.smartPlan.mode {
+		.DirectSingleRoot => "智能解压 · 直出单目录"
+		.CreateSubfolder => "智能解压 · 自动建目录"
+	}
+	let smartRect = gui.Rect.New(cardRect.x + 10.0, cardRect.y + 53.0, cardRect.width - 20.0, 22.0)
+	scene.PaintQuad(smartRect, pal.accentPillBg, gui.Corners.All(6.0), gui.Color.Transparent(), gui.Edges.Zero())
+	PaintSingleLineCentered(var scene, ts, smartRect, smartLbl, 11.0, pal.accentPillText)
+
+	// Green dot + BLAKE3 / RS status
+	let dotY = cardRect.y + 88.0
+	scene.PaintQuad(
+		gui.Rect.New(cardRect.x + 12.0, dotY + 3.0, 7.0, 7.0),
+		pal.greenDot,
+		gui.Corners.All(3.5),
+		gui.Color.Transparent(),
+		gui.Edges.Zero(),
+	)
+	let secTxt = if sess.info.encrypted {
+		if sess.locked {
+			"AES-256 已锁定"
+		} else {
+			"AES-256 · BLAKE3"
+		}
+	} else if sess.info.hasRecovery {
+		"BLAKE3 · RS ${sess.info.recoveryPercent}% 自愈"
+	} else {
+		"BLAKE3 已校验"
+	}
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(cardRect.x + 25.0, dotY),
+		secTxt,
+		gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textSecondary },
+	)
+}
+
+/// Paints the 228px Finder-grade sidebar (View section, Quick Start or Folders tree, and Summary Card).
+pub fun PaintSidebar(
+	state: AcornDesktopState,
+	pal: AppPalette,
+	icons: IconAtlasCache,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	winH: F64,
+) {
+	let sbH = winH - HEADER_H - STATUSBAR_H
+	let sbRect = gui.Rect.New(0.0, HEADER_H, SIDEBAR_W, sbH)
+	scene.PaintQuad(sbRect, pal.sidebarBg, gui.Corners.Zero(), pal.sidebarHairline, gui.Edges.Right(1.0))
+	scene.PushClip(sbRect)
+
+	let secStyle = gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary }
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(20.0, HEADER_H + 16.0), "视图", secStyle)
+
+	let totalItems = match state.session {
+		.Some(s) => s.entries.Len()
+		.None => 0
+	}
+	let rsCount = match state.session {
+		.Some(s) => s.info.recoveryDataBlocks + s.info.recoveryParityBlocks
+		.None => 0
+	}
+	let allRect = SidebarViewItemRect(0)
+	let rsRect = SidebarViewItemRect(1)
+	let allActive = !state.healthOpen && state.currentPrefix.Len() == 0
+	PaintSidebarRow(
+		var scene,
+		ts,
+		pal,
+		allRect,
+		icons.iconGrid,
+		pal.accent,
+		"全部文件",
+		"${totalItems}",
+		allActive,
+		RectContains(allRect, state.mouseX, state.mouseY),
+		0.0,
+	)
+	PaintSidebarRow(
+		var scene,
+		ts,
+		pal,
+		rsRect,
+		icons.iconShield,
+		pal.greenDot,
+		"自愈健康 (RS)",
+		"${rsCount}",
+		state.healthOpen,
+		RectContains(rsRect, state.mouseX, state.mouseY),
+		0.0,
+	)
+
+	if state.archivePath.Len() == 0 {
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(20.0, HEADER_H + 122.0), "快速开始", secStyle)
+		let q0 = SidebarQuickStartItemRect(0)
+		let q1 = SidebarQuickStartItemRect(1)
+		PaintSidebarRow(
+			var scene,
+			ts,
+			pal,
+			q0,
+			icons.iconFolder,
+			pal.folderIcon,
+			"打开示例归档",
+			"",
+			false,
+			RectContains(q0, state.mouseX, state.mouseY),
+			0.0,
+		)
+		PaintSidebarRow(
+			var scene,
+			ts,
+			pal,
+			q1,
+			icons.iconPlus,
+			pal.textSecondary,
+			"新建自愈包",
+			"",
+			false,
+			RectContains(q1, state.mouseX, state.mouseY),
+			0.0,
+		)
+	} else {
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(20.0, HEADER_H + 122.0), "文件夹", secStyle)
+		let rootRow = SidebarFolderItemRect(0)
+		PaintSidebarRow(
+			var scene,
+			ts,
+			pal,
+			rootRow,
+			icons.iconFolder,
+			pal.folderIcon,
+			state.archiveTitle,
+			"",
+			!state.healthOpen && state.currentPrefix.Len() == 0,
+			RectContains(rootRow, state.mouseX, state.mouseY),
+			0.0,
+		)
+		var fi: I64 = 0
+		for fi < state.folderPrefixes.Len() && fi < 7 {
+			let pref = state.folderPrefixes[fi]
+			let fr = SidebarFolderItemRect(fi + 1)
+			if fr.Bottom() > sbRect.Bottom() - 128.0 {
+				break
+			}
+			let depth = FolderIndentDepth(pref)
+			let indent = 10.0 + (if depth > 2 { 2 } else { depth }) as F64 * 10.0
+			PaintSidebarRow(
+				var scene,
+				ts,
+				pal,
+				fr,
+				icons.iconFolder,
+				pal.folderIcon,
+				FormatFolderLeaf(pref),
+				"",
+				!state.healthOpen && state.currentPrefix == pref,
+				RectContains(fr, state.mouseX, state.mouseY),
+				indent,
+			)
+			fi += 1
+		}
+		if let .Some(sess) = state.session {
+			let sumRect = gui.Rect.New(12.0, sbRect.Bottom() - 120.0, SIDEBAR_W - 24.0, 108.0)
+			PaintArchiveSummaryCard(sess, pal, var scene, ts, sumRect)
+		}
+	}
+	scene.PopClip()
+}

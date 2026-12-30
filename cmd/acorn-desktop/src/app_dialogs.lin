@@ -1,0 +1,282 @@
+//! Native OS dialog flows, theme choices, and bundled sample archive locator for `acorn-desktop`.
+
+import acorn
+import dialogs
+import gui_kit
+import std.fs
+import std.os
+
+/// Built-in visual theme presets for `acorn-desktop` (defaults to macOS Native Crisp Light).
+pub enum ThemeChoice {
+	MacOsLight
+	MacOsDark
+	AcornForest
+}
+
+def ThemeChoice: Eq {
+	pub fun Eq(self, other: ThemeChoice) -> Bool {
+		self.Name() == other.Name()
+	}
+}
+
+def ThemeChoice {
+	/// Canonical label shown in UI controls and CLI flags.
+	pub fun Name(self) -> String {
+		match self {
+			.MacOsLight => "macOS Light"
+			.MacOsDark => "macOS Dark"
+			.AcornForest => "Acorn Forest"
+		}
+	}
+
+	/// Parses CLI `--theme light|dark|forest` (defaults to `MacOsLight`).
+	pub fun Parse(raw: String) -> ThemeChoice {
+		if raw == "dark" || raw == "macos-dark" {
+			return .MacOsDark
+		}
+		if raw == "forest" || raw == "acorn" || raw == "acorn-forest" {
+			return .AcornForest
+		}
+		.MacOsLight
+	}
+
+	/// Resolves this choice into a `gui_kit.KitTheme`.
+	pub fun ToKitTheme(self) -> gui_kit.KitTheme {
+		match self {
+			.MacOsLight => gui_kit.KitTheme.MacOsLight()
+			.MacOsDark => gui_kit.KitTheme.MacOsDark()
+			.AcornForest => gui_kit.KitTheme.AcornForest(false)
+		}
+	}
+
+	/// Cycles `MacOsLight -> MacOsDark -> AcornForest -> MacOsLight`.
+	pub fun Next(self) -> ThemeChoice {
+		match self {
+			.MacOsLight => .MacOsDark
+			.MacOsDark => .AcornForest
+			.AcornForest => .MacOsLight
+		}
+	}
+}
+
+fun FindOrBuildSampleArchivePath() -> ?String {
+	let candidates: List[String] = []
+	if let .Ok(exe) = os.Executable() {
+		let macosDir = DirName(exe)
+		let contentsDir = DirName(macosDir)
+		let appDir = DirName(contentsDir)
+		let distDir = DirName(appDir)
+		candidates.Push(contentsDir + "/Resources/sample-demo.acorn")
+		candidates.Push(distDir + "/sample-demo.acorn")
+		candidates.Push(macosDir + "/sample-demo.acorn")
+	}
+	candidates.Push("dist/sample-demo.acorn")
+	candidates.Push("sample-demo.acorn")
+	var i: I64 = 0
+	for i < candidates.Len() {
+		let p = candidates[i]
+		if fs.Exists(p) {
+			return .Some(p)
+		}
+		i += 1
+	}
+	let fallback = os.TempDir() + "/acorn-sample-demo.acorn"
+	let entries: List[acorn.ArchiveEntry] = [
+		acorn.ArchiveEntry.Text("acorn-demo/README.md", """
+			# Acorn 橡果 0.2.1 — 示例归档
+
+			纯 Lin 原生高性能归档工具：
+			- Zstd Solid 固实压缩
+			- Reed-Solomon 10% 比特自愈保护
+			- BLAKE3 端到端完整性校验
+
+			"""),
+		acorn.ArchiveEntry.Text(
+			"acorn-demo/src/hello.lin",
+			"fun Main() {\n\tPrintln(\"Hello from Acorn 橡果 0.2.1!\")\n}\n",
+		),
+		acorn.ArchiveEntry.Text("acorn-demo/config/acorn.json", """
+			{
+			  "name": "acorn",
+			  "version": "0.2.1",
+			  "codec": "zstd",
+			  "solid": true,
+			  "recoveryPercent": 10
+			}
+
+			"""),
+		acorn.ArchiveEntry.Text("acorn-demo/notes/架构说明.md", """
+			# 橡果原生桌面端
+
+			快捷键：O 打开 · N 新建压缩 · E 智能解压 · Space 快速预览 · T 自愈健康 · R 立即修复
+
+			"""),
+	]
+	match acorn.Pack(entries, acorn.PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		recoveryPercent: 10
+	}) {
+		.Ok(bytes) => match fs.WriteBytes(fallback, bytes.AsSlice()) {
+			.Ok(_) => .Some(fallback)
+			.Err(_) => .None
+		}
+		.Err(_) => .None
+	}
+}
+
+def AcornDesktopState {
+	/// Opens the bundled or adjacent `sample-demo.acorn` (generating a temporary demo if absent).
+	pub fun OpenSampleArchive(var self) -> Bool {
+		self.lastDialogAction = "open_sample"
+		match FindOrBuildSampleArchivePath() {
+			.Some(p) => match self.OpenArchivePath(p) {
+				.Ok(_) => true
+				.Err(_) => false
+			}
+			.None => {
+				self.SetToast(.Warning, "示例归档不可用", "请点击「打开归档…」选择本地压缩包")
+				false
+			}
+		}
+	}
+
+	/// Prompts for an archive password via native masked dialog (never logged or persisted).
+	pub fun UnlockArchiveDialog(var self) -> Bool {
+		if self.archivePath.Len() == 0 {
+			self.SetToast(.Info, "未打开归档", "请先打开一个加密归档")
+			return false
+		}
+		self.lastDialogAction = "unlock"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let opts = dialogs.InputBoxOptions.New(
+			"解锁加密归档",
+			"请输入 " + self.archiveTitle + " 的访问密码",
+		)
+		match dialogs.PasswordBoxWithFallback(opts) {
+			.Ok(.Some(pw)) => {
+				if pw.Len() == 0 {
+					return false
+				}
+				match self.OpenArchivePathWithPassword(self.archivePath, .Some(pw)) {
+					.Ok(_) => true
+					.Err(_) => false
+				}
+			}
+			.Ok(.None) => {
+				self.dirty = true
+				false
+			}
+			.Err(err) => {
+				self.SetToast(.Warning, "密码框暂不可用", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Opens a native OS file picker via `dialogs.OpenFileWithFallback` and loads the archive.
+	pub fun OpenArchiveDialog(var self) -> Bool {
+		self.lastDialogAction = "open"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let filter = dialogs.FileFilter.New("Archives", ["acorn", "zip", "tar", "gz", "tgz", "zst", "lz4", "br"])
+		let opts = dialogs.OpenFileOptions.New().WithTitle("打开归档").AddFilter(filter)
+		match dialogs.OpenFileWithFallback(opts) {
+			.Ok(.Some(path)) => match self.OpenArchivePath(path) {
+				.Ok(_) => {
+					if let .Some(sess) = self.session {
+						if sess.locked {
+							_ = self.UnlockArchiveDialog()
+						}
+					}
+					true
+				}
+				.Err(_) => false
+			}
+			.Ok(.None) => {
+				self.dirty = true
+				false
+			}
+			.Err(err) => {
+				self.SetToast(.Warning, "文件选择器暂不可用", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Native New Pack flow: `OpenFilesWithFallback` -> `SaveFileWithFallback` -> atomic pack & open.
+	pub fun NewPackDialog(var self) -> Bool {
+		self.lastDialogAction = "new_pack"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let openOpts = dialogs.OpenFileOptions.New().WithTitle("选择要压缩的文件")
+		let inputs = match dialogs.OpenFilesWithFallback(openOpts) {
+			.Ok(paths) => paths
+			.Err(err) => {
+				self.SetToast(.Warning, "文件选择器暂不可用", err.ToString())
+				return false
+			}
+		}
+		if inputs.Len() == 0 {
+			self.dirty = true
+			return false
+		}
+		let saveFilter = dialogs.FileFilter.New("Acorn Archives", ["acorn", "zip"])
+		let saveOpts = dialogs.SaveFileOptions
+			.New()
+			.WithTitle("保存归档")
+			.WithDefaultFileName("archive.acorn")
+			.AddFilter(saveFilter)
+		match dialogs.SaveFileWithFallback(saveOpts) {
+			.Ok(.Some(outPath)) => self.PackPathsAndOpen(inputs, outPath)
+			.Ok(.None) => {
+				self.dirty = true
+				false
+			}
+			.Err(err) => {
+				self.SetToast(.Warning, "保存对话框暂不可用", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Prompts for an output folder via `dialogs.SelectFolderWithFallback` and runs Smart Extract.
+	pub fun SmartExtractDialog(var self) -> Bool {
+		if self.archivePath.Len() == 0 {
+			self.SetToast(.Info, "未打开归档", "请先打开一个归档再解压")
+			return false
+		}
+		self.lastDialogAction = "smart_extract"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		if let .Some(sess) = self.session {
+			if sess.info.encrypted && self.activePassword == .None {
+				if !self.UnlockArchiveDialog() {
+					return false
+				}
+			}
+		}
+		let opts = dialogs.FolderOptions.New().WithTitle("选择智能解压目标目录")
+		match dialogs.SelectFolderWithFallback(opts) {
+			.Ok(.Some(dir)) => match self.SmartExtractToDir(dir) {
+				.Ok(_) => true
+				.Err(_) => false
+			}
+			.Ok(.None) => false
+			.Err(err) => {
+				self.SetToast(.Warning, "目录选择器暂不可用", err.ToString())
+				false
+			}
+		}
+	}
+}

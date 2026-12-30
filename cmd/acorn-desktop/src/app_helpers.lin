@@ -1,15 +1,198 @@
-//! Pure layout geometry, formatting, folder-prefix, and health-cell helpers for `acorn-desktop`.
+//! Shared layout geometry, hit-test coordinates, formatting, and health-cell helpers
+//! for `acorn-desktop` (single source of truth for both rendering and input dispatch).
 
 import acorn
 import gui
 import gui_kit
 
+pub const DESKTOP_VERSION: String = "0.2.1"
+pub const HEADER_H: F64 = 54.0
+pub const STATUSBAR_H: F64 = 28.0
+pub const SIDEBAR_W: F64 = 228.0
+pub const BREADCRUMB_H: F64 = 36.0
+pub const TABLE_HEADER_H: F64 = 30.0
+pub const TABLE_ROW_H: F64 = 30.0
+pub const PREVIEW_W: F64 = 320.0
+pub const HERO_CARD_W: F64 = 520.0
+pub const HERO_CARD_H: F64 = 360.0
+
 const CTX_MENU_W: F64 = 210.0
 const CTX_ROW_H: F64 = 26.0
 const CTX_SEP_H: F64 = 9.0
 const CTX_TOTAL_H: F64 = 210.0
-const MODAL_W: F64 = 500.0
-const MODAL_H: F64 = 290.0
+const MODAL_W: F64 = 520.0
+const MODAL_H: F64 = 320.0
+
+/// Returns the 5 unified-header toolbar button rectangles (`打开`, `新建压缩`, `智能解压`, `快速预览`, `校验自愈`).
+pub fun ToolbarButtonRects() -> List[gui.Rect] {
+	let y = 12.0
+	let h = 30.0
+	let gap = 8.0
+	let widths: List[F64] = [74.0, 98.0, 98.0, 98.0, 98.0]
+	let out: List[gui.Rect] = []
+	var x = 186.0
+	var i: I64 = 0
+	for i < widths.Len() {
+		let w = widths[i]
+		out.Push(gui.Rect.New(x, y, w, h))
+		x += w + gap
+		i += 1
+	}
+	out
+}
+
+/// Returns the right-aligned macOS Segmented Control track rectangle for `(浅色 | 深色 | 森林)`.
+pub fun ThemeSegmentTrackRect(winW: F64) -> gui.Rect {
+	let trackW = 162.0
+	let trackH = 30.0
+	let x = if winW - 16.0 - trackW > 700.0 {
+		winW - 16.0 - trackW
+	} else {
+		700.0
+	}
+	gui.Rect.New(x, 12.0, trackW, trackH)
+}
+
+/// Returns the 3 individual segment rectangles (`0=浅色`, `1=深色`, `2=森林`).
+pub fun ThemeSegmentRects(winW: F64) -> List[gui.Rect] {
+	let tr = ThemeSegmentTrackRect(winW)
+	let pad = 3.0
+	let segW = (tr.width - pad * 2.0) / 3.0
+	let segH = tr.height - pad * 2.0
+	[
+		gui.Rect.New(tr.x + pad, tr.y + pad, segW, segH),
+		gui.Rect.New(tr.x + pad + segW, tr.y + pad, segW, segH),
+		gui.Rect.New(tr.x + pad + segW * 2.0, tr.y + pad, segW, segH),
+	]
+}
+
+/// Computes the main content canvas rectangle right of the sidebar and between header & status bar.
+pub fun MainContentRect(winW: F64, winH: F64, previewOpen: Bool) -> gui.Rect {
+	let pw = if previewOpen { PREVIEW_W } else { 0.0 }
+	let w = if winW - SIDEBAR_W - pw > 80.0 {
+		winW - SIDEBAR_W - pw
+	} else {
+		80.0
+	}
+	let h = if winH - HEADER_H - STATUSBAR_H > 80.0 {
+		winH - HEADER_H - STATUSBAR_H
+	} else {
+		80.0
+	}
+	gui.Rect.New(SIDEBAR_W, HEADER_H, w, h)
+}
+
+/// Computes the centered `520x360` Empty-State Hero Card rectangle inside `mainRect`.
+pub fun HeroCardRect(mainRect: gui.Rect) -> gui.Rect {
+	let w = if mainRect.width - 48.0 < HERO_CARD_W {
+		if mainRect.width - 48.0 > 280.0 {
+			mainRect.width - 48.0
+		} else {
+			280.0
+		}
+	} else {
+		HERO_CARD_W
+	}
+	let h = if mainRect.height - 40.0 < HERO_CARD_H {
+		if mainRect.height - 40.0 > 240.0 {
+			mainRect.height - 40.0
+		} else {
+			240.0
+		}
+	} else {
+		HERO_CARD_H
+	}
+	let x = mainRect.x + (mainRect.width - w) * 0.5
+	let y = mainRect.y + (mainRect.height - h) * 0.5 - 6.0
+	gui.Rect.New(
+		x,
+		if y < mainRect.y + 12.0 {
+			mainRect.y + 12.0
+		} else {
+			y
+		},
+		w,
+		h,
+	)
+}
+
+/// Primary blue CTA button (`打开归档…`) inside the centered Hero Card.
+pub fun HeroPrimaryBtnRect(card: gui.Rect) -> gui.Rect {
+	let btnW = 156.0
+	let btnH = 38.0
+	let gap = 12.0
+	let totalW = btnW * 2.0 + gap
+	let startX = card.x + (card.width - totalW) * 0.5
+	gui.Rect.New(startX, card.y + 186.0, btnW, btnH)
+}
+
+/// Secondary white CTA button (`新建压缩…`) inside the centered Hero Card.
+pub fun HeroSecondaryBtnRect(card: gui.Rect) -> gui.Rect {
+	let p = HeroPrimaryBtnRect(card)
+	gui.Rect.New(p.Right() + 12.0, p.y, p.width, p.height)
+}
+
+/// Inner drop-zone pill strip inside the centered Hero Card.
+pub fun HeroDropStripRect(card: gui.Rect) -> gui.Rect {
+	let w = if card.width - 88.0 > 220.0 {
+		card.width - 88.0
+	} else {
+		card.width - 32.0
+	}
+	gui.Rect.New(card.x + (card.width - w) * 0.5, card.y + 244.0, w, 38.0)
+}
+
+/// Sidebar primary view rows (`0=全部文件`, `1=自愈健康 (RS)`).
+pub fun SidebarViewItemRect(idx: I64) -> gui.Rect {
+	let topY = HEADER_H + 38.0 + idx as F64 * 34.0
+	gui.Rect.New(12.0, topY, SIDEBAR_W - 24.0, 30.0)
+}
+
+/// Sidebar empty-state quick start rows (`0=打开示例归档`, `1=新建自愈包`).
+pub fun SidebarQuickStartItemRect(idx: I64) -> gui.Rect {
+	let topY = HEADER_H + 144.0 + idx as F64 * 34.0
+	gui.Rect.New(12.0, topY, SIDEBAR_W - 24.0, 30.0)
+}
+
+/// Sidebar folder rows when an archive is open (`0=root`, `1..8=folderPrefixes[idx-1]`).
+pub fun SidebarFolderItemRect(idx: I64) -> gui.Rect {
+	let topY = HEADER_H + 144.0 + idx as F64 * 30.0
+	gui.Rect.New(12.0, topY, SIDEBAR_W - 24.0, 26.0)
+}
+
+/// Quick Preview Drawer close button (`×`) rectangle.
+pub fun PreviewCloseBtnRect(drawerRect: gui.Rect) -> gui.Rect {
+	gui.Rect.New(drawerRect.Right() - 36.0, drawerRect.y + 14.0, 24.0, 24.0)
+}
+
+/// RS Health Modal centered sheet rectangle (`520x320`).
+pub fun ComputeHealthModalRect(winW: F64, winH: F64) -> gui.Rect {
+	let maxW = if winW - 32.0 > 120.0 {
+		winW - 32.0
+	} else {
+		120.0
+	}
+	let maxH = if winH - 32.0 > 100.0 {
+		winH - 32.0
+	} else {
+		100.0
+	}
+	let w = if MODAL_W < maxW { MODAL_W } else { maxW }
+	let h = if MODAL_H < maxH { MODAL_H } else { maxH }
+	let x = if winW > w { (winW - w) * 0.5 } else { 0.0 }
+	let y = if winH > h { (winH - h) * 0.5 } else { 0.0 }
+	gui.Rect.New(x, y, w, h)
+}
+
+/// RS Health Modal primary blue action button (`立即自愈修复`).
+pub fun HealthModalRepairBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 214.0, card.Bottom() - 48.0, 120.0, 32.0)
+}
+
+/// RS Health Modal secondary close button (`关闭`).
+pub fun HealthModalCloseBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 84.0, card.Bottom() - 48.0, 68.0, 32.0)
+}
 
 pub fun BaseName(path: String) -> String {
 	var end = path.Len()
@@ -26,6 +209,24 @@ pub fun BaseName(path: String) -> String {
 	path[0..end]
 }
 
+pub fun DirName(path: String) -> String {
+	var end = path.Len()
+	for end > 1 && (path.ByteAt(end - 1) == b'/' || path.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	var i = end - 1
+	for i >= 0 {
+		if path.ByteAt(i) == b'/' || path.ByteAt(i) == b'\\' {
+			if i == 0 {
+				return "/"
+			}
+			return path[0..i]
+		}
+		i -= 1
+	}
+	"."
+}
+
 pub fun FormatByteSize(n: I64) -> String {
 	if n < 1024 {
 		return "${n} B"
@@ -40,7 +241,58 @@ pub fun FormatByteSize(n: I64) -> String {
 	"${mb}.${tenths} MiB"
 }
 
-fun ClampF64(v: F64, lo: F64, hi: F64) -> F64 {
+pub fun FormatCodecDisplay(c: acorn.Codec) -> String {
+	match c {
+		.Store => "Store"
+		.Zstd => "Zstd"
+		.Lz4 => "LZ4"
+		.Brotli => "Brotli"
+		.Gzip => "Gzip"
+	}
+}
+
+pub fun FormatArchiveFormatDisplay(f: acorn.ArchiveFormat) -> String {
+	match f {
+		.Acorn => "ACRN v1"
+		.Zip => "ZIP"
+		.Tar => "TAR"
+		.TarGz => "TAR.GZ"
+		.TarZst => "TAR.ZST"
+		.TarLz4 => "TAR.LZ4"
+		.TarBr => "TAR.BR"
+	}
+}
+
+pub fun FormatEntryKindZh(kind: acorn.EntryKind) -> String {
+	match kind {
+		.File => "文件"
+		.Directory => "目录"
+		.Symlink => "链接"
+	}
+}
+
+pub fun FormatFolderLeaf(pref: String) -> String {
+	let trimmed = if pref.EndsWith("/") && pref.Len() > 1 {
+		pref[0..pref.Len() - 1]
+	} else {
+		pref
+	}
+	BaseName(trimmed)
+}
+
+pub fun FolderIndentDepth(pref: String) -> I64 {
+	var depth: I64 = 0
+	var i: I64 = 0
+	for i < pref.Len() {
+		if pref.ByteAt(i) == b'/' {
+			depth += 1
+		}
+		i += 1
+	}
+	if depth > 0 { depth - 1 } else { 0 }
+}
+
+pub fun ClampF64(v: F64, lo: F64, hi: F64) -> F64 {
 	if v < lo {
 		return lo
 	}
@@ -50,7 +302,7 @@ fun ClampF64(v: F64, lo: F64, hi: F64) -> F64 {
 	v
 }
 
-fun SplitPreviewLines(text: String, maxLines: I64) -> List[String] {
+pub fun SplitPreviewLines(text: String, maxLines: I64) -> List[String] {
 	let out: List[String] = []
 	var start: I64 = 0
 	var i: I64 = 0
@@ -71,7 +323,7 @@ fun SplitPreviewLines(text: String, maxLines: I64) -> List[String] {
 	out
 }
 
-fun ExtractFolderPrefixes(entries: List[acorn.EntryMeta]) -> List[String] {
+pub fun ExtractFolderPrefixes(entries: List[acorn.EntryMeta]) -> List[String] {
 	let seen: Map[String, Bool] = Map.New()
 	let out: List[String] = []
 	var i: I64 = 0
@@ -100,7 +352,7 @@ fun ExtractFolderPrefixes(entries: List[acorn.EntryMeta]) -> List[String] {
 	out
 }
 
-fun BuildHealthCells(
+pub fun BuildHealthCells(
 	rmap: acorn.RecoveryBlockMap,
 	report: ?acorn.VerifyReport,
 	healed: Bool,
@@ -154,25 +406,6 @@ pub fun ComputeContextMenuRect(ctxX: F64, ctxY: F64, winW: F64, winH: F64) -> gu
 	gui.Rect.New(ClampF64(ctxX, 4.0, maxX), ClampF64(ctxY, 4.0, maxY), CTX_MENU_W, CTX_TOTAL_H)
 }
 
-/// Computes the centered RS Health Modal card rectangle matching `gui_kit.Modal.ComputeCardRect`.
-pub fun ComputeHealthModalRect(winW: F64, winH: F64) -> gui.Rect {
-	let maxW = if winW - 32.0 > 120.0 {
-		winW - 32.0
-	} else {
-		120.0
-	}
-	let maxH = if winH - 32.0 > 100.0 {
-		winH - 32.0
-	} else {
-		100.0
-	}
-	let w = if MODAL_W < maxW { MODAL_W } else { maxW }
-	let h = if MODAL_H < maxH { MODAL_H } else { maxH }
-	let x = if winW > w { (winW - w) * 0.5 } else { 0.0 }
-	let y = if winH > h { (winH - h) * 0.5 } else { 0.0 }
-	gui.Rect.New(x, y, w, h)
-}
-
 /// Returns the clicked/hovered ContextMenu item index (`0..8`, or `-1` if outside or on separator).
 pub fun HitTestContextMenuIndex(menuRect: gui.Rect, x: F64, y: F64) -> I64 {
 	if x < menuRect.x || x > menuRect.Right() || y < menuRect.y || y > menuRect.Bottom() {
@@ -198,6 +431,6 @@ pub fun HitTestContextMenuIndex(menuRect: gui.Rect, x: F64, y: F64) -> I64 {
 	-1
 }
 
-fun RectContains(r: gui.Rect, x: F64, y: F64) -> Bool {
+pub fun RectContains(r: gui.Rect, x: F64, y: F64) -> Bool {
 	x >= r.x && x <= r.Right() && y >= r.y && y <= r.Bottom()
 }

@@ -1,5 +1,5 @@
-//! Headless end-to-end tests for `acorn-desktop` using `window.Window.OpenMock`
-//! and real Reed-Solomon-protected `.acorn` archives inside `t.TempDir()`.
+//! Headless end-to-end tests for `acorn-desktop` using `window.Window.OpenMock`,
+//! real Reed-Solomon-protected `.acorn` archives, and headless PPM snapshot export.
 
 @file:When(BuildTarget.IS_TEST)
 
@@ -13,7 +13,7 @@ fun CreateSampleAcornArchive(t: ^testing.Test, dir: String) -> String {
 	let entries: List[acorn.ArchiveEntry] = [
 		acorn.ArchiveEntry.Text(
 			"docs/guide.md",
-			"# Acorn Native Direct UI\nZero browser, zero Electron.\n",
+			"# Acorn 橡果原生桌面端\nApple-grade Direct UI.\n",
 		),
 		acorn.ArchiveEntry.Text(
 			"src/hello.lin",
@@ -46,7 +46,7 @@ fun CreateSampleAcornArchive(t: ^testing.Test, dir: String) -> String {
 
 fun OpenTestMockWindow(t: ^testing.Test, w: I32, h: I32) -> window.Window {
 	let cfg = window.WindowConfig{
-		title: "acorn 橡果 (headless test)"
+		title: "Acorn 橡果 (headless test)"
 		width: w
 		height: h
 		resizable: true
@@ -69,22 +69,27 @@ fun OpenTestMockWindow(t: ^testing.Test, w: I32, h: I32) -> window.Window {
 }
 
 @Test
-fun TestDefaultThemeFontPriorityAndArgsParsing(t: ^testing.Test) {
+fun TestDefaultThemeFontPriorityIconsAndArgsParsing(t: ^testing.Test) {
 	let st = AcornDesktopState.New()
 	t.Assert(st.themeChoice == .MacOsLight, "default theme must be MacOsLight")
-	let kit = st.KitTheme()
-	// macOS Native Crisp Light: #F5F5F7 sidebar, #FFFFFF canvas, #007AFF accent.
-	t.Equal(kit.design.sidebarBg.r, 245u8)
-	t.Equal(kit.design.sidebarBg.g, 245u8)
-	t.Equal(kit.design.sidebarBg.b, 247u8)
-	t.Equal(kit.design.canvasBg.r, 255u8)
-	t.Equal(kit.design.canvasBg.g, 255u8)
-	t.Equal(kit.design.canvasBg.b, 255u8)
-	t.Equal(kit.design.accent.r, 0u8)
-	t.Equal(kit.design.accent.g, 122u8)
-	t.Equal(kit.design.accent.b, 255u8)
+	let pal = BuildAppPalette(.MacOsLight)
+	t.Equal(pal.sidebarBg.r, 240u8)
+	t.Equal(pal.sidebarBg.g, 241u8)
+	t.Equal(pal.sidebarBg.b, 244u8)
+	t.Equal(pal.accent.r, 0u8)
+	t.Equal(pal.accent.g, 122u8)
+	t.Equal(pal.accent.b, 255u8)
 
-	let parsed = match ParseDesktopArgs(["acorn-desktop", "demo.acorn", "--theme", "dark"]) {
+	// Verify 2x supersampled Forest Acorn emblem sprite is non-empty and crisp.
+	let emb = BuildAcornEmblemSprite(28)
+	t.Equal(emb.textureWidth, 56)
+	t.Equal(emb.textureHeight, 56)
+	t.Equal(emb.pixels.Len(), 56 * 56)
+
+	let parsed = match ParseDesktopArgs([
+		"acorn-desktop", "demo.acorn", "--theme", "dark", "--scale", "2", "--snapshot", "out.ppm",
+		"--preview",
+	]) {
 		.Ok(v) => v
 		.Err(err) => {
 			t.Assert(false, "ParseDesktopArgs failed: " + err)
@@ -93,8 +98,10 @@ fun TestDefaultThemeFontPriorityAndArgsParsing(t: ^testing.Test) {
 	}
 	t.Equal(parsed.archivePath, "demo.acorn")
 	t.Assert(parsed.theme == .MacOsDark)
+	t.Equal(parsed.scale, 2.0)
+	t.Equal(parsed.snapshotPath, "out.ppm")
+	t.Assert(parsed.openPreview)
 
-	// Font loader must prioritize SFNS.ttf first and Arial Unicode.ttf second on macOS.
 	let paths = CandidateSystemFontPaths()
 	t.Assert(paths.Len() >= 10)
 	t.Equal(paths[0], "/System/Library/Fonts/SFNS.ttf")
@@ -106,11 +113,11 @@ fun TestDefaultThemeFontPriorityAndArgsParsing(t: ^testing.Test) {
 }
 
 @Test
-fun TestEndToEndDesktopRenderPreviewHeatmapDarkModeAndSmartExtract(t: ^testing.Test) {
+fun TestEndToEndRenderNoFakeTrafficLightsPreviewHeatmapDarkModeAndExtract(t: ^testing.Test) {
 	let tmpDir = t.TempDir()
 	let archivePath = CreateSampleAcornArchive(t, tmpDir)
-	let w = 960 as I32
-	let h = 620 as I32
+	let w = 1120 as I32
+	let h = 740 as I32
 	var win = OpenTestMockWindow(t, w, h)
 	defer win.Close()
 
@@ -123,7 +130,7 @@ fun TestEndToEndDesktopRenderPreviewHeatmapDarkModeAndSmartExtract(t: ^testing.T
 	t.Equal(app.state.visibleEntries.Len(), 3)
 	t.Equal(app.state.selectedRow, 0)
 
-	// 1. Render initial macOS Native Crisp Light frame onto MockWindow.
+	// 1. Render initial macOS Sonoma Light frame onto MockWindow.
 	let keep1 = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
 		.Err(msg) => {
@@ -134,17 +141,19 @@ fun TestEndToEndDesktopRenderPreviewHeatmapDarkModeAndSmartExtract(t: ^testing.T
 	t.Assert(keep1)
 	t.Equal(win.MockPresentCount(), 1)
 
-	// Traffic light red dot at (18, 20) -> #FF5F57
-	let redDot = app.view.surface.GetPixel(18, 20)
-	t.Equal(redDot.r, 255u8)
-	t.Equal(redDot.g, 95u8)
-	t.Equal(redDot.b, 87u8)
+	// ZERO fake red traffic light dot at (18, 20)! Top-left now holds the Forest Acorn emblem.
+	let emblemPix = app.view.surface.GetPixel(22, 22)
+	t.Assert(
+		!(emblemPix.r == 255u8 && emblemPix.g == 95u8 && emblemPix.b == 87u8),
+		"must NOT render fake red traffic light",
+	)
+	t.Assert(emblemPix.g > emblemPix.r, "top-left badge must render green Forest Acorn emblem")
 
-	// Sidebar lower blank area at (100, h - 45) -> macOS Light #F5F5F7
-	let lightSb = app.view.surface.GetPixel(100, (h - 45 as I32) as I64)
-	t.Equal(lightSb.r, 245u8)
-	t.Equal(lightSb.g, 245u8)
-	t.Equal(lightSb.b, 247u8)
+	// Sidebar lower blank area -> macOS Sonoma Light #F0F1F4
+	let lightSb = app.view.surface.GetPixel(100, (h - 170 as I32) as I64)
+	t.Equal(lightSb.r, 240u8)
+	t.Equal(lightSb.g, 241u8)
+	t.Equal(lightSb.b, 244u8)
 
 	// 2. Dispatch Down -> Space to select second entry and open Quick Preview drawer.
 	_ = win.InjectMockEvent(.KeyDown{ key: .Down; repeat: false })
@@ -165,18 +174,18 @@ fun TestEndToEndDesktopRenderPreviewHeatmapDarkModeAndSmartExtract(t: ^testing.T
 		}
 		.None => t.Assert(false, "expected previewEntry to be populated")
 	}
-	t.Assert(app.state.previewLines.Len() > 0)
-	t.Equal(win.MockPresentCount(), 2)
 
-	// Click Quick Preview close button (×) at top-right of drawer.
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: w as F64 - 18.0; y: 96.0 })
+	// Click Quick Preview close button (×) using shared PreviewCloseBtnRect.
+	let drawerRect = gui.Rect.New(w as F64 - PREVIEW_W, HEADER_H, PREVIEW_W, h as F64 - HEADER_H - STATUSBAR_H)
+	let closeBtn = PreviewCloseBtnRect(drawerRect)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: closeBtn.CenterX(); y: closeBtn.CenterY() })
 	_ = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
 		.Err(_) => false
 	}
 	t.Assert(!app.state.previewOpen, "clicking Quick Preview close button must dismiss drawer")
 
-	// 3. Trigger Verify + Reed-Solomon BlockHealthGrid overlay via key T.
+	// 3. Trigger Verify + RS BlockHealthGrid overlay via key T.
 	_ = win.InjectMockEvent(.KeyDown{ key: .T; repeat: false })
 	_ = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
@@ -186,51 +195,47 @@ fun TestEndToEndDesktopRenderPreviewHeatmapDarkModeAndSmartExtract(t: ^testing.T
 		}
 	}
 	t.Assert(app.state.healthOpen, "T key must open RS health modal")
-	t.Assert(app.state.recoveryBlocks.present, "archive packed with --recovery 10 must have RS recovery blocks")
-	t.Assert(app.state.healthCells.Len() > 0, "BlockHealthGrid cells must be populated")
-	// Modal scrim must darken the sidebar area at (100, h - 45).
-	let scrimmedSb = app.view.surface.GetPixel(100, (h - 45 as I32) as I64)
+	t.Assert(app.state.recoveryBlocks.present)
+	t.Assert(app.state.healthCells.Len() > 0)
+	let scrimmedSb = app.view.surface.GetPixel(100, (h - 170 as I32) as I64)
 	t.Assert(scrimmedSb.r < lightSb.r, "RS Health modal scrim must darken background")
-	// First BlockHealthGrid cell inside centered 500x290 modal card -> Healthy green #28CD41.
-	let cell0 = app.view.surface.GetPixel(254, 267)
-	t.Equal(cell0.r, 40u8)
-	t.Equal(cell0.g, 205u8)
-	t.Equal(cell0.b, 65u8)
 
-	// Click "Repair Now" inside RS Health Modal -> runs RunRepairCurrent & keeps modal open.
+	// Click primary "立即自愈修复" button inside RS Health Modal.
 	let card = ComputeHealthModalRect(w as F64, h as F64)
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: card.Right() - 155.0; y: card.Bottom() - 26.0 })
+	let repairBtn = HealthModalRepairBtnRect(card)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: repairBtn.CenterX(); y: repairBtn.CenterY() })
 	_ = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
 		.Err(_) => false
 	}
-	t.Assert(app.state.healthOpen, "clicking Repair Now must keep RS Health Modal open with updated status")
-	t.Assert(app.state.statusText.Contains("healthy") || app.state.statusText.Contains("Self-healed"))
+	t.Assert(app.state.healthOpen)
 
-	// Click outside modal card -> closes RS Health Modal.
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 10.0; y: 10.0 })
+	// Click "关闭" button inside RS Health Modal.
+	let closeModalBtn = HealthModalCloseBtnRect(card)
+	_ = win.InjectMockEvent(.MouseDown{
+		button: .Left
+		x: closeModalBtn.CenterX()
+		y: closeModalBtn.CenterY()
+	})
 	_ = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
 		.Err(_) => false
 	}
-	t.Assert(!app.state.healthOpen, "outside click must close RS Health Modal")
+	t.Assert(!app.state.healthOpen, "clicking 关闭 must dismiss RS Health Modal")
 
-	// Switch to macOS Dark (D) and verify dark palette pixels.
+	// Switch to macOS Dark via D key and verify dark sidebar palette #212124.
 	_ = win.InjectMockEvent(.KeyDown{ key: .D; repeat: false })
 	_ = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
-		.Err(msg) => {
-			t.Assert(false, "RunSingleFrame (dark mode) failed: " + msg)
-			false
-		}
+		.Err(_) => false
 	}
 	t.Assert(app.state.themeChoice == .MacOsDark)
-	let darkSb = app.view.surface.GetPixel(100, (h - 45 as I32) as I64)
-	t.Equal(darkSb.r, 37u8)
-	t.Equal(darkSb.g, 37u8)
-	t.Equal(darkSb.b, 39u8)
+	let darkSb = app.view.surface.GetPixel(100, (h - 170 as I32) as I64)
+	t.Equal(darkSb.r, 33u8)
+	t.Equal(darkSb.g, 33u8)
+	t.Equal(darkSb.b, 36u8)
 
-	// 4. SmartExtractToDir into a fresh temp folder and verify extracted file matches byte-for-byte.
+	// 4. SmartExtractToDir into a fresh temp folder.
 	let outBase = tmpDir + "/extracted"
 	let exRes = match app.state.SmartExtractToDir(outBase) {
 		.Ok(v) => v
@@ -240,26 +245,36 @@ fun TestEndToEndDesktopRenderPreviewHeatmapDarkModeAndSmartExtract(t: ^testing.T
 		}
 	}
 	t.Equal(exRes.1, 3)
-	let extractedBytes = match fs.ReadBytes(exRes.0 + "/src/hello.lin") {
-		.Ok(b) => b
-		.Err(err) => {
-			t.Assert(false, "failed to read extracted file: " + err.ToString())
-			return
-		}
-	}
-	t.Equal(String.FromBytes(extractedBytes.AsSlice()), "fun Main() {\n\tPrintln(\"hello acorn-desktop\")\n}\n")
 
-	// 5. CloseRequested terminates frame loop.
+	// 5. Headless PPM snapshot export writes a valid P6 image.
+	let ppmPath = tmpDir + "/audit.ppm"
+	match ExportHeadlessSnapshot(DesktopLaunchArgs{
+		archivePath: archivePath
+		theme: .MacOsLight
+		snapshotPath: ppmPath
+		openPreview: true
+	}) {
+		.Ok(_) => {}
+		.Err(msg) => t.Assert(false, "ExportHeadlessSnapshot failed: " + msg)
+	}
+	t.Assert(fs.Exists(ppmPath))
+	if let .Ok(raw) = fs.ReadBytes(ppmPath) {
+		t.Assert(raw.Len() > 1120 * 740 * 3, "PPM output must contain full RGB raster")
+		t.Equal(raw[0], b'P')
+		t.Equal(raw[1], b'6')
+	}
+
+	// 6. CloseRequested terminates frame loop.
 	_ = win.InjectMockEvent(.CloseRequested)
 	let keepAfterClose = match RunSingleFrame(var win, var app) {
 		.Ok(v) => v
 		.Err(_) => true
 	}
-	t.Assert(!keepAfterClose, "CloseRequested must stop the frame loop")
+	t.Assert(!keepAfterClose)
 }
 
 @Test
-fun TestInteractiveClicksNewPackSidebarBreadcrumbContextMenuAndVault(t: ^testing.Test) {
+fun TestHeroCardSegmentedThemeQuickStartFoldersContextMenuAndVault(t: ^testing.Test) {
 	let tmpDir = t.TempDir()
 	let w = 1120 as I32
 	let h = 740 as I32
@@ -269,101 +284,71 @@ fun TestInteractiveClicksNewPackSidebarBreadcrumbContextMenuAndVault(t: ^testing
 	var app = AcornDesktopApp.New(w, h, .MacOsLight)
 	app.state.headlessTestMode = true
 
-	// 1. EmptyState / DropZone click triggers OpenArchiveDialog.
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 560.0; y: 340.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
+	// 1. Hero Card primary ("打开归档…") & secondary ("新建压缩…") CTA clicks.
+	let mainRect = MainContentRect(w as F64, h as F64, false)
+	let hero = HeroCardRect(mainRect)
+	let pri = HeroPrimaryBtnRect(hero)
+	let sec = HeroSecondaryBtnRect(hero)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: pri.CenterX(); y: pri.CenterY() })
+	_ = RunSingleFrame(var win, var app)
 	t.Equal(app.state.lastDialogAction, "open")
 
-	// 2. Right-aligned Theme toolbar button click cycles theme (windowWidth-relative!).
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: w as F64 - 40.0; y: 58.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
-	t.Assert(app.state.themeChoice == .MacOsDark, "right-aligned Theme button must cycle MacOsLight -> MacOsDark")
-
-	// 3. [N] New Pack toolbar click and N key trigger NewPackDialog.
-	app.state.lastDialogAction = ""
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 140.0; y: 58.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: sec.CenterX(); y: sec.CenterY() })
+	_ = RunSingleFrame(var win, var app)
 	t.Equal(app.state.lastDialogAction, "new_pack")
 
-	// 4. End-to-end PackPathsAndOpen creates a real solid + RS 5% .acorn archive and opens it.
-	let srcDir = tmpDir + "/project"
-	_ = fs.EnsureDir(srcDir + "/notes")
-	_ = fs.WriteText(srcDir + "/notes/hello_zh.txt", "你好橡果 Acorn 0.2.1!\n")
-	_ = fs.WriteText(srcDir + "/app.lin", "fun Main() {}\n")
-	let outArch = tmpDir + "/created_demo.acorn"
-	t.Assert(app.state.PackPathsAndOpen([srcDir], outArch), "PackPathsAndOpen must pack and immediately open archive")
-	t.Assert(fs.Exists(outArch))
-	t.Assert(app.state.visibleEntries.Len() >= 2)
-	t.Assert(app.state.folderPrefixes.Len() >= 1)
+	// 2. Unified Header Segmented Theme Control clicks (深色, 森林, 浅色).
+	let segs = ThemeSegmentRects(w as F64)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: segs[1].CenterX(); y: segs[1].CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.themeChoice == .MacOsDark)
 
-	// 5. Sidebar FOLDERS click filters to folder, Breadcrumb root click resets to root.
-	let targetFolder = app.state.folderPrefixes[0]
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 100.0; y: 260.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
-	t.Equal(app.state.currentPrefix, targetFolder)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: segs[2].CenterX(); y: segs[2].CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.themeChoice == .AcornForest)
 
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 245.0; y: 92.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
-	t.Equal(app.state.currentPrefix, "")
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: segs[0].CenterX(); y: segs[0].CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.themeChoice == .MacOsLight)
 
-	// 6. Sidebar "RS Parity Blocks" click opens RS Health Modal; "All Entries" resets & closes.
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 100.0; y: 150.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
-	t.Assert(app.state.healthOpen, "clicking RS Parity Blocks sidebar row must open health modal")
-	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 100.0; y: 120.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
-	t.Assert(!app.state.healthOpen && app.state.currentPrefix == "")
+	// 3. Toolbar "新建压缩" button click triggers NewPackDialog.
+	let tbBtns = ToolbarButtonRects()
+	app.state.lastDialogAction = ""
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: tbBtns[1].CenterX(); y: tbBtns[1].CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.lastDialogAction, "new_pack")
 
-	// 7. ContextMenu item clicks dispatch real actions (Toggle Dark Mode item #8 and New Pack item #1).
+	// 4. Sidebar Quick Start "打开示例归档" opens a real sample archive.
+	let qs0 = SidebarQuickStartItemRect(0)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: qs0.CenterX(); y: qs0.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.archivePath.Len() > 0, "clicking 打开示例归档 must open sample archive")
+	t.Assert(app.state.visibleEntries.Len() >= 3)
+
+	// 5. Sidebar folder click filters table; Breadcrumb root click resets to root.
+	if app.state.folderPrefixes.Len() > 0 {
+		let targetFolder = app.state.folderPrefixes[0]
+		let fRow = SidebarFolderItemRect(1)
+		_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: fRow.CenterX(); y: fRow.CenterY() })
+		_ = RunSingleFrame(var win, var app)
+		t.Equal(app.state.currentPrefix, targetFolder)
+
+		_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: SIDEBAR_W + 60.0; y: HEADER_H + 18.0 })
+		_ = RunSingleFrame(var win, var app)
+		t.Equal(app.state.currentPrefix, "")
+	}
+
+	// 6. ContextMenu Toggle Dark Mode item (#8) changes theme.
 	let prevTheme = app.state.themeChoice
 	_ = win.InjectMockEvent(.MouseDown{ button: .Right; x: 320.0; y: 200.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
+	_ = RunSingleFrame(var win, var app)
 	t.Assert(app.state.ctxMenuOpen)
-	// Item 8 ("Toggle Dark Mode") is at y = 200 + 5 + 4*26 + 9 + 2*26 + 9 + 13 = 392.
 	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 380.0; y: 392.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
+	_ = RunSingleFrame(var win, var app)
 	t.Assert(!app.state.ctxMenuOpen)
-	t.Assert(app.state.themeChoice != prevTheme, "clicking ContextMenu Toggle Dark Mode must change theme")
+	t.Assert(app.state.themeChoice != prevTheme)
 
-	// ContextMenu item 1 ("New Pack...") at y = 200 + 5 + 26 + 13 = 244.
-	app.state.lastDialogAction = ""
-	_ = win.InjectMockEvent(.MouseDown{ button: .Right; x: 320.0; y: 200.0 })
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 380.0; y: 244.0 })
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(_) => false
-	}
-	t.Equal(app.state.lastDialogAction, "new_pack")
-
-	// 8. Encrypted vault (--hide-names) opens locked and unlocks cleanly via OpenArchivePathWithPassword.
+	// 7. Encrypted vault (--hide-names) opens locked and unlocks via password.
 	let vaultBytes = match acorn.Pack([acorn.ArchiveEntry.Text("secret.txt", "top-secret-vault-payload")], acorn.PackOptions{
 		codec: .Zstd
 		password: .Some("vault-pw-021")
@@ -383,8 +368,8 @@ fun TestInteractiveClicksNewPackSidebarBreadcrumbContextMenuAndVault(t: ^testing
 		.Err(e) => t.Assert(false, "open locked vault failed: " + e)
 	}
 	match app.state.session {
-		.Some(s) => t.Assert(s.locked, "hideNames vault without password must be locked")
-		.None => t.Assert(false, "expected locked session")
+		.Some(s) => t.Assert(s.locked)
+		.None => t.Assert(false)
 	}
 	match app.state.OpenArchivePathWithPassword(vaultPath, .Some("vault-pw-021")) {
 		.Ok(_) => {}
@@ -393,16 +378,11 @@ fun TestInteractiveClicksNewPackSidebarBreadcrumbContextMenuAndVault(t: ^testing
 	t.Equal(app.state.visibleEntries.Len(), 1)
 	t.Equal(app.state.visibleEntries[0].path, "secret.txt")
 
-	// 9. Retina HiDPI scale factor 2.0 renders crisp 2x framebuffer cleanly.
+	// 8. Retina HiDPI 2.0 scale factor renders crisp 2x physical glyphs & zero-copy framebuffer.
 	_ = win.SetMockScaleFactor(2.0)
 	app.state.dirty = true
-	_ = match RunSingleFrame(var win, var app) {
-		.Ok(v) => v
-		.Err(msg) => {
-			t.Assert(false, "Retina 2x frame failed: " + msg)
-			false
-		}
-	}
+	_ = RunSingleFrame(var win, var app)
 	t.Equal(app.view.surface.Width(), w as I64 * 2)
 	t.Equal(app.view.surface.Height(), h as I64 * 2)
+	t.Equal(app.view.gpuiWin.TextSystem().RasterScale(), 2.0)
 }

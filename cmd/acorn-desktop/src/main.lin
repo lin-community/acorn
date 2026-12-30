@@ -1,8 +1,9 @@
-//! Native Direct UI (GPUI + GPUI-Kit + macOS Native Crisp) desktop entry point for `acorn`.
+//! Native Direct UI (GPUI + macOS Sonoma Crisp) desktop entry point for `acorn`.
 //!
 //! Zero browser, zero Electron, zero C FFI in application code — powered directly by
 //! `acorn@0.2.1`, `gui@0.3.0`, `gui-kit@0.2.0`, `window@0.1.3`, and `dialogs@0.1.8`.
 
+import std.fs
 import std.os
 import std.time
 import window
@@ -14,10 +15,66 @@ const DEFAULT_WIN_HEIGHT: I32 = 740 as I32
 pub struct DesktopLaunchArgs {
 	pub archivePath: String = ""
 	pub theme: ThemeChoice = .MacOsLight
+	pub snapshotPath: String = ""
+	pub scale: F64 = 1.0
+	pub openPreview: Bool = false
+	pub openHealth: Bool = false
+	pub benchFrames: I64 = 0
 	pub showHelp: Bool = false
 }
 
-/// Parses optional `[archive]` positional argument and `--theme light|dark|forest`.
+fun ParsePositiveScale(raw: String) -> F64 ! String {
+	if raw == "1" || raw == "1.0" {
+		return .Ok(1.0)
+	}
+	if raw == "1.5" {
+		return .Ok(1.5)
+	}
+	if raw == "2" || raw == "2.0" {
+		return .Ok(2.0)
+	}
+	if raw == "3" || raw == "3.0" {
+		return .Ok(3.0)
+	}
+	if raw == "4" || raw == "4.0" {
+		return .Ok(4.0)
+	}
+	// General decimal parse (e.g. 1.25, 2.5)
+	var intPart: F64 = 0.0
+	var fracPart: F64 = 0.0
+	var fracDiv: F64 = 1.0
+	var seenDot = false
+	var digits: I64 = 0
+	var i: I64 = 0
+	for i < raw.Len() {
+		let b = raw.ByteAt(i)
+		if b == b'.' && !seenDot {
+			seenDot = true
+			i += 1
+			continue
+		}
+		if b < b'0' || b > b'9' {
+			return .Err("invalid --scale value: " + raw)
+		}
+		digits += 1
+		let d = (b - b'0') as F64
+		if seenDot {
+			fracDiv *= 10.0
+			fracPart += d / fracDiv
+		} else {
+			intPart = intPart * 10.0 + d
+		}
+		i += 1
+	}
+	let v = intPart + fracPart
+	if digits == 0 || v < 1.0 || v > 4.0 {
+		return .Err("invalid --scale value (expected 1.0..4.0): " + raw)
+	}
+	.Ok(v)
+}
+
+/// Parses optional `[archive]`, `--theme light|dark|forest`, `--snapshot <out.ppm>`,
+/// `--scale <F>`, `--preview`, `--health`, and `--bench`.
 pub fun ParseDesktopArgs(args: List[String]) -> DesktopLaunchArgs ! String {
 	var out = DesktopLaunchArgs{}
 	var i: I64 = 1
@@ -38,6 +95,55 @@ pub fun ParseDesktopArgs(args: List[String]) -> DesktopLaunchArgs ! String {
 		}
 		if a.StartsWith("--theme=") {
 			out.theme = ThemeChoice.Parse(a[8..a.Len()])
+			i += 1
+			continue
+		}
+		if a == "--snapshot" {
+			if i + 1 >= args.Len() {
+				return .Err("missing output path for --snapshot")
+			}
+			i += 1
+			out.snapshotPath = args[i]
+			i += 1
+			continue
+		}
+		if a.StartsWith("--snapshot=") {
+			out.snapshotPath = a[11..a.Len()]
+			i += 1
+			continue
+		}
+		if a == "--scale" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --scale (expected 1.0..4.0)")
+			}
+			i += 1
+			match ParsePositiveScale(args[i]) {
+				.Ok(s) => out.scale = s
+				.Err(e) => return .Err(e)
+			}
+			i += 1
+			continue
+		}
+		if a.StartsWith("--scale=") {
+			match ParsePositiveScale(a[8..a.Len()]) {
+				.Ok(s) => out.scale = s
+				.Err(e) => return .Err(e)
+			}
+			i += 1
+			continue
+		}
+		if a == "--bench" {
+			out.benchFrames = 10
+			i += 1
+			continue
+		}
+		if a == "--preview" {
+			out.openPreview = true
+			i += 1
+			continue
+		}
+		if a == "--health" {
+			out.openHealth = true
 			i += 1
 			continue
 		}
@@ -116,9 +222,51 @@ pub fun RunSingleFrame(var win: window.Window, var app: AcornDesktopApp) -> Bool
 	.Ok(true)
 }
 
+/// Renders one crisp headless frame at `1120x740 * launch.scale` with real system fonts into `outPath` (PPM P6).
+pub fun ExportHeadlessSnapshot(launch: DesktopLaunchArgs) -> Unit ! String {
+	var app = AcornDesktopApp.New(DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT, launch.theme)
+	app.state.headlessTestMode = true
+	app.state.dpiScale = ClampF64(launch.scale, 1.0, 4.0)
+	if launch.archivePath.Len() > 0 {
+		match app.state.OpenArchivePath(launch.archivePath) {
+			.Ok(_) => {}
+			.Err(msg) => return .Err("failed to open archive for snapshot: " + msg)
+		}
+		if launch.openPreview {
+			_ = app.state.TogglePreviewSelected()
+		}
+		if launch.openHealth {
+			_ = app.state.RunVerifyAndHeatmap()
+		}
+	}
+	if launch.benchFrames > 0 {
+		// Warm up glyph atlas before measuring steady-state frame time.
+		_ = app.view.RenderFramePixels(app.state)
+		let t0 = time.SystemTime.Now()
+		var k: I64 = 0
+		for k < launch.benchFrames {
+			_ = app.view.RenderFramePixels(app.state)
+			k += 1
+		}
+		let elapsedNs = time.SystemTime.Now().UnixNanos() - t0.UnixNanos()
+		let avgMs = elapsedNs as F64 / 1_000_000.0 / launch.benchFrames as F64
+		let pw = app.view.surface.Width()
+		let ph = app.view.surface.Height()
+		Println("render_bench ${pw}x${ph} frames=${launch.benchFrames} avg_ms=${avgMs}")
+		if launch.snapshotPath.Len() == 0 {
+			return .Ok(.())
+		}
+	}
+	let ppm = app.view.RenderFramePpmBytes(app.state)
+	match fs.WriteBytes(launch.snapshotPath, ppm.AsSlice()) {
+		.Ok(_) => .Ok(.())
+		.Err(err) => .Err("failed to write snapshot PPM: " + err.ToString())
+	}
+}
+
 fun PrintUsage() {
-	Println("acorn-desktop 0.2.1 — Native Direct UI (GPUI + macOS Native Crisp) archiver")
-	Println("Usage: acorn-desktop [archive] [--theme light|dark|forest]")
+	Println("acorn-desktop 0.2.1 — Acorn Native macOS Archiver")
+	Println("Usage: acorn-desktop [archive] [--theme light|dark|forest] [--scale 1..4] [--snapshot out.ppm] [--preview] [--health] [--bench]")
 	Println("Keys:  O=Open  N=New Pack  E=Smart Extract  Space=Preview  T=Test+RS  R=Repair  U=Unlock  D=Dark  M=Theme  Esc=Close")
 }
 
@@ -134,9 +282,18 @@ fun Main() {
 		PrintUsage()
 		return
 	}
+	if launch.snapshotPath.Len() > 0 || launch.benchFrames > 0 {
+		match ExportHeadlessSnapshot(launch) {
+			.Ok(_) => return
+			.Err(msg) => {
+				os.WriteStderr("acorn-desktop: " + msg + "\n")
+				os.Exit(1)
+			}
+		}
+	}
 
 	let cfg = window.WindowConfig{
-		title: "acorn 橡果"
+		title: "Acorn 橡果"
 		width: DEFAULT_WIN_WIDTH
 		height: DEFAULT_WIN_HEIGHT
 		resizable: true
@@ -157,6 +314,13 @@ fun Main() {
 	if launch.archivePath.Len() > 0 {
 		if let .Err(msg) = app.state.OpenArchivePath(launch.archivePath) {
 			os.WriteStderr("acorn-desktop: open warning: " + msg + "\n")
+		} else {
+			if launch.openPreview {
+				_ = app.state.TogglePreviewSelected()
+			}
+			if launch.openHealth {
+				_ = app.state.RunVerifyAndHeatmap()
+			}
 		}
 	}
 

@@ -1,0 +1,219 @@
+//! Apple macOS Sonoma / Things 3 / Linear flagship color & elevation palette for `acorn-desktop`.
+
+import gui
+
+/// Fine-tuned semantic surface, border, icon, pill, and shadow tokens per theme preset.
+pub struct AppPalette {
+	pub isDark: Bool
+	pub headerBg: gui.Color
+	pub headerHairline: gui.Color
+	pub sidebarBg: gui.Color
+	pub sidebarHairline: gui.Color
+	pub canvasBg: gui.Color
+	pub tableBg: gui.Color
+	pub cardBg: gui.Color
+	pub cardBorder: gui.Color
+	pub btnBg: gui.Color
+	pub btnHoverBg: gui.Color
+	pub btnBorder: gui.Color
+	pub btnDisabledBg: gui.Color
+	pub segTrackBg: gui.Color
+	pub segActiveBg: gui.Color
+	pub segActiveBorder: gui.Color
+	pub accent: gui.Color
+	pub accentHover: gui.Color
+	pub accentText: gui.Color
+	pub accentPillBg: gui.Color
+	pub accentPillText: gui.Color
+	pub accentPillBorder: gui.Color
+	pub rowAlt: gui.Color
+	pub rowHover: gui.Color
+	pub rowSelectedBg: gui.Color
+	pub rowSelectedText: gui.Color
+	pub textPrimary: gui.Color
+	pub textSecondary: gui.Color
+	pub textTertiary: gui.Color
+	pub textDisabled: gui.Color
+	pub folderIcon: gui.Color
+	pub fileIcon: gui.Color
+	pub pillBg: gui.Color
+	pub pillBorder: gui.Color
+	pub pillText: gui.Color
+	pub dropStripBg: gui.Color
+	pub dropStripBorder: gui.Color
+	pub statusBg: gui.Color
+	pub greenDot: gui.Color
+	pub successBg: gui.Color
+	pub successText: gui.Color
+	pub warningBg: gui.Color
+	pub warningText: gui.Color
+	pub codeBg: gui.Color
+	pub scrim: gui.Color
+	pub shadowBtn: gui.ShadowSpec
+	pub shadowCard: gui.ShadowSpec
+	pub shadowCardAmbient: gui.ShadowSpec
+	pub shadowAccent: gui.ShadowSpec
+	pub shadowModal: gui.ShadowSpec
+}
+
+/// Resolves the active `ThemeChoice` into a cohesive macOS Sonoma / Things 3 / Linear `AppPalette`.
+pub fun BuildAppPalette(choice: ThemeChoice) -> AppPalette {
+	match choice {
+		.MacOsLight => AppPalette{
+			isDark: false
+			headerBg: gui.Color.Rgb(250u8, 250u8, 252u8)
+			headerHairline: gui.Color.Rgb(229u8, 229u8, 234u8)
+			sidebarBg: gui.Color.Rgb(240u8, 241u8, 244u8)
+			sidebarHairline: gui.Color.Rgb(224u8, 226u8, 230u8)
+			canvasBg: gui.Color.Rgb(245u8, 246u8, 248u8)
+			tableBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			cardBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			cardBorder: gui.Color.Rgb(228u8, 230u8, 235u8)
+			btnBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			btnHoverBg: gui.Color.Rgb(242u8, 243u8, 247u8)
+			btnBorder: gui.Color.Rgb(216u8, 218u8, 224u8)
+			btnDisabledBg: gui.Color.Rgb(246u8, 246u8, 249u8)
+			segTrackBg: gui.Color.Rgb(235u8, 236u8, 239u8)
+			segActiveBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			segActiveBorder: gui.Color.Rgb(218u8, 220u8, 226u8)
+			accent: gui.Color.Rgb(0u8, 122u8, 255u8)
+			accentHover: gui.Color.Rgb(0u8, 102u8, 214u8)
+			accentText: gui.Color.Rgb(255u8, 255u8, 255u8)
+			accentPillBg: gui.Color.Rgba(0u8, 122u8, 255u8, 33u8)
+			accentPillText: gui.Color.Rgb(0u8, 102u8, 214u8)
+			accentPillBorder: gui.Color.Rgba(0u8, 122u8, 255u8, 64u8)
+			rowAlt: gui.Color.Rgb(248u8, 249u8, 251u8)
+			rowHover: gui.Color.Rgb(241u8, 243u8, 247u8)
+			rowSelectedBg: gui.Color.Rgba(0u8, 122u8, 255u8, 33u8)
+			rowSelectedText: gui.Color.Rgb(0u8, 92u8, 198u8)
+			textPrimary: gui.Color.Rgb(29u8, 29u8, 31u8)
+			textSecondary: gui.Color.Rgb(81u8, 81u8, 84u8)
+			textTertiary: gui.Color.Rgb(110u8, 110u8, 115u8)
+			textDisabled: gui.Color.Rgb(176u8, 176u8, 182u8)
+			folderIcon: gui.Color.Rgb(14u8, 134u8, 255u8)
+			fileIcon: gui.Color.Rgb(120u8, 124u8, 134u8)
+			pillBg: gui.Color.Rgb(239u8, 240u8, 244u8)
+			pillBorder: gui.Color.Rgb(226u8, 228u8, 234u8)
+			pillText: gui.Color.Rgb(82u8, 84u8, 92u8)
+			dropStripBg: gui.Color.Rgb(245u8, 246u8, 248u8)
+			dropStripBorder: gui.Color.Rgb(226u8, 228u8, 235u8)
+			statusBg: gui.Color.Rgb(247u8, 247u8, 249u8)
+			greenDot: gui.Color.Rgb(40u8, 205u8, 65u8)
+			successBg: gui.Color.Rgba(40u8, 205u8, 65u8, 34u8)
+			successText: gui.Color.Rgb(22u8, 142u8, 44u8)
+			warningBg: gui.Color.Rgba(255u8, 159u8, 10u8, 38u8)
+			warningText: gui.Color.Rgb(180u8, 100u8, 0u8)
+			codeBg: gui.Color.Rgb(248u8, 249u8, 251u8)
+			scrim: gui.Color.Rgba(16u8, 18u8, 24u8, 72u8)
+			shadowBtn: gui.ShadowSpec.New(0.0, 1.0, 2.5, 0.0, gui.Color.Rgba(0u8, 0u8, 0u8, 16u8))
+			shadowCard: gui.ShadowSpec.New(0.0, 10.0, 28.0, 0.0, gui.Color.Rgba(15u8, 23u8, 42u8, 24u8))
+			shadowCardAmbient: gui.ShadowSpec.New(0.0, 2.0, 6.0, 0.0, gui.Color.Rgba(15u8, 23u8, 42u8, 14u8))
+			shadowAccent: gui.ShadowSpec.New(0.0, 3.0, 10.0, 0.0, gui.Color.Rgba(0u8, 122u8, 255u8, 54u8))
+			shadowModal: gui.ShadowSpec.New(0.0, 16.0, 36.0, 0.0, gui.Color.Rgba(0u8, 0u8, 0u8, 52u8))
+		}
+		.MacOsDark => AppPalette{
+			isDark: true
+			headerBg: gui.Color.Rgb(37u8, 37u8, 39u8)
+			headerHairline: gui.Color.Rgb(56u8, 56u8, 58u8)
+			sidebarBg: gui.Color.Rgb(33u8, 33u8, 36u8)
+			sidebarHairline: gui.Color.Rgb(52u8, 52u8, 56u8)
+			canvasBg: gui.Color.Rgb(26u8, 26u8, 28u8)
+			tableBg: gui.Color.Rgb(29u8, 29u8, 32u8)
+			cardBg: gui.Color.Rgb(38u8, 38u8, 41u8)
+			cardBorder: gui.Color.Rgb(58u8, 58u8, 62u8)
+			btnBg: gui.Color.Rgb(48u8, 48u8, 52u8)
+			btnHoverBg: gui.Color.Rgb(60u8, 60u8, 65u8)
+			btnBorder: gui.Color.Rgb(63u8, 63u8, 70u8)
+			btnDisabledBg: gui.Color.Rgb(41u8, 41u8, 44u8)
+			segTrackBg: gui.Color.Rgb(27u8, 27u8, 30u8)
+			segActiveBg: gui.Color.Rgb(58u8, 58u8, 63u8)
+			segActiveBorder: gui.Color.Rgb(78u8, 78u8, 84u8)
+			accent: gui.Color.Rgb(10u8, 132u8, 255u8)
+			accentHover: gui.Color.Rgb(64u8, 156u8, 255u8)
+			accentText: gui.Color.Rgb(255u8, 255u8, 255u8)
+			accentPillBg: gui.Color.Rgba(10u8, 132u8, 255u8, 56u8)
+			accentPillText: gui.Color.Rgb(77u8, 163u8, 255u8)
+			accentPillBorder: gui.Color.Rgba(10u8, 132u8, 255u8, 96u8)
+			rowAlt: gui.Color.Rgb(34u8, 34u8, 38u8)
+			rowHover: gui.Color.Rgb(44u8, 44u8, 49u8)
+			rowSelectedBg: gui.Color.Rgba(10u8, 132u8, 255u8, 56u8)
+			rowSelectedText: gui.Color.Rgb(118u8, 186u8, 255u8)
+			textPrimary: gui.Color.Rgb(245u8, 245u8, 247u8)
+			textSecondary: gui.Color.Rgb(174u8, 174u8, 178u8)
+			textTertiary: gui.Color.Rgb(142u8, 142u8, 147u8)
+			textDisabled: gui.Color.Rgb(98u8, 98u8, 104u8)
+			folderIcon: gui.Color.Rgb(77u8, 163u8, 255u8)
+			fileIcon: gui.Color.Rgb(152u8, 152u8, 157u8)
+			pillBg: gui.Color.Rgb(50u8, 50u8, 54u8)
+			pillBorder: gui.Color.Rgb(66u8, 66u8, 72u8)
+			pillText: gui.Color.Rgb(186u8, 186u8, 192u8)
+			dropStripBg: gui.Color.Rgb(30u8, 30u8, 33u8)
+			dropStripBorder: gui.Color.Rgb(54u8, 54u8, 58u8)
+			statusBg: gui.Color.Rgb(34u8, 34u8, 37u8)
+			greenDot: gui.Color.Rgb(48u8, 209u8, 88u8)
+			successBg: gui.Color.Rgba(48u8, 209u8, 88u8, 46u8)
+			successText: gui.Color.Rgb(48u8, 209u8, 88u8)
+			warningBg: gui.Color.Rgba(255u8, 159u8, 10u8, 48u8)
+			warningText: gui.Color.Rgb(255u8, 179u8, 64u8)
+			codeBg: gui.Color.Rgb(26u8, 26u8, 29u8)
+			scrim: gui.Color.Rgba(0u8, 0u8, 0u8, 136u8)
+			shadowBtn: gui.ShadowSpec.New(0.0, 1.0, 3.0, 0.0, gui.Color.Rgba(0u8, 0u8, 0u8, 64u8))
+			shadowCard: gui.ShadowSpec.New(0.0, 12.0, 32.0, 0.0, gui.Color.Rgba(0u8, 0u8, 0u8, 112u8))
+			shadowCardAmbient: gui.ShadowSpec.New(0.0, 2.0, 8.0, 0.0, gui.Color.Rgba(0u8, 0u8, 0u8, 64u8))
+			shadowAccent: gui.ShadowSpec.New(0.0, 3.0, 12.0, 0.0, gui.Color.Rgba(10u8, 132u8, 255u8, 76u8))
+			shadowModal: gui.ShadowSpec.New(0.0, 18.0, 40.0, 0.0, gui.Color.Rgba(0u8, 0u8, 0u8, 156u8))
+		}
+		.AcornForest => AppPalette{
+			isDark: false
+			headerBg: gui.Color.Rgb(247u8, 250u8, 248u8)
+			headerHairline: gui.Color.Rgb(220u8, 231u8, 225u8)
+			sidebarBg: gui.Color.Rgb(237u8, 244u8, 240u8)
+			sidebarHairline: gui.Color.Rgb(214u8, 227u8, 220u8)
+			canvasBg: gui.Color.Rgb(243u8, 247u8, 245u8)
+			tableBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			cardBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			cardBorder: gui.Color.Rgb(216u8, 230u8, 223u8)
+			btnBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			btnHoverBg: gui.Color.Rgb(238u8, 246u8, 241u8)
+			btnBorder: gui.Color.Rgb(204u8, 220u8, 212u8)
+			btnDisabledBg: gui.Color.Rgb(242u8, 247u8, 244u8)
+			segTrackBg: gui.Color.Rgb(227u8, 237u8, 232u8)
+			segActiveBg: gui.Color.Rgb(255u8, 255u8, 255u8)
+			segActiveBorder: gui.Color.Rgb(205u8, 224u8, 214u8)
+			accent: gui.Color.Rgb(5u8, 150u8, 105u8)
+			accentHover: gui.Color.Rgb(4u8, 120u8, 87u8)
+			accentText: gui.Color.Rgb(255u8, 255u8, 255u8)
+			accentPillBg: gui.Color.Rgba(5u8, 150u8, 105u8, 34u8)
+			accentPillText: gui.Color.Rgb(4u8, 120u8, 87u8)
+			accentPillBorder: gui.Color.Rgba(5u8, 150u8, 105u8, 66u8)
+			rowAlt: gui.Color.Rgb(246u8, 250u8, 248u8)
+			rowHover: gui.Color.Rgb(237u8, 245u8, 241u8)
+			rowSelectedBg: gui.Color.Rgba(5u8, 150u8, 105u8, 34u8)
+			rowSelectedText: gui.Color.Rgb(4u8, 110u8, 79u8)
+			textPrimary: gui.Color.Rgb(23u8, 36u8, 30u8)
+			textSecondary: gui.Color.Rgb(72u8, 92u8, 82u8)
+			textTertiary: gui.Color.Rgb(106u8, 126u8, 116u8)
+			textDisabled: gui.Color.Rgb(166u8, 182u8, 174u8)
+			folderIcon: gui.Color.Rgb(5u8, 150u8, 105u8)
+			fileIcon: gui.Color.Rgb(106u8, 126u8, 116u8)
+			pillBg: gui.Color.Rgb(233u8, 242u8, 237u8)
+			pillBorder: gui.Color.Rgb(215u8, 229u8, 222u8)
+			pillText: gui.Color.Rgb(66u8, 90u8, 78u8)
+			dropStripBg: gui.Color.Rgb(242u8, 247u8, 244u8)
+			dropStripBorder: gui.Color.Rgb(214u8, 229u8, 221u8)
+			statusBg: gui.Color.Rgb(242u8, 247u8, 244u8)
+			greenDot: gui.Color.Rgb(16u8, 185u8, 129u8)
+			successBg: gui.Color.Rgba(16u8, 185u8, 129u8, 36u8)
+			successText: gui.Color.Rgb(4u8, 120u8, 87u8)
+			warningBg: gui.Color.Rgba(245u8, 158u8, 11u8, 38u8)
+			warningText: gui.Color.Rgb(180u8, 83u8, 9u8)
+			codeBg: gui.Color.Rgb(245u8, 249u8, 247u8)
+			scrim: gui.Color.Rgba(12u8, 24u8, 18u8, 72u8)
+			shadowBtn: gui.ShadowSpec.New(0.0, 1.0, 2.5, 0.0, gui.Color.Rgba(6u8, 78u8, 59u8, 16u8))
+			shadowCard: gui.ShadowSpec.New(0.0, 10.0, 28.0, 0.0, gui.Color.Rgba(6u8, 78u8, 59u8, 24u8))
+			shadowCardAmbient: gui.ShadowSpec.New(0.0, 2.0, 6.0, 0.0, gui.Color.Rgba(6u8, 78u8, 59u8, 14u8))
+			shadowAccent: gui.ShadowSpec.New(0.0, 3.0, 10.0, 0.0, gui.Color.Rgba(5u8, 150u8, 105u8, 54u8))
+			shadowModal: gui.ShadowSpec.New(0.0, 16.0, 36.0, 0.0, gui.Color.Rgba(6u8, 28u8, 20u8, 56u8))
+		}
+	}
+}

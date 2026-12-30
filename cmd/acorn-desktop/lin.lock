@@ -96,10 +96,10 @@ registry = "https://linlang-dev.github.io/packages"
 [[package]]
 name = "gui"
 git = "https://github.com/lin-community/gui.git"
-requested = "version:>=0.3.0"
-rev = "37c25cdebbb54a7e330569d5ad7cf6de0ff87e73"
+requested = "version:>=0.3.1"
+rev = "9f0c4d5b1b3f77da26496529af540fa07ae691d4"
 pkg = "lin-community/gui"
-version = "0.3.0"
+version = "0.3.1"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["draw2d", "font", "text"]
 

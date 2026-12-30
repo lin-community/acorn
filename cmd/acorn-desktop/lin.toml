@@ -9,7 +9,7 @@ license = "Apache-2.0"
 
 [dependencies]
 "lin-community/acorn" = ">=0.2.0"
-"lin-community/gui" = ">=0.3.0"
+"lin-community/gui" = ">=0.3.1"
 gui_kit = { pkg = "lin-community/gui-kit", version = ">=0.2.0" }
 "lin-community/window" = ">=0.1.3"
 "lin-community/dialogs" = ">=0.1.8"

@@ -1,4 +1,4 @@
-//! Keyboard, mouse, scroll, file-drop, and overlay click dispatch for `AcornDesktopState`.
+//! Keyboard, mouse, scroll, file-drop, and pixel-accurate hit-test dispatch for `AcornDesktopState`.
 
 import gui
 import window
@@ -50,7 +50,6 @@ def AcornDesktopState {
 
 	pub fun CycleTheme(var self) {
 		self.themeChoice = self.themeChoice.Next()
-		self.statusText = "Theme: " + self.themeChoice.Name()
 		self.dirty = true
 	}
 
@@ -60,7 +59,6 @@ def AcornDesktopState {
 			.MacOsDark => .MacOsLight
 			.AcornForest => .MacOsDark
 		}
-		self.statusText = "Theme: " + self.themeChoice.Name()
 		self.dirty = true
 	}
 
@@ -86,7 +84,7 @@ def AcornDesktopState {
 		let w = self.windowWidth as F64
 		let h = self.windowHeight as F64
 
-		// 1. ContextMenu overlay (dispatch clicked action or dismiss on outside click).
+		// 1. ContextMenu overlay
 		if self.ctxMenuOpen {
 			let menuRect = ComputeContextMenuRect(self.ctxX, self.ctxY, w, h)
 			let hitIdx = HitTestContextMenuIndex(menuRect, x, y)
@@ -98,96 +96,147 @@ def AcornDesktopState {
 			return
 		}
 
-		// 2. RS Health Modal overlay (Repair Now vs OK vs outside click).
+		// 2. RS Health Modal overlay ("立即自愈修复", "关闭", or outside click)
 		if self.healthOpen {
 			let card = ComputeHealthModalRect(w, h)
-			let okRect = gui.Rect.New(card.Right() - 90.0, card.Bottom() - 40.0, 76.0, 28.0)
-			let repairRect = gui.Rect.New(card.Right() - 210.0, card.Bottom() - 40.0, 110.0, 28.0)
+			let repairRect = HealthModalRepairBtnRect(card)
+			let closeRect = HealthModalCloseBtnRect(card)
 			if RectContains(repairRect, x, y) {
 				_ = self.RunRepairCurrent()
 				return
 			}
-			if RectContains(okRect, x, y) || !RectContains(card, x, y) {
+			if RectContains(closeRect, x, y) || !RectContains(card, x, y) {
 				self.healthOpen = false
 				self.dirty = true
 			}
 			return
 		}
 
-		// 3. TitleBar traffic light close button & right theme pill.
-		if x >= 10.0 && x <= 26.0 && y >= 12.0 && y <= 28.0 {
-			self.shouldClose = true
-			return
-		}
-		if y >= 6.0 && y <= 34.0 && x >= w - 140.0 {
-			self.CycleTheme()
-			return
-		}
-
-		// 4. Toolbar buttons (left fixed-width slots + right-aligned windowWidth-relative Theme button).
-		if y >= 40.0 && y < 78.0 {
-			if x >= w - 82.0 && x <= w - 8.0 {
-				self.CycleTheme()
-			} else if x >= 10.0 && x < 86.0 {
+		// 3. Unified 54px Header Toolbar (5 action buttons + 3-segment theme switcher)
+		if y >= 0.0 && y < HEADER_H {
+			let segs = ThemeSegmentRects(w)
+			if RectContains(segs[0], x, y) {
+				self.SetTheme(.MacOsLight)
+				return
+			}
+			if RectContains(segs[1], x, y) {
+				self.SetTheme(.MacOsDark)
+				return
+			}
+			if RectContains(segs[2], x, y) {
+				self.SetTheme(.AcornForest)
+				return
+			}
+			let btns = ToolbarButtonRects()
+			let hasArchive = self.archivePath.Len() > 0
+			if RectContains(btns[0], x, y) {
 				_ = self.OpenArchiveDialog()
-			} else if x >= 92.0 && x < 188.0 {
+				return
+			}
+			if RectContains(btns[1], x, y) {
 				_ = self.NewPackDialog()
-			} else if x >= 194.0 && x < 302.0 {
+				return
+			}
+			if hasArchive && RectContains(btns[2], x, y) {
 				_ = self.SmartExtractDialog()
-			} else if x >= 308.0 && x < 386.0 {
+				return
+			}
+			if hasArchive && RectContains(btns[3], x, y) {
 				_ = self.TogglePreviewSelected()
-			} else if x >= 392.0 && x < 510.0 {
+				return
+			}
+			if hasArchive && RectContains(btns[4], x, y) {
 				_ = self.RunVerifyAndHeatmap()
+				return
 			}
 			return
 		}
 
-		// 5. Quick Preview Drawer close button (×).
+		// 4. Quick Preview Drawer close button (×)
 		if self.previewOpen {
-			let closeRect = gui.Rect.New(w - 30.0, 84.0, 24.0, 24.0)
-			if RectContains(closeRect, x, y) {
+			let drawerRect = gui.Rect.New(w - PREVIEW_W, HEADER_H, PREVIEW_W, h - HEADER_H - STATUSBAR_H)
+			if RectContains(PreviewCloseBtnRect(drawerRect), x, y) {
 				self.previewOpen = false
 				self.dirty = true
 				return
 			}
+			if RectContains(drawerRect, x, y) {
+				return
+			}
 		}
 
-		// 6. Sidebar clicks (All Entries, RS Parity Blocks, and FOLDERS tree rows).
-		if x >= 0.0 && x < 220.0 && y >= 78.0 && y < h - 24.0 {
-			if y >= 108.0 && y < 138.0 {
+		// 5. Finder-grade Sidebar (View items, Quick Start when empty, Folders when open)
+		if x >= 0.0 && x < SIDEBAR_W && y >= HEADER_H && y < h - STATUSBAR_H {
+			if RectContains(SidebarViewItemRect(0), x, y) {
+				self.healthOpen = false
+				if self.archivePath.Len() > 0 {
+					self.SetFolderPrefix("")
+				} else {
+					self.dirty = true
+				}
+				return
+			}
+			if RectContains(SidebarViewItemRect(1), x, y) {
+				_ = self.RunVerifyAndHeatmap()
+				return
+			}
+			if self.archivePath.Len() == 0 {
+				if RectContains(SidebarQuickStartItemRect(0), x, y) {
+					_ = self.OpenSampleArchive()
+					return
+				}
+				if RectContains(SidebarQuickStartItemRect(1), x, y) {
+					_ = self.NewPackDialog()
+					return
+				}
+				return
+			}
+			if RectContains(SidebarFolderItemRect(0), x, y) {
 				self.healthOpen = false
 				self.SetFolderPrefix("")
 				return
 			}
-			if y >= 138.0 && y < 168.0 {
-				_ = self.RunVerifyAndHeatmap()
-				return
-			}
-			if self.folderPrefixes.Len() > 0 && y >= 228.0 {
-				let treeRow = ((y - 228.0) / 24.0) as I64
-				if treeRow == 0 {
-					self.SetFolderPrefix("")
+			var fi: I64 = 0
+			for fi < self.folderPrefixes.Len() && fi < 7 {
+				if RectContains(SidebarFolderItemRect(fi + 1), x, y) {
+					self.healthOpen = false
+					self.SetFolderPrefix(self.folderPrefixes[fi])
 					return
 				}
-				let folderIdx = treeRow - 1
-				if folderIdx >= 0 && folderIdx < self.folderPrefixes.Len() && folderIdx < 8 {
-					self.SetFolderPrefix(self.folderPrefixes[folderIdx])
-					return
-				}
+				fi += 1
 			}
 			return
 		}
 
-		// 7. Breadcrumb bar root segment click (returns to archive root).
-		let previewW = if self.previewOpen { 300.0 } else { 0.0 }
-		if x >= 220.0 && x < w - previewW && y >= 78.0 && y < 106.0 {
+		// 6. Main Canvas: Empty State Hero Card buttons & drop strip
+		let mainRect = MainContentRect(w, h, self.previewOpen)
+		if self.archivePath.Len() == 0 {
+			let card = HeroCardRect(mainRect)
+			if RectContains(HeroPrimaryBtnRect(card), x, y) {
+				_ = self.OpenArchiveDialog()
+				return
+			}
+			if RectContains(HeroSecondaryBtnRect(card), x, y) {
+				_ = self.NewPackDialog()
+				return
+			}
+			if RectContains(HeroDropStripRect(card), x, y) {
+				_ = self.OpenArchiveDialog()
+				return
+			}
+			return
+		}
+
+		// 7. Breadcrumb bar root segment click (returns to archive root)
+		let crumbRect = gui.Rect.New(mainRect.x, mainRect.y, mainRect.width, BREADCRUMB_H)
+		if RectContains(crumbRect, x, y) {
 			if self.currentPrefix.Len() > 0 {
-				let rootLabelLen = if self.archiveTitle.Len() > 0 {
+				let rootLen = if self.archiveTitle.Len() > 0 {
 					self.archiveTitle.Len()
 				} else {
-					9
+					10
 				}
-				let rootEnd = 228.0 + (rootLabelLen as F64 * 8.5 + 24.0)
+				let rootEnd = crumbRect.x + 40.0 + rootLen as F64 * 8.5
 				if x <= rootEnd {
 					self.SetFolderPrefix("")
 				}
@@ -195,23 +244,13 @@ def AcornDesktopState {
 			return
 		}
 
-		// 8. EmptyState / DropZone click opens native archive picker.
-		if self.archivePath.Len() == 0 {
-			if x >= 240.0 && x < w - 20.0 && y >= 120.0 && y < h - 36.0 {
-				_ = self.OpenArchiveDialog()
-			}
-			return
-		}
-
-		// 9. VirtualTable row selection.
-		let tableX = 220.0
-		let tableY = 134.0
-		let tableW = w - tableX - previewW
-		let tableH = h - tableY - 24.0
-		if x >= tableX && x < tableX + tableW && y >= tableY && y < tableY + tableH &&
+		// 8. Explorer Table row selection
+		let bodyTop = mainRect.y + BREADCRUMB_H + TABLE_HEADER_H
+		let bodyH = mainRect.height - BREADCRUMB_H - TABLE_HEADER_H
+		if x >= mainRect.x && x < mainRect.Right() && y >= bodyTop && y < bodyTop + bodyH &&
 				self.visibleEntries.Len() > 0 {
-			let relY = y - tableY + self.listState.scrollOffsetY
-			let row = (relY / self.listState.itemHeight) as I64
+			let relY = y - bodyTop + self.listState.scrollOffsetY
+			let row = (relY / TABLE_ROW_H) as I64
 			if row >= 0 && row < self.visibleEntries.Len() {
 				self.selectedRow = row
 				self.listState.SelectAndScrollTo(row)
@@ -281,7 +320,7 @@ def AcornDesktopState {
 			}
 			.MouseWheel{ deltaX; deltaY } => {
 				_ = deltaX
-				self.listState.ScrollBy(-deltaY * 28.0)
+				self.listState.ScrollBy(-deltaY * TABLE_ROW_H)
 				self.dirty = true
 				true
 			}

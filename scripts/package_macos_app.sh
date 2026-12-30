@@ -114,10 +114,6 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> Ad-hoc signing $APP_DIR"
-codesign --force --deep --sign - "$APP_DIR"
-codesign --verify --deep --strict "$APP_DIR"
-
 echo "==> Creating sample-demo.acorn (--solid --recovery 10)"
 DEMO_SRC="$WORK_DIR/acorn-demo"
 mkdir -p "$DEMO_SRC/src" "$DEMO_SRC/config" "$DEMO_SRC/notes"
@@ -151,4 +147,9 @@ cat > "$DEMO_SRC/notes/架构说明.md" <<'EOF'
 EOF
 
 "$APP_DIR/Contents/MacOS/acorn" pack --solid --recovery 10 -o "$DIST_DIR/sample-demo.acorn" "$DEMO_SRC"
+cp "$DIST_DIR/sample-demo.acorn" "$APP_DIR/Contents/Resources/sample-demo.acorn"
+
+echo "==> Ad-hoc signing $APP_DIR"
+codesign --force --deep --sign - "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
 echo "==> Done: $APP_DIR & $DIST_DIR/sample-demo.acorn"

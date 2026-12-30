@@ -1,0 +1,138 @@
+//! Layered overlays for `acorn-desktop`: RS Health Modal sheet, ContextMenu, and Toast.
+
+import gui
+import gui_kit
+
+/// Paints RS Health Modal sheet, ContextMenu, and Toast notification overlays.
+pub fun PaintDesktopOverlays(
+	state: AcornDesktopState,
+	theme: gui_kit.KitTheme,
+	pal: AppPalette,
+	icons: IconAtlasCache,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	vp: gui.Rect,
+) {
+	if state.healthOpen {
+		let card = ComputeHealthModalRect(vp.width, vp.height)
+		let radii = gui.Corners.All(16.0)
+		scene.PushLayer(gui_kit.Z_LAYER_MODAL)
+		scene.InsertQuad(gui.SceneQuad{ bounds: vp; background: pal.scrim })
+		scene.PaintShadow(card, radii, pal.shadowModal)
+		scene.PaintQuad(card, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(1.0))
+
+		// Modal Header
+		let hdrRect = gui.Rect.New(card.x, card.y, card.width, 52.0)
+		scene.PaintQuad(hdrRect, pal.headerBg, gui.Corners.Top(16.0), pal.headerHairline, gui.Edges.Bottom(1.0))
+		PaintIconSprite(var scene, icons.iconShield, gui.Rect.New(card.x + 18.0, card.y + 17.0, 18.0, 18.0), pal.accent)
+		_ = ts.PaintTextToScene(
+			var scene,
+			gui.Vec2.New(card.x + 42.0, card.y + 16.0),
+			"BLAKE3 与 Reed-Solomon 自愈健康",
+			gui.TextRunStyle{ fontPx: 15.0; lineHeightFactor: 1.2; color: pal.textPrimary },
+		)
+
+		// Status summary line
+		let bodyTxt = match state.verifyReport {
+			.Some(rep) => {
+				let vTxt = if rep.valid {
+					"校验 100% 通过"
+				} else {
+					"检测到损坏块"
+				}
+				"${vTxt} · 已检查 ${rep.entriesChecked} 项 · RS 块：${state.recoveryBlocks.dataBlocks} 数据 + ${state.recoveryBlocks.parityBlocks} 校验"
+			}
+			.None => "RS 恢复块：${state.recoveryBlocks.dataBlocks} 数据 + ${state.recoveryBlocks.parityBlocks} 校验"
+		}
+		_ = ts.PaintTextToScene(
+			var scene,
+			gui.Vec2.New(card.x + 20.0, card.y + 66.0),
+			bodyTxt,
+			gui.TextRunStyle{ fontPx: 12.5; lineHeightFactor: 1.2; color: pal.textSecondary },
+		)
+
+		// Legend row
+		let legY = card.y + 92.0
+		let legLabels: List[String] = ["健康数据", "RS 校验块", "已自愈", "损坏"]
+		let legCols: List[gui.Color] = [
+			theme.design.success,
+			gui.Color.Rgb(20u8, 184u8, 166u8),
+			theme.design.accent,
+			theme.design.danger,
+		]
+		var lx = card.x + 20.0
+		var li: I64 = 0
+		for li < legLabels.Len() {
+			scene.PaintQuad(
+				gui.Rect.New(lx, legY + 3.0, 10.0, 10.0),
+				legCols[li],
+				gui.Corners.All(3.0),
+				gui.Color.Transparent(),
+				gui.Edges.Zero(),
+			)
+			_ = ts.PaintTextToScene(
+				var scene,
+				gui.Vec2.New(lx + 15.0, legY),
+				legLabels[li],
+				gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textTertiary },
+			)
+			lx += 90.0
+			li += 1
+		}
+
+		// Heatmap tile container
+		let gridBox = gui.Rect.New(card.x + 20.0, card.y + 118.0, card.width - 40.0, card.height - 182.0)
+		scene.PaintQuad(gridBox, pal.codeBg, gui.Corners.All(10.0), pal.cardBorder, gui.Edges.All(1.0))
+		if state.healthCells.Len() > 0 {
+			var grid = gui_kit.BlockHealthGrid.New(state.healthCells, 22)
+			grid.cellSize = 14.0
+			grid.cellGap = 4.0
+			let inner = gui.Rect.New(gridBox.x + 12.0, gridBox.y + 14.0, gridBox.width - 24.0, gridBox.height - 46.0)
+			_ = grid.Paint(inner, theme, var scene)
+		}
+		let capHint = if state.recoveryBlocks.parityBlocks > 0 {
+			"共 ${state.healthCells.Len()} 个存储块 · Reed-Solomon 可容忍最多 ${state.recoveryBlocks.parityBlocks} 个损坏块无损自愈"
+		} else {
+			"共 ${state.healthCells.Len()} 个已校验数据块 · BLAKE3 完整性校验就绪"
+		}
+		_ = ts.PaintTextToScene(
+			var scene,
+			gui.Vec2.New(gridBox.x + 12.0, gridBox.Bottom() - 26.0),
+			capHint,
+			gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textTertiary },
+		)
+
+		// Footer buttons: Primary blue "立即自愈修复" & Secondary "关闭"
+		let repairRect = HealthModalRepairBtnRect(card)
+		let closeRect = HealthModalCloseBtnRect(card)
+		scene.PaintShadow(repairRect, gui.Corners.All(8.0), pal.shadowAccent)
+		scene.PaintQuad(repairRect, pal.accent, gui.Corners.All(8.0), gui.Color.Transparent(), gui.Edges.Zero())
+		PaintSingleLineCentered(var scene, ts, repairRect, "立即自愈修复", 12.5, pal.accentText)
+
+		scene.PaintShadow(closeRect, gui.Corners.All(8.0), pal.shadowBtn)
+		scene.PaintQuad(closeRect, pal.btnBg, gui.Corners.All(8.0), pal.btnBorder, gui.Edges.All(1.0))
+		PaintSingleLineCentered(var scene, ts, closeRect, "关闭", 12.5, pal.textPrimary)
+		scene.PopLayer()
+	}
+
+	if state.ctxMenuOpen {
+		let menu = gui_kit.ContextMenu.New([
+			gui_kit.ContextMenuItem.Action("open", "打开归档…", "O"),
+			gui_kit.ContextMenuItem.Action("pack", "新建压缩…", "N"),
+			gui_kit.ContextMenuItem.Action("extract", "智能解压…", "E"),
+			gui_kit.ContextMenuItem.Action("preview", "快速预览", "Space"),
+			gui_kit.ContextMenuItem.Separator(),
+			gui_kit.ContextMenuItem.Action("verify", "校验与自愈健康", "T"),
+			gui_kit.ContextMenuItem.Action("repair", "立即自愈修复", "R"),
+			gui_kit.ContextMenuItem.Separator(),
+			gui_kit.ContextMenuItem.Action("dark", "切换深色模式", "D"),
+		]).WithHovered(state.ctxHovered)
+		_ = menu.Paint(gui.Vec2.New(state.ctxX, state.ctxY), vp, theme, var scene, ts)
+	}
+
+	if state.toast.active && state.toast.title.Len() > 0 {
+		let toastVp = gui.Rect.New(vp.x, vp.y, vp.width, vp.height - STATUSBAR_H - 6.0)
+		let toast = gui_kit.Toast.New(state.toast.level, state.toast.title, state.toast.message)
+		_ = toast.Paint(toastVp, 0, theme, var scene, ts)
+	}
+}
