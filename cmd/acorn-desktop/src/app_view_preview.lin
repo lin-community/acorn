@@ -1,0 +1,214 @@
+//! Right-side 320px Quick Preview Drawer with mini actions (`提取此文件`, `复制哈希`)
+//! and smooth wheel-scrollable code/text viewer.
+
+import gui
+
+/// Paints the 320px right-side Quick Preview Drawer with mini actions & smooth scroll.
+pub fun PaintQuickPreviewDrawer(
+	state: AcornDesktopState,
+	pal: AppPalette,
+	icons: IconAtlasCache,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	drawerRect: gui.Rect,
+) {
+	if !state.previewOpen {
+		return
+	}
+	scene.PaintQuad(drawerRect, pal.cardBg, gui.Corners.Zero(), pal.sidebarHairline, gui.Edges.Left(0.5))
+	scene.PushClip(drawerRect)
+
+	var title = "快速预览"
+	var subtitle = "选择文件查看即时预览"
+	var sizePill = ""
+	var mimePill = ""
+	if let .Some(prev) = state.previewEntry {
+		title = BaseName(prev.path)
+		subtitle = prev.path
+		sizePill = FormatByteSize(prev.totalSize)
+		mimePill = prev.mimeKind
+	}
+
+	// Header section
+	let hdrRect = gui.Rect.New(drawerRect.x, drawerRect.y, drawerRect.width, 58.0)
+	PaintVerticalGradQuad(
+		var scene,
+		hdrRect,
+		pal.headerGradTop,
+		pal.headerGradBottom,
+		gui.Corners.Zero(),
+		pal.headerHairline,
+		gui.Edges.Bottom(0.5),
+	)
+	PaintIconSprite(
+		var scene,
+		icons.iconFile,
+		gui.Rect.New(drawerRect.x + 14.0, drawerRect.y + 15.0, 16.0, 16.0),
+		pal.accent,
+	)
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(drawerRect.x + 36.0, drawerRect.y + 12.0), title, gui.TextRunStyle{
+		fontPx: 14.0
+		lineHeightFactor: 1.2
+		color: pal.textPrimary
+		wrapWidthPx: drawerRect.width - 84.0
+		maxLines: 1
+		ellipsis: true
+	})
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(drawerRect.x + 36.0, drawerRect.y + 33.0), subtitle, gui.TextRunStyle{
+		fontPx: 11.0
+		lineHeightFactor: 1.2
+		color: pal.textTertiary
+		wrapWidthPx: drawerRect.width - 54.0
+		maxLines: 1
+		ellipsis: true
+	})
+
+	// Circular close button (×)
+	let closeRect = PreviewCloseBtnRect(drawerRect)
+	let closeHov = state.hover == .PreviewClose
+	scene.PaintQuad(
+		closeRect,
+		if closeHov { pal.btnHoverBg } else { pal.pillBg },
+		gui.Corners.All(12.0),
+		pal.pillBorder,
+		gui.Edges.All(0.5),
+	)
+	PaintIconSprite(
+		var scene,
+		icons.iconClose,
+		gui.Rect.New(closeRect.x + 6.0, closeRect.y + 6.0, 12.0, 12.0),
+		pal.textSecondary,
+	)
+
+	// Row 1: Metadata pills
+	var bodyTop = drawerRect.y + 66.0
+	if sizePill.Len() > 0 || mimePill.Len() > 0 {
+		var px = drawerRect.x + 14.0
+		if mimePill.Len() > 0 {
+			let ms = ts.MeasureTextPx(mimePill, gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2 })
+			let r1 = gui.Rect.New(px, bodyTop, ms.x + 16.0, 22.0)
+			scene.PaintQuad(r1, pal.accentPillBg, gui.Corners.All(11.0), gui.Color.Transparent(), gui.Edges.Zero())
+			PaintSingleLineCentered(var scene, ts, r1, mimePill, 11.0, pal.accentPillText)
+			px += r1.width + 8.0
+		}
+		if sizePill.Len() > 0 {
+			let ss = ts.MeasureTextPx(sizePill, gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2 })
+			let r2 = gui.Rect.New(px, bodyTop, ss.x + 16.0, 22.0)
+			scene.PaintQuad(r2, pal.pillBg, gui.Corners.All(11.0), pal.pillBorder, gui.Edges.All(0.5))
+			PaintSingleLineCentered(var scene, ts, r2, sizePill, 11.0, pal.pillText)
+		}
+		// Row 2: Two crisp mini action pill buttons ("提取此文件" + "复制哈希")
+		let exRect = PreviewExtractBtnRect(drawerRect)
+		let exHov = state.hover == .PreviewExtract
+		PaintVerticalGradQuad(
+			var scene,
+			exRect,
+			if exHov {
+				pal.btnHoverGradTop
+			} else {
+				pal.btnGradTop
+			},
+			if exHov {
+				pal.btnHoverGradBottom
+			} else {
+				pal.btnGradBottom
+			},
+			gui.Corners.All(12.0),
+			pal.btnBorder,
+			gui.Edges.All(0.5),
+		)
+		PaintIconLabelCentered(
+			var scene,
+			ts,
+			exRect,
+			icons.iconExtract,
+			12.0,
+			pal.accent,
+			"提取此文件",
+			11.0,
+			pal.textPrimary,
+			5.0,
+		)
+
+		let cpRect = PreviewCopyHashBtnRect(drawerRect)
+		let cpHov = state.hover == .PreviewCopyHash
+		PaintVerticalGradQuad(
+			var scene,
+			cpRect,
+			if cpHov {
+				pal.btnHoverGradTop
+			} else {
+				pal.btnGradTop
+			},
+			if cpHov {
+				pal.btnHoverGradBottom
+			} else {
+				pal.btnGradBottom
+			},
+			gui.Corners.All(12.0),
+			pal.btnBorder,
+			gui.Edges.All(0.5),
+		)
+		PaintSingleLineCentered(var scene, ts, cpRect, "复制哈希", 11.0, pal.textPrimary)
+		bodyTop = drawerRect.y + 126.0
+	}
+
+	// Code / Text viewer surface (`14px` radius, `0.5px` border, scrollable!)
+	let codeRect = gui.Rect.New(
+		drawerRect.x + 14.0,
+		bodyTop,
+		drawerRect.width - 28.0,
+		drawerRect.Bottom() - bodyTop - 14.0,
+	)
+	if codeRect.height > 24.0 {
+		scene.PaintQuad(codeRect, pal.codeBg, gui.Corners.All(14.0), pal.cardBorder, gui.Edges.All(0.5))
+		let inner = gui.Rect.New(codeRect.x + 10.0, codeRect.y + 10.0, codeRect.width - 20.0, codeRect.height - 20.0)
+		scene.PushClip(inner)
+		var i: I64 = 0
+		for i < state.previewLines.Len() {
+			let cy = codeRect.y + 12.0 + i as F64 * PREVIEW_LINE_H - state.previewScrollY
+			if cy > inner.Bottom() {
+				break
+			}
+			if cy + PREVIEW_LINE_H >= inner.y {
+				_ = ts.PaintTextToScene(
+					var scene,
+					gui.Vec2.New(codeRect.x + 12.0, cy),
+					state.previewLines[i],
+					gui.TextRunStyle{
+						fontPx: 12.0
+						lineHeightFactor: 1.35
+						color: pal.textPrimary
+						wrapWidthPx: codeRect.width - 26.0
+						maxLines: 1
+						ellipsis: true
+					},
+				)
+			}
+			i += 1
+		}
+		scene.PopClip()
+
+		// Subtle macOS overlay scrollbar thumb when preview text exceeds viewport
+		let totalH = state.previewLines.Len() as F64 * PREVIEW_LINE_H + 16.0
+		if totalH > inner.height && inner.height > 24.0 {
+			let ratio = inner.height / totalH
+			let thumbH = ClampF64(inner.height * ratio, 24.0, inner.height - 8.0)
+			let maxScr = totalH - inner.height
+			let frac = if maxScr > 0.0 {
+				state.previewScrollY / maxScr
+			} else {
+				0.0
+			}
+			let thumbY = inner.y + (inner.height - thumbH) * ClampF64(frac, 0.0, 1.0)
+			scene.PaintQuad(
+				gui.Rect.New(codeRect.Right() - 6.0, thumbY, 3.0, thumbH),
+				pal.textTertiary.WithAlpha(96u8),
+				gui.Corners.All(1.5),
+				gui.Color.Transparent(),
+				gui.Edges.Zero(),
+			)
+		}
+	}
+	scene.PopClip()
+}

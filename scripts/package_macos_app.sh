@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/Acorn.app"
-VERSION="0.2.1"
+VERSION="0.2.2"
 
 if [[ -n "${LIN_BIN:-}" ]]; then
   LIN="$LIN_BIN"
@@ -98,15 +98,54 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>acorn</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.linlang.acorn.archive</string>
+      <key>UTTypeDescription</key><string>Acorn Self-Healing Archive</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.archive</string>
+        <string>public.data</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>acorn</string>
+        </array>
+        <key>public.mime-type</key>
+        <string>application/x-acorn</string>
+      </dict>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
       <key>CFBundleTypeName</key><string>Acorn &amp; Standard Archives</string>
       <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>org.linlang.acorn.archive</string>
+        <string>public.zip-archive</string>
+        <string>public.tar-archive</string>
+        <string>org.gnu.gnu-zip-archive</string>
+      </array>
       <key>CFBundleTypeExtensions</key>
       <array>
         <string>acorn</string><string>zip</string><string>tar</string>
         <string>gz</string><string>tgz</string><string>zst</string>
+        <string>lz4</string><string>br</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Files and Folders to Pack</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.item</string>
+        <string>public.folder</string>
+        <string>public.data</string>
       </array>
     </dict>
   </array>
@@ -152,4 +191,5 @@ cp "$DIST_DIR/sample-demo.acorn" "$APP_DIR/Contents/Resources/sample-demo.acorn"
 echo "==> Ad-hoc signing $APP_DIR"
 codesign --force --deep --sign - "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" >/dev/null 2>&1 || true
 echo "==> Done: $APP_DIR & $DIST_DIR/sample-demo.acorn"

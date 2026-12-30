@@ -1,0 +1,213 @@
+//! Single-source O(1) hover hit-tester matching `HandleLeftClick` layering.
+
+import gui
+
+def AcornDesktopState {
+	/// Computes the exact interactive `HoverZone` under `(x, y)` (zero redraws while unchanged).
+	pub fun ComputeHoverZone(self, x: F64, y: F64) -> HoverZone {
+		let state = self
+		let w = state.windowWidth as F64
+		let h = state.windowHeight as F64
+		if x < 0.0 || y < 0.0 || x > w || y > h {
+			return .None
+		}
+		if state.ctxMenuOpen {
+			let idx = HitTestContextMenuIndex(ComputeContextMenuRect(state.ctxX, state.ctxY, w, h), x, y)
+			return if idx >= 0 { .CtxItem(idx) } else { .None }
+		}
+		if state.settingsOpen {
+			let card = ComputeSettingsModalRect(w, h)
+			if RectContains(SettingsCloseBtnRect(card), x, y) {
+				return .SettingsClose
+			}
+			if RectContains(SettingsInstallBtnRect(card), x, y) {
+				return .SettingsInstall
+			}
+			if RectContains(SettingsUninstallBtnRect(card), x, y) {
+				return .SettingsUninstall
+			}
+			if RectContains(SettingsDockBtnRect(card), x, y) {
+				return .SettingsDock
+			}
+			let stSegs = SettingsStyleSegRects(card)
+			var i: I64 = 0
+			for i < stSegs.Len() {
+				if RectContains(stSegs[i], x, y) {
+					return .SettingsStyle(i)
+				}
+				i += 1
+			}
+			let lgSegs = SettingsLangSegRects(card)
+			i = 0
+			for i < lgSegs.Len() {
+				if RectContains(lgSegs[i], x, y) {
+					return .SettingsLang(i)
+				}
+				i += 1
+			}
+			let daSegs = SettingsDropArchSegRects(card)
+			i = 0
+			for i < daSegs.Len() {
+				if RectContains(daSegs[i], x, y) {
+					return .SettingsDropArch(i)
+				}
+				i += 1
+			}
+			let dpSegs = SettingsDropPackSegRects(card)
+			i = 0
+			for i < dpSegs.Len() {
+				if RectContains(dpSegs[i], x, y) {
+					return .SettingsDropPack(i)
+				}
+				i += 1
+			}
+			return .None
+		}
+		if state.healthOpen {
+			let card = ComputeHealthModalRect(w, h)
+			if RectContains(HealthModalRepairBtnRect(card), x, y) {
+				return .ModalPrimary
+			}
+			if RectContains(HealthModalCloseBtnRect(card), x, y) {
+				return .ModalClose
+			}
+			return .None
+		}
+		if y < HEADER_H {
+			if RectContains(SettingsBtnRect(w), x, y) {
+				return .SettingsBtn
+			}
+			let segs = ThemeSegmentRects(w)
+			var si: I64 = 0
+			for si < segs.Len() {
+				if RectContains(segs[si], x, y) {
+					return .ThemeSeg(si)
+				}
+				si += 1
+			}
+			let btns = ToolbarButtonRects()
+			let hasArchive = state.archivePath.Len() > 0
+			var bi: I64 = 0
+			for bi < btns.Len() {
+				if (bi < 2 || hasArchive) && RectContains(btns[bi], x, y) {
+					return .ToolbarBtn(bi)
+				}
+				bi += 1
+			}
+			return .None
+		}
+		if state.previewOpen {
+			let dr = gui.Rect.New(w - PREVIEW_W, HEADER_H, PREVIEW_W, h - HEADER_H - STATUSBAR_H)
+			if RectContains(PreviewCloseBtnRect(dr), x, y) {
+				return .PreviewClose
+			}
+			if state.previewEntry != .None && RectContains(PreviewExtractBtnRect(dr), x, y) {
+				return .PreviewExtract
+			}
+			if state.previewEntry != .None && RectContains(PreviewCopyHashBtnRect(dr), x, y) {
+				return .PreviewCopyHash
+			}
+			if RectContains(dr, x, y) {
+				return .None
+			}
+		}
+		if x < SIDEBAR_W && y < h - STATUSBAR_H {
+			let dmSegs = SidebarDropModeSegRects(h)
+			if RectContains(dmSegs[0], x, y) {
+				return .SidebarDropMode(0)
+			}
+			if RectContains(dmSegs[1], x, y) {
+				return .SidebarDropMode(1)
+			}
+			if RectContains(SidebarViewItemRect(0), x, y) {
+				return .SidebarItem(0)
+			}
+			if RectContains(SidebarViewItemRect(1), x, y) {
+				return .SidebarItem(1)
+			}
+			if state.archivePath.Len() == 0 {
+				if RectContains(SidebarQuickStartItemRect(0), x, y) {
+					return .SidebarItem(10)
+				}
+				if RectContains(SidebarQuickStartItemRect(1), x, y) {
+					return .SidebarItem(11)
+				}
+				var pi: I64 = 0
+				for pi < 4 {
+					if RectContains(SidebarPresetRect(pi), x, y) {
+						return .SidebarPreset(pi)
+					}
+					pi += 1
+				}
+				if RectContains(SidebarInstallMenuBtnRect(h), x, y) {
+					return .SidebarInstallMenu
+				}
+				return .None
+			}
+			if RectContains(SidebarFolderItemRect(0), x, y) {
+				return .SidebarItem(20)
+			}
+			var fi: I64 = 0
+			for fi < state.folderPrefixes.Len() && fi < 7 {
+				if RectContains(SidebarFolderItemRect(fi + 1), x, y) {
+					return .SidebarItem(21 + fi)
+				}
+				fi += 1
+			}
+			return .None
+		}
+		let mainRect = MainContentRect(w, h, state.previewOpen)
+		let addrPill = AddressBarPillRect(mainRect)
+		if RectContains(addrPill, x, y) {
+			if RectContains(AddressBarActionBtnRect(addrPill), x, y) {
+				return .AddressAction
+			}
+			if state.addressText.Len() > 0 && RectContains(AddressBarClearBtnRect(addrPill), x, y) {
+				return .AddressClear
+			}
+			return .AddressBox
+		}
+		if state.archivePath.Len() == 0 {
+			let card = HeroCardRect(mainRect)
+			if RectContains(HeroPrimaryBtnRect(card), x, y) {
+				return .HeroPrimary
+			}
+			if RectContains(HeroSecondaryBtnRect(card), x, y) {
+				return .HeroSecondary
+			}
+			return .None
+		}
+		let crumbRect = BreadcrumbBarRect(mainRect)
+		if RectContains(crumbRect, x, y) {
+			let sRect = BreadcrumbSearchRect(crumbRect)
+			if state.searchQuery.Len() > 0 && RectContains(BreadcrumbSearchClearRect(sRect), x, y) {
+				return .SearchClear
+			}
+			if RectContains(sRect, x, y) {
+				return .SearchBox
+			}
+			return .None
+		}
+		let tableRect = ExplorerTableRect(mainRect)
+		if y >= tableRect.y && y < tableRect.y + TABLE_HEADER_H {
+			let cols = TableColumnHeaderRects(tableRect)
+			var ci: I64 = 0
+			for ci < 3 {
+				if RectContains(cols[ci], x, y) {
+					return .TableHeader(ci)
+				}
+				ci += 1
+			}
+			return .None
+		}
+		let bodyTop = tableRect.y + TABLE_HEADER_H
+		if x >= mainRect.x && x < mainRect.Right() && y >= bodyTop && y < tableRect.Bottom() &&
+				state.visibleEntries.Len() > 0 {
+			let row = ((y - bodyTop + state.listState.scrollOffsetY) / TABLE_ROW_H) as I64
+			if row >= 0 && row < state.visibleEntries.Len() {
+				return .TableRow(row)
+			}
+		}
+		.None
+	}
+}

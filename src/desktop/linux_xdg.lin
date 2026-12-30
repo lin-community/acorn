@@ -311,5 +311,7 @@ pub fun AddLinuxXdgActions(
 		AddGnomeScripts(files, home, binPath)
 	}
 	postCmds.Push(["update-mime-database", home + "/.local/share/mime"])
+	postCmds.Push(["update-desktop-database", home + "/.local/share/applications"])
 	unCmds.Push(["update-mime-database", home + "/.local/share/mime"])
+	unCmds.Push(["update-desktop-database", home + "/.local/share/applications"])
 }

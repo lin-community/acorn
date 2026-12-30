@@ -1,56 +1,9 @@
-//! Pure testable application state and archive operations for `acorn-desktop`.
+//! Core archive session, sorting, search filtering, preview, verification, and repair
+//! methods on `AcornDesktopState`.
 
 import acorn
 import gui
 import gui_kit
-
-/// Ephemeral toast notification displayed on `Z_LAYER_TOAST`.
-pub struct DesktopToast {
-	pub active: Bool = false
-	pub level: gui_kit.ToastLevel = .Info
-	pub title: String = ""
-	pub message: String = ""
-}
-
-/// Complete retained desktop state for `acorn-desktop` (zero FFI, directly unit-testable).
-pub struct AcornDesktopState {
-	pub themeChoice: ThemeChoice = .MacOsLight
-	pub windowWidth: I32 = 1120 as I32
-	pub windowHeight: I32 = 740 as I32
-	pub dpiScale: F64 = 1.0
-	pub shouldClose: Bool = false
-	pub archivePath: String = ""
-	pub archiveTitle: String = ""
-	pub session: ?acorn.ArchiveSession = .None
-	pub activePassword: ?String = .None
-	pub currentPrefix: String = ""
-	pub visibleEntries: List[acorn.EntryMeta] = []
-	pub folderPrefixes: List[String] = []
-	pub listState: gui.UniformListState = gui.UniformListState.New(0, TABLE_ROW_H, 560.0)
-	pub selectedRow: I64 = -1
-	pub multiSelected: Map[I64, Bool]
-	pub multiSelectedCount: I64 = 0
-	pub previewOpen: Bool = false
-	pub previewEntry: ?acorn.PreviewEntryResult = .None
-	pub previewLines: List[String] = []
-	pub healthOpen: Bool = false
-	pub verifyReport: ?acorn.VerifyReport = .None
-	pub recoveryBlocks: acorn.RecoveryBlockMap = acorn.RecoveryBlockMap{}
-	pub healthCells: List[gui_kit.BlockHealthStatus] = []
-	pub ctxMenuOpen: Bool = false
-	pub ctxX: F64 = 0.0
-	pub ctxY: F64 = 0.0
-	pub ctxHovered: I64 = 0
-	pub statusText: String = "就绪 · 拖放归档或点击「打开」开始"
-	pub toast: DesktopToast = DesktopToast{}
-	pub mouseX: F64 = -1.0
-	pub mouseY: F64 = -1.0
-	pub mouseDown: Bool = false
-	pub dragActive: Bool = false
-	pub headlessTestMode: Bool = false
-	pub lastDialogAction: String = ""
-	pub dirty: Bool = true
-}
 
 def AcornDesktopState {
 	/// Creates a fresh desktop state initialized with macOS Native Crisp Light theme.
@@ -70,7 +23,7 @@ def AcornDesktopState {
 
 	/// Returns the computed explorer table viewport height in logical pixels.
 	pub fun TableViewportHeight(self) -> F64 {
-		let h = self.windowHeight as F64 - HEADER_H - BREADCRUMB_H - TABLE_HEADER_H - STATUSBAR_H
+		let h = self.windowHeight as F64 - HEADER_H - ADDRESS_BAR_H - BREADCRUMB_H - TABLE_HEADER_H - STATUSBAR_H
 		if h < 120.0 { 120.0 } else { h }
 	}
 
@@ -79,6 +32,7 @@ def AcornDesktopState {
 			return
 		}
 		self.themeChoice = choice
+		self.SavePrefs()
 		self.dirty = true
 	}
 
@@ -95,23 +49,31 @@ def AcornDesktopState {
 	pub fun ClearOverlays(var self) {
 		self.ctxMenuOpen = false
 		self.healthOpen = false
+		self.settingsOpen = false
 		self.previewOpen = false
+		self.searchFocused = false
+		self.addressFocused = false
+		self.addressSelectAll = false
 		self.toast.active = false
 		self.dirty = true
 	}
 
-	fun RebuildVisibleEntries(var self) {
-		let filtered: List[acorn.EntryMeta] = []
+	/// Rebuilds `visibleEntries` applying `currentPrefix`, `searchQuery`, and `(sortCol, sortAsc)`.
+	pub fun RebuildVisibleEntries(var self) {
+		var filtered: List[acorn.EntryMeta] = []
 		if let .Some(sess) = self.session {
 			var i: I64 = 0
 			for i < sess.entries.Len() {
 				let e = sess.entries[i]
-				if self.currentPrefix.Len() == 0 || e.path.StartsWith(self.currentPrefix) {
+				let prefixOk = self.currentPrefix.Len() == 0 || e.path.StartsWith(self.currentPrefix)
+				let searchOk = self.searchQuery.Len() == 0 || ContainsIgnoreCase(e.path, self.searchQuery)
+				if prefixOk && searchOk {
 					filtered.Push(e)
 				}
 				i += 1
 			}
 		}
+		SortEntries(var filtered, self.sortCol, self.sortAsc)
 		self.visibleEntries = filtered
 		self.listState = gui.UniformListState.New(filtered.Len(), TABLE_ROW_H, self.TableViewportHeight())
 		self.multiSelected = Map.New()
@@ -123,6 +85,94 @@ def AcornDesktopState {
 			self.selectedRow = -1
 		}
 		self.dirty = true
+	}
+
+	/// Toggles or switches the active Explorer Table sort column (`名称` / `大小` / `类型`).
+	pub fun ToggleSortColumn(var self, col: SortColumn) {
+		if self.sortCol == col {
+			self.sortAsc = !self.sortAsc
+		} else {
+			self.sortCol = col
+			self.sortAsc = true
+		}
+		self.RebuildVisibleEntries()
+	}
+
+	/// Sets the live search filter query and updates `visibleEntries` immediately.
+	pub fun SetSearchQuery(var self, q: String) {
+		if self.searchQuery == q {
+			return
+		}
+		self.searchQuery = q
+		self.RebuildVisibleEntries()
+	}
+
+	/// Appends a typed UTF-8 codepoint into the live search bar (capped at 64 bytes).
+	pub fun AppendSearchCodepoint(var self, cp: U32) -> Bool {
+		if cp < 32u32 || cp == 127u32 || self.searchQuery.Len() >= 64 {
+			return false
+		}
+		let ch = EncodeUtf8Codepoint(cp)
+		if ch.Len() == 0 {
+			return false
+		}
+		self.searchQuery = self.searchQuery + ch
+		self.RebuildVisibleEntries()
+		true
+	}
+
+	/// Removes the last UTF-8 character from the live search query.
+	pub fun BackspaceSearchQuery(var self) -> Bool {
+		if self.searchQuery.Len() == 0 {
+			return false
+		}
+		self.searchQuery = PopLastUtf8Char(self.searchQuery)
+		self.RebuildVisibleEntries()
+		true
+	}
+
+	/// Scrolls the Quick Preview Drawer vertically with clamped bounds.
+	pub fun ScrollPreviewBy(var self, deltaPx: F64) -> Bool {
+		if !self.previewOpen || self.previewLines.Len() == 0 {
+			return false
+		}
+		let drawerH = self.windowHeight as F64 - HEADER_H - STATUSBAR_H
+		let viewH = if drawerH - 160.0 > 40.0 {
+			drawerH - 160.0
+		} else {
+			40.0
+		}
+		let contentH = self.previewLines.Len() as F64 * PREVIEW_LINE_H + 16.0
+		let maxScroll = if contentH > viewH {
+			contentH - viewH
+		} else {
+			0.0
+		}
+		let next = ClampF64(self.previewScrollY + deltaPx, 0.0, maxScroll)
+		if next == self.previewScrollY {
+			return false
+		}
+		self.previewScrollY = next
+		self.dirty = true
+		true
+	}
+
+	/// Installs Finder/OS right-click context menu integration via `acorn.InstallDesktop`.
+	pub fun InstallFinderContextMenu(var self) -> Bool {
+		self.lastDialogAction = "install_menu"
+		let opts = acorn.DesktopInstallOptions{ dryRun: self.headlessTestMode }
+		match acorn.InstallDesktop(opts) {
+			.Ok(rep) => {
+				let n = rep.paths.Len()
+				self.statusText = "右键菜单已安装（已注册 ${n} 项快捷操作）"
+				self.SetToast(.Success, "右键菜单已安装", "Finder 快捷操作已注册（${n} 项）")
+				true
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "安装右键菜单失败", err.ToString())
+				false
+			}
+		}
 	}
 
 	fun FormatSessionSummaryStatus(self, sess: acorn.ArchiveSession) -> String {
@@ -151,13 +201,21 @@ def AcornDesktopState {
 		}
 		self.archivePath = path
 		self.archiveTitle = BaseName(path)
+		self.addressText = path
+		self.addressFocused = false
+		self.addressSelectAll = false
 		self.session = .Some(sess)
 		self.activePassword = pw
 		self.currentPrefix = ""
+		self.searchQuery = ""
+		self.searchFocused = false
 		self.folderPrefixes = ExtractFolderPrefixes(sess.entries)
 		self.previewOpen = false
 		self.previewEntry = .None
 		self.previewLines = []
+		self.previewScrollY = 0.0
+		self.lastClickRow = -1
+		self.lastClickNs = 0
 		self.healthOpen = false
 		self.verifyReport = .None
 		self.recoveryBlocks = acorn.RecoveryBlockMap{}
@@ -176,43 +234,6 @@ def AcornDesktopState {
 	/// Opens an archive from disk in a single read via `acorn.OpenArchiveSession`.
 	pub fun OpenArchivePath(var self, path: String) -> Unit ! String {
 		self.OpenArchivePathWithPassword(path, .None)
-	}
-
-	/// Atomically packs `inputs` into `outputPath` (solid + RS 5% for `.acorn`) and opens it.
-	pub fun PackPathsAndOpen(var self, inputs: List[String], outputPath: String) -> Bool {
-		if inputs.Len() == 0 || outputPath.Len() == 0 {
-			self.SetToast(.Warning, "新建压缩", "请至少选择一个文件并指定输出路径")
-			return false
-		}
-		let finalPath = if acorn.DetectFormatFromPath(outputPath) == .None {
-			outputPath + ".acorn"
-		} else {
-			outputPath
-		}
-		let isAcorn = match acorn.DetectFormatFromPath(finalPath) {
-			.Some(.Acorn) => true
-			.None => true
-			_ => false
-		}
-		let packOpts = acorn.PackOptions{
-			codec: .Zstd
-			level: 3
-			solid: isAcorn
-			recoveryPercent: if isAcorn { 5 } else { 0 }
-		}
-		match acorn.PackPathsToFile(inputs, finalPath, packOpts) {
-			.Ok(written) => match self.OpenArchivePath(finalPath) {
-				.Ok(_) => {
-					self.SetToast(.Success, "归档已创建", "${BaseName(finalPath)} · ${FormatByteSize(written)}")
-					true
-				}
-				.Err(_) => false
-			}
-			.Err(err) => {
-				self.SetToast(.Error, "创建压缩失败", err.ToString())
-				false
-			}
-		}
 	}
 
 	/// Navigates the main table to `prefix` (empty string returns to archive root).
@@ -239,7 +260,7 @@ def AcornDesktopState {
 		let targetDir = res.0
 		let count = res.1
 		self.statusText = "智能解压完成 · 已提取 ${count} 项至 ${BaseName(targetDir)}"
-		self.SetToast(.Success, "智能解压完成", "已提取 ${count} 项")
+		self.SetToast(.Success, "智能解压完成", "已提取 ${count} 项至 ${BaseName(targetDir)}")
 		.Ok(.(targetDir, count))
 	}
 
@@ -248,9 +269,10 @@ def AcornDesktopState {
 			return false
 		}
 		let entry = self.visibleEntries[row]
+		self.previewScrollY = 0.0
 		if entry.kind != .File {
 			self.previewEntry = .None
-			self.previewLines = ["目录条目 — 请选择具体文件进行快速预览"]
+			self.previewLines = ["目录条目 — 双击进入目录，或选择文件预览"]
 			self.previewOpen = true
 			self.dirty = true
 			return true
@@ -264,7 +286,7 @@ def AcornDesktopState {
 			.Ok(prev) => {
 				self.previewEntry = .Some(prev)
 				if prev.isText {
-					self.previewLines = SplitPreviewLines(prev.textContent, 48)
+					self.previewLines = SplitPreviewLines(prev.textContent, 240)
 				} else if prev.isImage {
 					self.previewLines = [
 						"图像文件 · " + prev.mimeKind,

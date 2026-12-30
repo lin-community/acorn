@@ -192,6 +192,15 @@ fun TestCliDesktopInstallDryRunAndUninstall(t: ^testing.Test) {
 	t.Equal(RunDesktop(instCfg), 0)
 	t.Assert(fs.Exists(home + "/.local/share/deepin/dde-file-manager/oem-menuextensions/acorn-pack.desktop"))
 
+	let stCfg = match ParseCliArgs(["acorn", "desktop", "status", "--target", "uos", "-o", home]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(RunDesktop(stCfg), 0)
+
 	let unCfg = match ParseCliArgs([
 		"acorn", "desktop", "uninstall", "--target", "uos", "--lang", "en", "--menu-style",
 		"cascaded", "-o", home,

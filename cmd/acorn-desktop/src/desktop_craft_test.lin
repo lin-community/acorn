@@ -1,0 +1,256 @@
+//! Craft & productivity tests for `acorn-desktop`:
+//! `SanitizePastedPath`, Smart Path Address Bar (`Cmd+V` paste + `Enter` open & Quick-Pack),
+//! live hover dirty-gating, column sorting, live search, multi-select `ExtractSelected`,
+//! double-click, preview scroll + copy hash, Dock drop modes, and Settings sheet (`⌘,`).
+
+@file:When(BuildTarget.IS_TEST)
+
+import acorn
+import gui
+import std.fs
+import std.testing
+import window
+
+@Test
+fun TestSanitizePastedPathQuotesUriPercentAndNewlines(t: ^testing.Test) {
+	t.Equal(SanitizePastedPath("  '/tmp/demo archive.acorn'\n"), "/tmp/demo archive.acorn")
+	t.Equal(SanitizePastedPath("\"/tmp/hello.zip\"\r\n"), "/tmp/hello.zip")
+	t.Equal(SanitizePastedPath("file:///tmp/my%20docs/pack.acorn"), "/tmp/my docs/pack.acorn")
+	t.Equal(SanitizePastedPath("file://localhost/tmp/test%20file.tar.zst"), "/tmp/test file.tar.zst")
+	t.Equal(SanitizePastedPath("  \t '/tmp/nested' \n "), "/tmp/nested")
+	t.Assert(IsSupportedArchivePath("/tmp/a.acorn"))
+	t.Assert(IsSupportedArchivePath("/tmp/a.tar.zst"))
+	t.Assert(!IsSupportedArchivePath("/tmp/my_folder"))
+}
+
+@Test
+fun TestAddressBarCmdVPasteOpenAndQuickPackFolder(t: ^testing.Test) {
+	let tmpDir = t.TempDir()
+	let archivePath = CreateSampleAcornArchive(t, tmpDir)
+	let w = 1120 as I32
+	let h = 740 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(w, h, .MacOsLight)
+	app.state.headlessTestMode = true
+	_ = RunSingleFrame(var win, var app)
+
+	// 1. Global Cmd+V paste (even on Empty State!) with quotes + newline -> Enter opens archive!
+	_ = win.SetClipboardText("  '" + archivePath + "'\n")
+	_ = win.InjectMockEvent(.KeyDown{ key: .LeftSuper; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .V; repeat: false })
+	_ = win.InjectMockEvent(.KeyUp{ key: .LeftSuper })
+	_ = win.InjectMockEvent(.KeyDown{ key: .Enter; repeat: false })
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.archivePath, archivePath)
+	t.Equal(app.state.visibleEntries.Len(), 3)
+
+	// 2. Cmd+C copies current archive path back to clipboard!
+	_ = win.InjectMockEvent(.KeyDown{ key: .LeftCtrl; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .C; repeat: false })
+	_ = win.InjectMockEvent(.KeyUp{ key: .LeftCtrl })
+	_ = RunSingleFrame(var win, var app)
+	match win.GetClipboardText() {
+		.Ok(clip) => t.Equal(clip, archivePath)
+		.Err(e) => t.Assert(false, "GetClipboardText failed: " + e.ToString())
+	}
+
+	// 3. Cmd+L + Cmd+V a real folder path -> Enter Quick-Packs into .acorn beside it & opens!
+	let srcDir = tmpDir + "/my-folder"
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.WriteText(srcDir + "/alpha.txt", "hello quick pack from address bar\n")
+	_ = fs.WriteText(srcDir + "/beta.txt", "second file payload\n")
+	_ = win.SetClipboardText("\"" + srcDir + "\"")
+	_ = win.InjectMockEvent(.KeyDown{ key: .LeftSuper; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .L; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .V; repeat: false })
+	_ = win.InjectMockEvent(.KeyUp{ key: .LeftSuper })
+	_ = win.InjectMockEvent(.KeyDown{ key: .Enter; repeat: false })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.archivePath.EndsWith(".acorn"), "folder submit must Quick-Pack into .acorn")
+	t.Assert(fs.Exists(app.state.archivePath))
+	t.Assert(app.state.visibleEntries.Len() >= 2)
+}
+
+@Test
+fun TestHoverZeroIdleRedrawSortSearchMultiSelectDoubleClickAndPreviewScroll(t: ^testing.Test) {
+	let tmpDir = t.TempDir()
+	// Build archive with different sizes and a long multi-line file for preview scrolling.
+	let sb = StringBuilder.New()
+	var ln: I64 = 0
+	for ln < 80 {
+		sb.Append("line ${ln}: acorn-desktop smooth preview scroll test\n")
+		ln += 1
+	}
+	let packed = match acorn.Pack(
+		[
+			acorn.ArchiveEntry.Text("zebra.txt", "tiny"),
+			acorn.ArchiveEntry.Text("alpha.lin", sb.Build()),
+			acorn.ArchiveEntry.Text("mid/readme.md", "medium length content for size sort test"),
+		],
+		acorn.PackOptions{
+			codec: .Zstd
+			level: 3
+			solid: false
+			recoveryPercent: 5
+		},
+	) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Assert(false, e.ToString())
+			return
+		}
+	}
+	let archivePath = tmpDir + "/sort-test.acorn"
+	_ = fs.WriteBytes(archivePath, packed.AsSlice())
+
+	let w = 1120 as I32
+	let h = 740 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(w, h, .AcornForest)
+	app.state.headlessTestMode = true
+	_ = app.state.OpenArchivePath(archivePath)
+	_ = RunSingleFrame(var win, var app)
+	let presentsBefore = win.MockPresentCount()
+
+	// 1. Live Hover: moving to ToolbarBtn(0) triggers ONE redraw; moving within same button triggers ZERO!
+	let tb0 = ToolbarButtonRects()[0]
+	_ = win.InjectMockEvent(.MouseMove{ x: tb0.x + 8.0; y: tb0.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.hover == .ToolbarBtn(0))
+	t.Equal(win.MockPresentCount(), presentsBefore + 1)
+
+	_ = win.InjectMockEvent(.MouseMove{ x: tb0.x + 12.0; y: tb0.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(win.MockPresentCount(), presentsBefore + 1)
+
+	// 2. Column sorting: default Name asc -> alpha.lin, mid/readme.md, zebra.txt.
+	t.Equal(app.state.visibleEntries[0].path, "alpha.lin")
+	t.Equal(app.state.visibleEntries[2].path, "zebra.txt")
+
+	let tableR = ExplorerTableRect(MainContentRect(w as F64, h as F64, false))
+	let cols = TableColumnHeaderRects(tableR)
+	// Click Size column header -> ascending (tiny zebra.txt first, big alpha.lin last)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: cols[1].CenterX(); y: cols[1].CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.sortCol == .Size)
+	t.Assert(app.state.sortAsc)
+	t.Equal(app.state.visibleEntries[0].path, "zebra.txt")
+	t.Equal(app.state.visibleEntries[2].path, "alpha.lin")
+
+	// Click Size column header again -> descending (alpha.lin first!)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: cols[1].CenterX(); y: cols[1].CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.sortAsc)
+	t.Equal(app.state.visibleEntries[0].path, "alpha.lin")
+
+	// 3. Double-click on row 0 (`alpha.lin`) opens Quick Preview immediately + MouseWheel scrolls preview!
+	let row0Y = tableR.y + TABLE_HEADER_H + TABLE_ROW_H * 0.5
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: cols[0].CenterX(); y: row0Y })
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: cols[0].CenterX(); y: row0Y })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.previewOpen, "double-click on file row must open Quick Preview")
+
+	_ = win.InjectMockEvent(.MouseMove{ x: w as F64 - 100.0; y: HEADER_H + 200.0 })
+	_ = win.InjectMockEvent(.MouseWheel{ deltaX: 0.0; deltaY: -3.0 })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.previewScrollY > 0.0, "MouseWheel over Preview Drawer must scroll preview text")
+
+	// Copy BLAKE3 hash button inside Preview Drawer writes hash to clipboard.
+	let dr = gui.Rect.New(w as F64 - PREVIEW_W, HEADER_H, PREVIEW_W, h as F64 - HEADER_H - STATUSBAR_H)
+	let cpBtn = PreviewCopyHashBtnRect(dr)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: cpBtn.CenterX(); y: cpBtn.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	match win.GetClipboardText() {
+		.Ok(clip) => t.Assert(clip.Len() >= 32, "CopyPreviewHash must write BLAKE3 hex to clipboard")
+		.Err(e) => t.Assert(false, e.ToString())
+	}
+
+	// 4. Multi-select checkbox click + ExtractSelectedToDir extracts ONLY checked item.
+	let cbRect = TableRowCheckboxRect(tableR, tableR.y + TABLE_HEADER_H)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: cbRect.CenterX(); y: cbRect.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.multiSelectedCount, 1)
+	let selOut = tmpDir + "/selected_only"
+	let selCnt = match app.state.ExtractSelectedToDir(selOut) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Assert(false, e)
+			0
+		}
+	}
+	t.Equal(selCnt, 1)
+	t.Assert(fs.Exists(selOut + "/alpha.lin"))
+	t.Assert(!fs.Exists(selOut + "/zebra.txt"))
+
+	// 5. Live Search Bar (`/`, type "mid", Backspace, Escape).
+	_ = win.InjectMockEvent(.KeyDown{ key: .Slash; repeat: false })
+	_ = win.InjectMockEvent(.TextInput{ codepoint: b'm' as U32 })
+	_ = win.InjectMockEvent(.TextInput{ codepoint: b'i' as U32 })
+	_ = win.InjectMockEvent(.TextInput{ codepoint: b'd' as U32 })
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.searchQuery, "mid")
+	t.Equal(app.state.visibleEntries.Len(), 1)
+	t.Equal(app.state.visibleEntries[0].path, "mid/readme.md")
+
+	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.searchQuery, "")
+	t.Equal(app.state.visibleEntries.Len(), 3)
+}
+
+@Test
+fun TestDockDropModesAndSettingsSheet(t: ^testing.Test) {
+	let tmpDir = t.TempDir()
+	let archivePath = CreateSampleAcornArchive(t, tmpDir)
+	let w = 1120 as I32
+	let h = 740 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(w, h, .MacOsLight)
+	app.state.headlessTestMode = true
+
+	// 1. Open Settings Sheet via Cmd+, and verify controls + `--settings` arg parsing.
+	let parsed = match ParseDesktopArgs(["acorn-desktop", "--settings"]) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Assert(false, e)
+			return
+		}
+	}
+	t.Assert(parsed.openSettings)
+
+	_ = win.InjectMockEvent(.KeyDown{ key: .LeftSuper; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .Comma; repeat: false })
+	_ = win.InjectMockEvent(.KeyUp{ key: .LeftSuper })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.settingsOpen)
+
+	// Switch Archive drop mode to SmartExtractNow inside Settings Sheet, then close.
+	let sCard = ComputeSettingsModalRect(w as F64, h as F64)
+	let da1 = SettingsDropArchSegRects(sCard)[1]
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: da1.CenterX(); y: da1.CenterY() })
+	let closeBtn = SettingsCloseBtnRect(sCard)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: closeBtn.CenterX(); y: closeBtn.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.settingsOpen)
+	t.Assert(app.state.dropArchiveMode == .SmartExtractNow)
+
+	// 2. Dropping an archive in SmartExtractNow mode extracts it immediately beside the archive!
+	_ = win.InjectMockEvent(.FileDrop{ paths: [archivePath] })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(fs.Exists(tmpDir + "/sample/README.txt"), "SmartExtractNow drop must extract archive immediately")
+
+	// 3. Dropping a regular folder Quick-Packs it into a new `.acorn` archive & opens it!
+	let dropFolder = tmpDir + "/drop-src"
+	_ = fs.EnsureDir(dropFolder)
+	_ = fs.WriteText(dropFolder + "/note.txt", "dock drop quick pack test\n")
+	_ = win.InjectMockEvent(.FileDrop{ paths: [dropFolder] })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.archivePath.EndsWith(".acorn"))
+	t.Assert(fs.Exists(app.state.archivePath))
+}

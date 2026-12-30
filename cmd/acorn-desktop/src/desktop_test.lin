@@ -155,7 +155,8 @@ fun TestEndToEndRenderNoFakeTrafficLightsPreviewHeatmapDarkModeAndExtract(t: ^te
 	t.Equal(lightSb.g, 241u8)
 	t.Equal(lightSb.b, 244u8)
 
-	// 2. Dispatch Down -> Space to select second entry and open Quick Preview drawer.
+	// 2. Dispatch Down -> Down -> Space to select `src/hello.lin` (sorted row 2) and open Quick Preview drawer.
+	_ = win.InjectMockEvent(.KeyDown{ key: .Down; repeat: false })
 	_ = win.InjectMockEvent(.KeyDown{ key: .Down; repeat: false })
 	_ = win.InjectMockEvent(.KeyDown{ key: .Space; repeat: false })
 	_ = match RunSingleFrame(var win, var app) {
@@ -165,7 +166,7 @@ fun TestEndToEndRenderNoFakeTrafficLightsPreviewHeatmapDarkModeAndExtract(t: ^te
 			false
 		}
 	}
-	t.Equal(app.state.selectedRow, 1)
+	t.Equal(app.state.selectedRow, 2)
 	t.Assert(app.state.previewOpen, "Space should open Quick Preview drawer")
 	match app.state.previewEntry {
 		.Some(prev) => {
@@ -333,17 +334,18 @@ fun TestHeroCardSegmentedThemeQuickStartFoldersContextMenuAndVault(t: ^testing.T
 		_ = RunSingleFrame(var win, var app)
 		t.Equal(app.state.currentPrefix, targetFolder)
 
-		_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: SIDEBAR_W + 60.0; y: HEADER_H + 18.0 })
+		let crumb = BreadcrumbBarRect(MainContentRect(w as F64, h as F64, false))
+		_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: crumb.x + 60.0; y: crumb.CenterY() })
 		_ = RunSingleFrame(var win, var app)
 		t.Equal(app.state.currentPrefix, "")
 	}
 
-	// 6. ContextMenu Toggle Dark Mode item (#8) changes theme.
+	// 6. ContextMenu Toggle Dark Mode item (#9) changes theme.
 	let prevTheme = app.state.themeChoice
 	_ = win.InjectMockEvent(.MouseDown{ button: .Right; x: 320.0; y: 200.0 })
 	_ = RunSingleFrame(var win, var app)
 	t.Assert(app.state.ctxMenuOpen)
-	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 380.0; y: 392.0 })
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: 380.0; y: 416.0 })
 	_ = RunSingleFrame(var win, var app)
 	t.Assert(!app.state.ctxMenuOpen)
 	t.Assert(app.state.themeChoice != prevTheme)

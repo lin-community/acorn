@@ -207,5 +207,137 @@ fun TestAllDesktopTargetsInstallDryRunAndUninstall(t: ^testing.Test) {
 		for p in instRep.paths {
 			t.Assert(!fs.Exists(p))
 		}
+		t.Assert(!fs.Exists(home + "/.acorn/desktop"))
 	}
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestMacAppBundleResolutionStatusStyleSwitchAndZeroLeftoverUninstall(t: ^testing.Test) {
+	// 1. ResolveMacAppAndCli resolves .app bundle & sibling CLI binary cleanly.
+	let r1 = ResolveMacAppAndCli("/Applications/Acorn.app/Contents/MacOS/acorn-desktop")
+	t.Equal(r1.0, "/Applications/Acorn.app")
+	t.Equal(r1.1, "/Applications/Acorn.app/Contents/MacOS/acorn")
+	let r2 = ResolveMacAppAndCli("/usr/local/bin/acorn")
+	t.Equal(r2.0, "")
+	t.Equal(r2.1, "/usr/local/bin/acorn")
+
+	// 2. macOS plan includes pbs -flush and honors Smart (4) vs Flat (6) workflow count.
+	let home = t.TempDir()
+	let appExec = "/Applications/Acorn.app/Contents/MacOS/acorn-desktop"
+	let stBefore = match CheckDesktopStatus(DesktopInstallOptions{
+		target: .MacOS
+		homeDir: home
+		binPath: appExec
+		menuStyle: .Smart
+	}) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Assert(!stBefore.installed)
+	t.Equal(stBefore.presentCount, 0)
+
+	// Install Flat (6 workflows) first.
+	let flatRep = match InstallDesktop(DesktopInstallOptions{
+		target: .MacOS
+		homeDir: home
+		binPath: appExec
+		lang: .Zh
+		menuStyle: .Flat
+		runSystemHooks: false
+	}) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	var hasPbs = false
+	for cmd in flatRep.commands {
+		if cmd.Contains("/System/Library/CoreServices/pbs -flush") {
+			hasPbs = true
+		}
+	}
+	t.Assert(hasPbs, "macOS install must schedule pbs -flush")
+	t.Assert(fs.Exists(home + "/Library/Services/Verify & Heal (Acorn).workflow/Contents/Info.plist"))
+	t.Assert(fs.Exists(home + "/Library/Services/Extract to Subfolder (Acorn).workflow/Contents/Info.plist"))
+	let openFlow = match fs.ReadText(home + "/Library/Services/Open with Acorn.workflow/Contents/document.wflow") {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Assert(
+		openFlow.Contains("open -a &apos;/Applications/Acorn.app&apos;"),
+		"Open workflow must use open -a when .app bundle is resolved",
+	)
+
+	// Switch to Smart (4 workflows) — stale Flat-only workflows must be removed cleanly!
+	_ = match InstallDesktop(DesktopInstallOptions{
+		target: .MacOS
+		homeDir: home
+		binPath: appExec
+		lang: .En
+		menuStyle: .Smart
+		runSystemHooks: false
+	}) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Assert(!fs.Exists(home + "/Library/Services/Verify & Heal (Acorn).workflow"))
+	t.Assert(!fs.Exists(home + "/Library/Services/Extract to Subfolder (Acorn).workflow"))
+	let stSmart = match CheckDesktopStatus(DesktopInstallOptions{
+		target: .MacOS
+		homeDir: home
+		binPath: appExec
+		lang: .En
+		menuStyle: .Smart
+	}) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Assert(stSmart.installed)
+	t.Equal(stSmart.presentCount, stSmart.totalCount)
+
+	// Uninstall removes ALL workflows and ~/.acorn/desktop with zero leftovers.
+	_ = match UninstallDesktop(DesktopInstallOptions{
+		target: .MacOS
+		homeDir: home
+		binPath: appExec
+		runSystemHooks: false
+	}) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	for name in AllKnownMacWorkflowNames() {
+		t.Assert(!fs.Exists(home + "/Library/Services/" + name + ".workflow"))
+	}
+	t.Assert(!fs.Exists(home + "/.acorn/desktop"))
+	let stAfter = match CheckDesktopStatus(DesktopInstallOptions{
+		target: .MacOS
+		homeDir: home
+		binPath: appExec
+		menuStyle: .Smart
+	}) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	t.Assert(!stAfter.installed)
+	t.Equal(stAfter.presentCount, 0)
 }

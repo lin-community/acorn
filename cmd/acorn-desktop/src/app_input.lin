@@ -1,6 +1,6 @@
-//! Keyboard, mouse, scroll, file-drop, and pixel-accurate hit-test dispatch for `AcornDesktopState`.
+//! Keyboard, modifier, clipboard shortcut, hover, wheel-scroll, and window event dispatch
+//! for `AcornDesktopState`.
 
-import gui
 import window
 
 def AcornDesktopState {
@@ -28,28 +28,33 @@ def AcornDesktopState {
 		false
 	}
 
-	pub fun ToggleMultiSelectCurrent(var self) {
-		if self.selectedRow < 0 || self.selectedRow >= self.visibleEntries.Len() {
+	pub fun ToggleMultiSelectRow(var self, row: I64) {
+		if row < 0 || row >= self.visibleEntries.Len() {
 			return
 		}
-		let cur = match self.multiSelected.Get(self.selectedRow) {
+		let cur = match self.multiSelected.Get(row) {
 			.Some(v) => v
 			.None => false
 		}
 		if cur {
-			self.multiSelected.Set(self.selectedRow, false)
+			self.multiSelected.Set(row, false)
 			if self.multiSelectedCount > 0 {
 				self.multiSelectedCount -= 1
 			}
 		} else {
-			self.multiSelected.Set(self.selectedRow, true)
+			self.multiSelected.Set(row, true)
 			self.multiSelectedCount += 1
 		}
 		self.dirty = true
 	}
 
+	pub fun ToggleMultiSelectCurrent(var self) {
+		self.ToggleMultiSelectRow(self.selectedRow)
+	}
+
 	pub fun CycleTheme(var self) {
 		self.themeChoice = self.themeChoice.Next()
+		self.SavePrefs()
 		self.dirty = true
 	}
 
@@ -59,7 +64,26 @@ def AcornDesktopState {
 			.MacOsDark => .MacOsLight
 			.AcornForest => .MacOsDark
 		}
+		self.SavePrefs()
 		self.dirty = true
+	}
+
+	/// Activates row `row` (double-click or Enter): enters directories or opens Quick Preview for files.
+	pub fun ActivateRow(var self, row: I64) -> Bool {
+		if row < 0 || row >= self.visibleEntries.Len() {
+			return false
+		}
+		let entry = self.visibleEntries[row]
+		if entry.kind == .Directory {
+			let pref = if entry.path.EndsWith("/") {
+				entry.path
+			} else {
+				entry.path + "/"
+			}
+			self.SetFolderPrefix(pref)
+			return true
+		}
+		self.LoadPreviewForRow(row)
 	}
 
 	fun DispatchContextMenuItem(var self, idx: I64) {
@@ -68,197 +92,226 @@ def AcornDesktopState {
 		} else if idx == 1 {
 			_ = self.NewPackDialog()
 		} else if idx == 2 {
-			_ = self.SmartExtractDialog()
+			_ = self.SmartOrSelectedExtractDialog()
 		} else if idx == 3 {
+			_ = self.SmartExtractInPlace()
+		} else if idx == 4 {
 			_ = self.TogglePreviewSelected()
-		} else if idx == 5 {
-			_ = self.RunVerifyAndHeatmap()
 		} else if idx == 6 {
+			_ = self.RunVerifyAndHeatmap()
+		} else if idx == 7 {
 			_ = self.RunRepairCurrent()
-		} else if idx == 8 {
+		} else if idx == 9 {
 			self.ToggleDarkMode()
 		}
 	}
 
-	fun HandleLeftClick(var self, x: F64, y: F64) {
-		let w = self.windowWidth as F64
-		let h = self.windowHeight as F64
-
-		// 1. ContextMenu overlay
-		if self.ctxMenuOpen {
-			let menuRect = ComputeContextMenuRect(self.ctxX, self.ctxY, w, h)
-			let hitIdx = HitTestContextMenuIndex(menuRect, x, y)
-			self.ctxMenuOpen = false
-			self.dirty = true
-			if hitIdx >= 0 {
-				self.DispatchContextMenuItem(hitIdx)
+	fun HandleKeyDown(var self, key: window.KeyCode) -> Bool {
+		match key {
+			.LeftSuper => {
+				self.modSuper = true
+				return false
 			}
-			return
+			.RightSuper => {
+				self.modSuper = true
+				return false
+			}
+			.LeftCtrl => {
+				self.modCtrl = true
+				return false
+			}
+			.RightCtrl => {
+				self.modCtrl = true
+				return false
+			}
+			.LeftShift => {
+				self.modShift = true
+				return false
+			}
+			.RightShift => {
+				self.modShift = true
+				return false
+			}
+			_ => {}
 		}
 
-		// 2. RS Health Modal overlay ("立即自愈修复", "关闭", or outside click)
-		if self.healthOpen {
-			let card = ComputeHealthModalRect(w, h)
-			let repairRect = HealthModalRepairBtnRect(card)
-			let closeRect = HealthModalCloseBtnRect(card)
-			if RectContains(repairRect, x, y) {
-				_ = self.RunRepairCurrent()
-				return
-			}
-			if RectContains(closeRect, x, y) || !RectContains(card, x, y) {
-				self.healthOpen = false
-				self.dirty = true
-			}
-			return
-		}
-
-		// 3. Unified 54px Header Toolbar (5 action buttons + 3-segment theme switcher)
-		if y >= 0.0 && y < HEADER_H {
-			let segs = ThemeSegmentRects(w)
-			if RectContains(segs[0], x, y) {
-				self.SetTheme(.MacOsLight)
-				return
-			}
-			if RectContains(segs[1], x, y) {
-				self.SetTheme(.MacOsDark)
-				return
-			}
-			if RectContains(segs[2], x, y) {
-				self.SetTheme(.AcornForest)
-				return
-			}
-			let btns = ToolbarButtonRects()
-			let hasArchive = self.archivePath.Len() > 0
-			if RectContains(btns[0], x, y) {
-				_ = self.OpenArchiveDialog()
-				return
-			}
-			if RectContains(btns[1], x, y) {
-				_ = self.NewPackDialog()
-				return
-			}
-			if hasArchive && RectContains(btns[2], x, y) {
-				_ = self.SmartExtractDialog()
-				return
-			}
-			if hasArchive && RectContains(btns[3], x, y) {
-				_ = self.TogglePreviewSelected()
-				return
-			}
-			if hasArchive && RectContains(btns[4], x, y) {
-				_ = self.RunVerifyAndHeatmap()
-				return
-			}
-			return
-		}
-
-		// 4. Quick Preview Drawer close button (×)
-		if self.previewOpen {
-			let drawerRect = gui.Rect.New(w - PREVIEW_W, HEADER_H, PREVIEW_W, h - HEADER_H - STATUSBAR_H)
-			if RectContains(PreviewCloseBtnRect(drawerRect), x, y) {
-				self.previewOpen = false
-				self.dirty = true
-				return
-			}
-			if RectContains(drawerRect, x, y) {
-				return
+		// Global Cmd/Ctrl shortcuts (work even when text fields are focused!)
+		if self.modSuper || self.modCtrl {
+			match key {
+				.L => {
+					self.FocusAddressBar()
+					return true
+				}
+				.V => {
+					self.pendingClipPaste = true
+					return true
+				}
+				.C => return self.RequestCopyContext()
+				.A => {
+					if self.addressFocused {
+						self.addressSelectAll = true
+						self.dirty = true
+						return true
+					}
+					return false
+				}
+				.O => return self.OpenArchiveDialog()
+				.N => return self.NewPackDialog()
+				.E => {
+					if self.modShift {
+						return self.SmartExtractInPlace()
+					}
+					return self.SmartOrSelectedExtractDialog()
+				}
+				.T => {
+					_ = self.RunVerifyAndHeatmap()
+					return true
+				}
+				.Comma => {
+					if self.settingsOpen {
+						self.settingsOpen = false
+						self.dirty = true
+					} else {
+						self.OpenSettingsSheet()
+					}
+					return true
+				}
+				.F => {
+					if self.archivePath.Len() > 0 {
+						self.addressFocused = false
+						self.searchFocused = true
+						self.dirty = true
+						return true
+					}
+					return false
+				}
+				_ => return false
 			}
 		}
 
-		// 5. Finder-grade Sidebar (View items, Quick Start when empty, Folders when open)
-		if x >= 0.0 && x < SIDEBAR_W && y >= HEADER_H && y < h - STATUSBAR_H {
-			if RectContains(SidebarViewItemRect(0), x, y) {
-				self.healthOpen = false
-				if self.archivePath.Len() > 0 {
-					self.SetFolderPrefix("")
-				} else {
+		// Address Bar inline editing keys
+		if self.addressFocused {
+			match key {
+				.Escape => {
+					self.addressFocused = false
+					self.addressSelectAll = false
+					self.addressText = self.archivePath
 					self.dirty = true
+					return true
 				}
-				return
+				.Enter => return self.SubmitAddressBar()
+				.Backspace => return self.BackspaceAddressText()
+				_ => return false
 			}
-			if RectContains(SidebarViewItemRect(1), x, y) {
-				_ = self.RunVerifyAndHeatmap()
-				return
-			}
-			if self.archivePath.Len() == 0 {
-				if RectContains(SidebarQuickStartItemRect(0), x, y) {
-					_ = self.OpenSampleArchive()
-					return
-				}
-				if RectContains(SidebarQuickStartItemRect(1), x, y) {
-					_ = self.NewPackDialog()
-					return
-				}
-				return
-			}
-			if RectContains(SidebarFolderItemRect(0), x, y) {
-				self.healthOpen = false
-				self.SetFolderPrefix("")
-				return
-			}
-			var fi: I64 = 0
-			for fi < self.folderPrefixes.Len() && fi < 7 {
-				if RectContains(SidebarFolderItemRect(fi + 1), x, y) {
-					self.healthOpen = false
-					self.SetFolderPrefix(self.folderPrefixes[fi])
-					return
-				}
-				fi += 1
-			}
-			return
 		}
 
-		// 6. Main Canvas: Empty State Hero Card buttons & drop strip
-		let mainRect = MainContentRect(w, h, self.previewOpen)
-		if self.archivePath.Len() == 0 {
-			let card = HeroCardRect(mainRect)
-			if RectContains(HeroPrimaryBtnRect(card), x, y) {
-				_ = self.OpenArchiveDialog()
-				return
+		// Live Search Bar inline editing keys
+		if self.searchFocused {
+			match key {
+				.Escape => {
+					if self.searchQuery.Len() > 0 {
+						self.SetSearchQuery("")
+					}
+					self.searchFocused = false
+					self.dirty = true
+					return true
+				}
+				.Enter => {
+					self.searchFocused = false
+					self.dirty = true
+					return true
+				}
+				.Backspace => return self.BackspaceSearchQuery()
+				.Down => return self.SelectNextRow()
+				.Up => return self.SelectPrevRow()
+				_ => return false
 			}
-			if RectContains(HeroSecondaryBtnRect(card), x, y) {
-				_ = self.NewPackDialog()
-				return
-			}
-			if RectContains(HeroDropStripRect(card), x, y) {
-				_ = self.OpenArchiveDialog()
-				return
-			}
-			return
 		}
 
-		// 7. Breadcrumb bar root segment click (returns to archive root)
-		let crumbRect = gui.Rect.New(mainRect.x, mainRect.y, mainRect.width, BREADCRUMB_H)
-		if RectContains(crumbRect, x, y) {
-			if self.currentPrefix.Len() > 0 {
-				let rootLen = if self.archiveTitle.Len() > 0 {
-					self.archiveTitle.Len()
+		match key {
+			.Escape => {
+				if self.searchQuery.Len() > 0 {
+					self.SetSearchQuery("")
+					true
 				} else {
-					10
-				}
-				let rootEnd = crumbRect.x + 40.0 + rootLen as F64 * 8.5
-				if x <= rootEnd {
-					self.SetFolderPrefix("")
+					self.ClearOverlays()
+					true
 				}
 			}
-			return
-		}
-
-		// 8. Explorer Table row selection
-		let bodyTop = mainRect.y + BREADCRUMB_H + TABLE_HEADER_H
-		let bodyH = mainRect.height - BREADCRUMB_H - TABLE_HEADER_H
-		if x >= mainRect.x && x < mainRect.Right() && y >= bodyTop && y < bodyTop + bodyH &&
-				self.visibleEntries.Len() > 0 {
-			let relY = y - bodyTop + self.listState.scrollOffsetY
-			let row = (relY / TABLE_ROW_H) as I64
-			if row >= 0 && row < self.visibleEntries.Len() {
-				self.selectedRow = row
-				self.listState.SelectAndScrollTo(row)
-				if self.previewOpen {
-					_ = self.LoadPreviewForRow(row)
+			.Down => self.SelectNextRow()
+			.Up => self.SelectPrevRow()
+			.Home => {
+				if self.listState.HandleKey(.Home) {
+					self.selectedRow = self.listState.selectedIndex
+					self.dirty = true
+					true
+				} else {
+					false
 				}
-				self.dirty = true
 			}
+			.End => {
+				if self.listState.HandleKey(.End) {
+					self.selectedRow = self.listState.selectedIndex
+					self.dirty = true
+					true
+				} else {
+					false
+				}
+			}
+			.Enter => self.ActivateRow(self.selectedRow)
+			.Slash => {
+				if self.archivePath.Len() > 0 {
+					self.searchFocused = true
+					self.dirty = true
+					true
+				} else {
+					false
+				}
+			}
+			.F => {
+				if self.archivePath.Len() > 0 {
+					self.searchFocused = true
+					self.dirty = true
+					true
+				} else {
+					false
+				}
+			}
+			.Space => {
+				_ = self.TogglePreviewSelected()
+				true
+			}
+			.T => {
+				_ = self.RunVerifyAndHeatmap()
+				true
+			}
+			.R => {
+				_ = self.RunRepairCurrent()
+				true
+			}
+			.D => {
+				self.ToggleDarkMode()
+				true
+			}
+			.M => {
+				self.CycleTheme()
+				true
+			}
+			.O => self.OpenArchiveDialog()
+			.N => self.NewPackDialog()
+			.E => {
+				if self.modShift {
+					self.SmartExtractInPlace()
+				} else {
+					self.SmartOrSelectedExtractDialog()
+				}
+			}
+			.U => self.UnlockArchiveDialog()
+			.X => {
+				self.ToggleMultiSelectCurrent()
+				true
+			}
+			_ => false
 		}
 	}
 
@@ -290,36 +343,37 @@ def AcornDesktopState {
 					false
 				}
 			}
-			.FileDrop{ paths } => {
-				self.dragActive = false
-				if paths.Len() > 0 {
-					_ = self.OpenArchivePath(paths[0])
-					true
-				} else {
-					false
-				}
-			}
+			.FileDrop{ paths } => self.HandleDroppedPaths(paths)
 			.MouseMove{ x; y } => {
 				self.mouseX = x
 				self.mouseY = y
+				let newHover = self.ComputeHoverZone(x, y)
+				var changed = false
 				if self.ctxMenuOpen {
-					let menuRect = ComputeContextMenuRect(
-						self.ctxX,
-						self.ctxY,
-						self.windowWidth as F64,
-						self.windowHeight as F64,
-					)
-					let hov = HitTestContextMenuIndex(menuRect, x, y)
-					if hov >= 0 && hov != self.ctxHovered {
-						self.ctxHovered = hov
-						self.dirty = true
-						return true
+					if let .CtxItem(idx) = newHover {
+						if idx != self.ctxHovered {
+							self.ctxHovered = idx
+							changed = true
+						}
 					}
 				}
-				false
+				if newHover != self.hover {
+					self.hover = newHover
+					changed = true
+				}
+				if changed {
+					self.dirty = true
+				}
+				changed
 			}
 			.MouseWheel{ deltaX; deltaY } => {
 				_ = deltaX
+				let w = self.windowWidth as F64
+				let h = self.windowHeight as F64
+				if self.previewOpen && self.mouseX >= w - PREVIEW_W &&
+						self.mouseY >= HEADER_H && self.mouseY < h - STATUSBAR_H {
+					return self.ScrollPreviewBy(-deltaY * 36.0)
+				}
 				self.listState.ScrollBy(-deltaY * TABLE_ROW_H)
 				self.dirty = true
 				true
@@ -339,6 +393,7 @@ def AcornDesktopState {
 					}
 					.Left => {
 						self.HandleLeftClick(x, y)
+						self.hover = self.ComputeHoverZone(x, y)
 						true
 					}
 					_ => false
@@ -351,63 +406,53 @@ def AcornDesktopState {
 				self.mouseDown = false
 				false
 			}
+			.KeyUp{ key } => {
+				match key {
+					.LeftSuper => self.modSuper = false
+					.RightSuper => self.modSuper = false
+					.LeftCtrl => self.modCtrl = false
+					.RightCtrl => self.modCtrl = false
+					.LeftShift => self.modShift = false
+					.RightShift => self.modShift = false
+					_ => {}
+				}
+				false
+			}
+			.TextInput{ codepoint } => {
+				if self.modSuper || self.modCtrl {
+					return false
+				}
+				if self.addressFocused {
+					return self.AppendAddressCodepoint(codepoint)
+				}
+				if self.searchFocused && self.archivePath.Len() > 0 {
+					return self.AppendSearchCodepoint(codepoint)
+				}
+				false
+			}
+			.ImeCommit{ text } => {
+				if text.Len() == 0 {
+					return false
+				}
+				if self.addressFocused {
+					if self.addressSelectAll {
+						self.addressText = text
+						self.addressSelectAll = false
+					} else {
+						self.addressText = self.addressText + text
+					}
+					self.dirty = true
+					return true
+				}
+				if self.searchFocused && self.archivePath.Len() > 0 {
+					self.SetSearchQuery(self.searchQuery + text)
+					return true
+				}
+				false
+			}
 			.KeyDown{ key; repeat } => {
 				_ = repeat
-				match key {
-					.Escape => {
-						self.ClearOverlays()
-						true
-					}
-					.Down => self.SelectNextRow()
-					.Up => self.SelectPrevRow()
-					.Home => {
-						if self.listState.HandleKey(.Home) {
-							self.selectedRow = self.listState.selectedIndex
-							self.dirty = true
-							true
-						} else {
-							false
-						}
-					}
-					.End => {
-						if self.listState.HandleKey(.End) {
-							self.selectedRow = self.listState.selectedIndex
-							self.dirty = true
-							true
-						} else {
-							false
-						}
-					}
-					.Space => {
-						_ = self.TogglePreviewSelected()
-						true
-					}
-					.T => {
-						_ = self.RunVerifyAndHeatmap()
-						true
-					}
-					.R => {
-						_ = self.RunRepairCurrent()
-						true
-					}
-					.D => {
-						self.ToggleDarkMode()
-						true
-					}
-					.M => {
-						self.CycleTheme()
-						true
-					}
-					.O => self.OpenArchiveDialog()
-					.N => self.NewPackDialog()
-					.E => self.SmartExtractDialog()
-					.U => self.UnlockArchiveDialog()
-					.X => {
-						self.ToggleMultiSelectCurrent()
-						true
-					}
-					_ => false
-				}
+				self.HandleKeyDown(key)
 			}
 			_ => false
 		}

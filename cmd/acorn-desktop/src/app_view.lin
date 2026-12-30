@@ -1,4 +1,4 @@
-//! Apple macOS Sonoma / Things 3 / Linear unified desktop view & HiDPI software renderer.
+//! Apple macOS Sequoia / Evergreen Jade unified desktop view & HiDPI software renderer.
 
 import gui
 import gui_kit
@@ -22,58 +22,60 @@ fun PaintUnifiedHeader(
 	winW: F64,
 ) {
 	let hdrRect = gui.Rect.New(0.0, 0.0, winW, HEADER_H)
-	scene.PaintQuad(hdrRect, pal.headerBg, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Bottom(1.0))
+	PaintVerticalGradQuad(
+		var scene,
+		hdrRect,
+		pal.headerGradTop,
+		pal.headerGradBottom,
+		gui.Corners.Zero(),
+		pal.headerHairline,
+		gui.Edges.Bottom(0.5),
+	)
 
-	// 1. Left: 28x28 antialiased Forest Acorn emblem + "Acorn" + muted "0.2.1" version pill
+	// 1. Left: 28x28 antialiased Forest Acorn emblem + "Acorn" + full-pill "0.2.1" badge
 	let embRect = gui.Rect.New(16.0, 13.0, 28.0, 28.0)
 	PaintIconSprite(var scene, icons.emblemSm, embRect, gui.Color.White())
 
 	let brandStyle = gui.TextRunStyle{ fontPx: 15.0; lineHeightFactor: 1.2; color: pal.textPrimary }
 	let bm = ts.MeasureTextPx("Acorn", brandStyle)
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(52.0, (HEADER_H - bm.y) * 0.5), "Acorn", brandStyle)
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(52.0, (HEADER_H - bm.y) * 0.5 - 0.5), "Acorn", brandStyle)
 
 	let verRect = gui.Rect.New(104.0, 17.0, 44.0, 20.0)
-	scene.PaintQuad(verRect, pal.pillBg, gui.Corners.All(10.0), pal.pillBorder, gui.Edges.All(1.0))
+	scene.PaintQuad(verRect, pal.pillBg, gui.Corners.All(10.0), pal.pillBorder, gui.Edges.All(0.5))
 	PaintSingleLineCentered(var scene, ts, verRect, DESKTOP_VERSION, 11.0, pal.pillText)
 
-	// Subtle vertical divider between brand and toolbar actions
+	// Ultra-fine 0.5pt vertical divider between brand and toolbar actions
 	scene.InsertQuad(gui.SceneQuad{
-		bounds: gui.Rect.New(166.0, 15.0, 1.0, 24.0)
+		bounds: gui.Rect.New(166.0, 15.0, 0.5, 24.0)
 		background: pal.headerHairline
 	})
 
-	// 2. Center-Left: 5 clean macOS rounded-7px icon+label buttons
+	// 2. Center-Left: 5 tactile rounded-9px gradient icon+label buttons
 	let hasArchive = state.archivePath.Len() > 0
 	let btnRects = ToolbarButtonRects()
+	let extractLabel = if state.multiSelectedCount > 0 {
+		"解压选中 (${state.multiSelectedCount})"
+	} else {
+		"智能解压"
+	}
 	let labels: List[String] = [
-		"打开", "新建压缩", "智能解压", "快速预览", "校验自愈",
+		"打开", "新建压缩", extractLabel, "快速预览", "校验自愈",
 	]
 	let btnIcons: List[IconSprite] = [
 		icons.iconOpen, icons.iconPlus, icons.iconExtract, icons.iconEye, icons.iconShield,
 	]
 	let disabledFlags: List[Bool] = [false, false, !hasArchive, !hasArchive, !hasArchive]
-	let activeFlags: List[Bool] = [false, false, false, state.previewOpen, state.healthOpen]
+	let activeFlags: List[Bool] = [
+		false, false, state.multiSelectedCount > 0, state.previewOpen, state.healthOpen,
+	]
 
 	var i: I64 = 0
 	for i < btnRects.Len() {
 		let r = btnRects[i]
 		let dis = disabledFlags[i]
 		let act = activeFlags[i]
-		let hov = !dis && RectContains(r, state.mouseX, state.mouseY)
-		let radii = gui.Corners.All(7.0)
-		let bg = if dis {
-			pal.btnDisabledBg
-		} else if act {
-			if i == 4 {
-				pal.successBg
-			} else {
-				pal.accentPillBg
-			}
-		} else if hov {
-			pal.btnHoverBg
-		} else {
-			pal.btnBg
-		}
+		let hov = !dis && state.hover == .ToolbarBtn(i)
+		let radii = gui.Corners.All(9.0)
 		let bdr = if dis {
 			pal.headerHairline
 		} else if act {
@@ -96,17 +98,42 @@ fun PaintUnifiedHeader(
 		} else {
 			pal.textPrimary
 		}
-		if !dis && !act {
-			scene.PaintShadow(r, radii, pal.shadowBtn)
+		if dis {
+			scene.PaintQuad(r, pal.btnDisabledBg, radii, bdr, gui.Edges.All(0.5))
+		} else if act {
+			let actBg = if i == 4 {
+				pal.successBg
+			} else {
+				pal.accentPillBg
+			}
+			scene.PaintQuad(r, actBg, radii, bdr, gui.Edges.All(0.5))
+		} else {
+			PaintContactEdge(var scene, r, radii, pal.shadowBtn.color)
+			PaintVerticalGradQuad(
+				var scene,
+				r,
+				if hov {
+					pal.btnHoverGradTop
+				} else {
+					pal.btnGradTop
+				},
+				if hov {
+					pal.btnHoverGradBottom
+				} else {
+					pal.btnGradBottom
+				},
+				radii,
+				bdr,
+				gui.Edges.All(0.5),
+			)
 		}
-		scene.PaintQuad(r, bg, radii, bdr, gui.Edges.All(1.0))
-		PaintIconLabelCentered(var scene, ts, r, btnIcons[i], 14.0, fg, labels[i], 12.5, fg, 6.0)
+		PaintIconLabelCentered(var scene, ts, r, btnIcons[i], 14.0, fg, labels[i], 13.0, fg, 5.5)
 		i += 1
 	}
 
-	// 3. Right: ONE sleek macOS Segmented Control (浅色 | 深色 | 森林)
+	// 3. Right: sleek macOS Segmented Control (浅色 | 深色 | 森林), track=9px, thumb=7px
 	let track = ThemeSegmentTrackRect(winW)
-	scene.PaintQuad(track, pal.segTrackBg, gui.Corners.All(8.0), pal.headerHairline, gui.Edges.All(1.0))
+	scene.PaintQuad(track, pal.segTrackBg, gui.Corners.All(9.0), pal.headerHairline, gui.Edges.All(0.5))
 	let segRects = ThemeSegmentRects(winW)
 	let segLabels: List[String] = ["浅色", "深色", "森林"]
 	let activeIdx = match state.themeChoice {
@@ -118,9 +145,12 @@ fun PaintUnifiedHeader(
 	for sIdx < segRects.Len() {
 		let sr = segRects[sIdx]
 		let isAct = sIdx == activeIdx
+		let isHov = !isAct && state.hover == .ThemeSeg(sIdx)
 		if isAct {
-			scene.PaintShadow(sr, gui.Corners.All(6.0), pal.shadowBtn)
-			scene.PaintQuad(sr, pal.segActiveBg, gui.Corners.All(6.0), pal.segActiveBorder, gui.Edges.All(1.0))
+			PaintContactEdge(var scene, sr, gui.Corners.All(7.0), pal.shadowBtn.color)
+			scene.PaintQuad(sr, pal.segActiveBg, gui.Corners.All(7.0), pal.segActiveBorder, gui.Edges.All(0.5))
+		} else if isHov {
+			scene.PaintQuad(sr, pal.segHoverBg, gui.Corners.All(7.0), gui.Color.Transparent(), gui.Edges.Zero())
 		}
 		let sFg = if isAct {
 			pal.textPrimary
@@ -130,6 +160,39 @@ fun PaintUnifiedHeader(
 		PaintSingleLineCentered(var scene, ts, sr, segLabels[sIdx], 12.0, sFg)
 		sIdx += 1
 	}
+
+	// 4. Far-Right: Settings Gear button (⌘,) for System Integration Center
+	let gearR = SettingsBtnRect(winW)
+	let gearHov = state.hover == .SettingsBtn
+	let gearAct = state.settingsOpen
+	let gearRadii = gui.Corners.All(9.0)
+	if gearAct {
+		scene.PaintQuad(gearR, pal.accentPillBg, gearRadii, pal.accentPillBorder, gui.Edges.All(0.5))
+	} else {
+		PaintContactEdge(var scene, gearR, gearRadii, pal.shadowBtn.color)
+		PaintVerticalGradQuad(
+			var scene,
+			gearR,
+			if gearHov {
+				pal.btnHoverGradTop
+			} else {
+				pal.btnGradTop
+			},
+			if gearHov {
+				pal.btnHoverGradBottom
+			} else {
+				pal.btnGradBottom
+			},
+			gearRadii,
+			pal.btnBorder,
+			gui.Edges.All(0.5),
+		)
+	}
+	PaintIconSprite(var scene, icons.iconGear, gui.Rect.New(gearR.x + 7.5, gearR.y + 7.5, 15.0, 15.0), if gearAct {
+		pal.accentPillText
+	} else {
+		pal.textPrimary
+	})
 }
 
 fun PaintStatusBar(
@@ -141,9 +204,8 @@ fun PaintStatusBar(
 	winH: F64,
 ) {
 	let barRect = gui.Rect.New(0.0, winH - STATUSBAR_H, winW, STATUSBAR_H)
-	scene.PaintQuad(barRect, pal.statusBg, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Top(1.0))
+	scene.PaintQuad(barRect, pal.statusBg, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Top(0.5))
 
-	// Small emerald status dot + calm human status text
 	scene.PaintQuad(
 		gui.Rect.New(16.0, barRect.y + 10.5, 7.0, 7.0),
 		pal.greenDot,
@@ -151,17 +213,17 @@ fun PaintStatusBar(
 		gui.Color.Transparent(),
 		gui.Edges.Zero(),
 	)
-	let stStyle = gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textSecondary }
+	let stStyle = gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textSecondary }
 	let sm = ts.MeasureTextPx("就绪", stStyle)
-	let ty = barRect.y + (STATUSBAR_H - sm.y) * 0.5
+	let ty = barRect.y + (STATUSBAR_H - sm.y) * 0.5 - 1.0
 	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(30.0, ty), state.statusText, stStyle)
 
 	let rightTxt = match state.session {
 		.Some(s) => "共 ${state.visibleEntries.Len()} 项 · ${FormatByteSize(s.info.totalUncompressed)} → ${FormatByteSize(s.info.archiveSize)}"
-		.None => "共 ${state.visibleEntries.Len()} 项"
+		.None => "预设：${state.packPreset.Label()} · 共 ${state.visibleEntries.Len()} 项"
 	}
 	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(16.0, ty), rightTxt, gui.TextRunStyle{
-		fontPx: 11.5
+		fontPx: 11.0
 		lineHeightFactor: 1.2
 		color: pal.textTertiary
 		align: .Right
@@ -210,15 +272,9 @@ def AcornDesktopView {
 		if state.archivePath.Len() == 0 {
 			PaintEmptyHeroCard(state, pal, self.icons, var scene, ts, mainRect)
 		} else {
-			let crumbRect = gui.Rect.New(mainRect.x, mainRect.y, mainRect.width, BREADCRUMB_H)
-			PaintBreadcrumbBar(state, pal, self.icons, var scene, ts, crumbRect)
-			let tableRect = gui.Rect.New(
-				mainRect.x,
-				mainRect.y + BREADCRUMB_H,
-				mainRect.width,
-				mainRect.height - BREADCRUMB_H,
-			)
-			PaintExplorerTable(state, pal, self.icons, var scene, ts, tableRect)
+			PaintAddressBar(state, pal, self.icons, var scene, ts, mainRect)
+			PaintBreadcrumbBar(state, pal, self.icons, var scene, ts, BreadcrumbBarRect(mainRect))
+			PaintExplorerTable(state, pal, self.icons, var scene, ts, ExplorerTableRect(mainRect))
 		}
 
 		if state.previewOpen {

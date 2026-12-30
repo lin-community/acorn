@@ -1,0 +1,416 @@
+//! macOS System Integration & Preferences Sheet (`⌘,`):
+//! Right-Click Menu live status/style/lang/install/uninstall, Dock pinning, and Drop behavior.
+
+import gui
+import gui_kit
+
+const SETTINGS_MODAL_W: F64 = 560.0
+const SETTINGS_MODAL_H: F64 = 424.0
+
+/// Centered Settings & System Integration sheet rectangle (`560x424`).
+pub fun ComputeSettingsModalRect(winW: F64, winH: F64) -> gui.Rect {
+	let maxW = if winW - 32.0 > 240.0 {
+		winW - 32.0
+	} else {
+		240.0
+	}
+	let maxH = if winH - 32.0 > 220.0 {
+		winH - 32.0
+	} else {
+		220.0
+	}
+	let w = if SETTINGS_MODAL_W < maxW {
+		SETTINGS_MODAL_W
+	} else {
+		maxW
+	}
+	let h = if SETTINGS_MODAL_H < maxH {
+		SETTINGS_MODAL_H
+	} else {
+		maxH
+	}
+	gui.Rect.New((winW - w) * 0.5, (winH - h) * 0.5, w, h)
+}
+
+/// Menu Style segmented rects (`0=精简智能`, `1=完整展开`, `2=折叠子菜单`).
+pub fun SettingsStyleSegRects(card: gui.Rect) -> List[gui.Rect] {
+	let x0 = card.x + 24.0
+	let y = card.y + 100.0
+	let totalW = 282.0
+	let segW = (totalW - 6.0) / 3.0
+	[
+		gui.Rect.New(x0 + 3.0, y + 3.0, segW, 22.0),
+		gui.Rect.New(x0 + 3.0 + segW, y + 3.0, segW, 22.0),
+		gui.Rect.New(x0 + 3.0 + segW * 2.0, y + 3.0, segW, 22.0),
+	]
+}
+
+/// Menu Language segmented rects (`0=中文`, `1=English`).
+pub fun SettingsLangSegRects(card: gui.Rect) -> List[gui.Rect] {
+	let x0 = card.Right() - 24.0 - 150.0
+	let y = card.y + 100.0
+	let segW = (150.0 - 6.0) * 0.5
+	[
+		gui.Rect.New(x0 + 3.0, y + 3.0, segW, 22.0),
+		gui.Rect.New(x0 + 3.0 + segW, y + 3.0, segW, 22.0),
+	]
+}
+
+/// Primary button: `一键安装 / 更新右键菜单`.
+pub fun SettingsInstallBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.x + 24.0, card.y + 138.0, 176.0, 30.0)
+}
+
+/// Secondary danger/clean button: `彻底卸载清理`.
+pub fun SettingsUninstallBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.x + 210.0, card.y + 138.0, 118.0, 30.0)
+}
+
+/// Dock pin / unpin button.
+pub fun SettingsDockBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 24.0 - 154.0, card.y + 212.0, 154.0, 30.0)
+}
+
+/// Archive drop mode segmented rects (`0=打开预览`, `1=直接智能解压`).
+pub fun SettingsDropArchSegRects(card: gui.Rect) -> List[gui.Rect] {
+	let x0 = card.x + 150.0
+	let y = card.y + 286.0
+	let segW = (224.0 - 6.0) * 0.5
+	[
+		gui.Rect.New(x0 + 3.0, y + 3.0, segW, 22.0),
+		gui.Rect.New(x0 + 3.0 + segW, y + 3.0, segW, 22.0),
+	]
+}
+
+/// File/Folder drop pack preset segmented rects (`0=.acorn 自愈`, `1=.zip 通用`, `2=.tar.zst 极速`).
+pub fun SettingsDropPackSegRects(card: gui.Rect) -> List[gui.Rect] {
+	let x0 = card.x + 150.0
+	let y = card.y + 324.0
+	let segW = (348.0 - 6.0) / 3.0
+	[
+		gui.Rect.New(x0 + 3.0, y + 3.0, segW, 22.0),
+		gui.Rect.New(x0 + 3.0 + segW, y + 3.0, segW, 22.0),
+		gui.Rect.New(x0 + 3.0 + segW * 2.0, y + 3.0, segW, 22.0),
+	]
+}
+
+/// Footer `完成` button rectangle.
+pub fun SettingsCloseBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 24.0 - 76.0, card.Bottom() - 44.0, 76.0, 30.0)
+}
+
+fun PaintMiniSegmentedRow(
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	pal: AppPalette,
+	trackRect: gui.Rect,
+	segRects: List[gui.Rect],
+	labels: List[String],
+	activeIdx: I64,
+	hoveredIdx: I64,
+) {
+	scene.PaintQuad(trackRect, pal.segTrackBg, gui.Corners.All(9.0), pal.headerHairline, gui.Edges.All(0.5))
+	var i: I64 = 0
+	for i < segRects.Len() && i < labels.Len() {
+		let sr = segRects[i]
+		let isAct = i == activeIdx
+		let isHov = !isAct && i == hoveredIdx
+		if isAct {
+			scene.PaintShadow(sr, gui.Corners.All(7.0), pal.shadowBtn)
+			scene.PaintQuad(sr, pal.segActiveBg, gui.Corners.All(7.0), pal.segActiveBorder, gui.Edges.All(0.5))
+		} else if isHov {
+			scene.PaintQuad(sr, pal.segHoverBg, gui.Corners.All(7.0), gui.Color.Transparent(), gui.Edges.Zero())
+		}
+		PaintSingleLineCentered(var scene, ts, sr, labels[i], 12.0, if isAct {
+			pal.textPrimary
+		} else {
+			pal.textSecondary
+		})
+		i += 1
+	}
+}
+
+/// Paints the macOS Sequoia Settings & System Integration Sheet (`⌘,`).
+pub fun PaintSettingsSheet(
+	state: AcornDesktopState,
+	pal: AppPalette,
+	icons: IconAtlasCache,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	vp: gui.Rect,
+) {
+	if !state.settingsOpen {
+		return
+	}
+	let card = ComputeSettingsModalRect(vp.width, vp.height)
+	let radii = gui.Corners.All(20.0)
+	scene.PushLayer(gui_kit.Z_LAYER_MODAL)
+	scene.InsertQuad(gui.SceneQuad{ bounds: vp; background: pal.scrim })
+	scene.PaintShadow(card, radii, pal.shadowModal)
+	scene.PaintQuad(card, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(0.5))
+	PaintTopSpecularSheen(var scene, card, 20.0, pal.cardTopHighlight)
+
+	// Header
+	let hdrRect = gui.Rect.New(card.x, card.y, card.width, 52.0)
+	PaintVerticalGradQuad(
+		var scene,
+		hdrRect,
+		pal.headerGradTop,
+		pal.headerGradBottom,
+		gui.Corners.Top(20.0),
+		pal.headerHairline,
+		gui.Edges.Bottom(0.5),
+	)
+	PaintIconSprite(var scene, icons.iconGear, gui.Rect.New(card.x + 20.0, card.y + 17.0, 18.0, 18.0), pal.accent)
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 44.0, card.y + 15.0),
+		"系统集成与偏好设置",
+		gui.TextRunStyle{ fontPx: 15.0; lineHeightFactor: 1.2; color: pal.textPrimary },
+	)
+
+	// Section 1: Right-click context menu integration
+	let secTitleStyle = gui.TextRunStyle{ fontPx: 13.0; lineHeightFactor: 1.2; color: pal.textPrimary }
+	let subStyle = gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textSecondary }
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 24.0, card.y + 68.0),
+		"1. 系统右键菜单（Finder / 资源管理器）",
+		secTitleStyle,
+	)
+
+	let stTxt = if state.integration.menuInstalled {
+		"已安装 (${state.integration.menuPresentCount}/${state.integration.menuTotalCount})"
+	} else {
+		"未安装 (${state.integration.menuPresentCount}/${state.integration.menuTotalCount})"
+	}
+	let stBadge = gui.Rect.New(card.Right() - 24.0 - 114.0, card.y + 66.0, 114.0, 22.0)
+	scene.PaintQuad(
+		stBadge,
+		if state.integration.menuInstalled {
+			pal.successBg
+		} else {
+			pal.pillBg
+		},
+		gui.Corners.All(11.0),
+		if state.integration.menuInstalled {
+			pal.emeraldChipBorder
+		} else {
+			pal.pillBorder
+		},
+		gui.Edges.All(0.5),
+	)
+	PaintSingleLineCentered(var scene, ts, stBadge, stTxt, 11.0, if state.integration.menuInstalled {
+		pal.successText
+	} else {
+		pal.pillText
+	})
+
+	let styleIdx = match state.menuStyle {
+		.Smart => 0
+		.Flat => 1
+		.Cascaded => 2
+	}
+	let styleHov = match state.hover {
+		.SettingsStyle(k) => k
+		_ => -1
+	}
+	PaintMiniSegmentedRow(
+		var scene,
+		ts,
+		pal,
+		gui.Rect.New(card.x + 24.0, card.y + 100.0, 282.0, 28.0),
+		SettingsStyleSegRects(card),
+		["精简智能", "完整展开", "折叠子菜单"],
+		styleIdx,
+		styleHov,
+	)
+
+	let langIdx = if state.menuLang == .En { 1 } else { 0 }
+	let langHov = match state.hover {
+		.SettingsLang(k) => k
+		_ => -1
+	}
+	PaintMiniSegmentedRow(
+		var scene,
+		ts,
+		pal,
+		gui.Rect.New(card.Right() - 24.0 - 150.0, card.y + 100.0, 150.0, 28.0),
+		SettingsLangSegRects(card),
+		["中文", "English"],
+		langIdx,
+		langHov,
+	)
+
+	let instR = SettingsInstallBtnRect(card)
+	let instHov = state.hover == .SettingsInstall
+	scene.PaintShadow(instR, gui.Corners.All(9.0), pal.shadowAccent)
+	PaintVerticalGradQuad(
+		var scene,
+		instR,
+		if instHov {
+			pal.accentHoverGradTop
+		} else {
+			pal.accentGradTop
+		},
+		if instHov {
+			pal.accentHoverGradBottom
+		} else {
+			pal.accentGradBottom
+		},
+		gui.Corners.All(9.0),
+		gui.Color.Transparent(),
+		gui.Edges.Zero(),
+	)
+	PaintTopSpecularSheen(var scene, instR, 8.0, pal.ctaTopHighlight)
+	PaintSingleLineCentered(var scene, ts, instR, "一键安装 / 更新右键菜单", 12.0, pal.accentText)
+
+	let unR = SettingsUninstallBtnRect(card)
+	let unHov = state.hover == .SettingsUninstall
+	PaintVerticalGradQuad(
+		var scene,
+		unR,
+		if unHov {
+			pal.btnHoverGradTop
+		} else {
+			pal.btnGradTop
+		},
+		if unHov {
+			pal.btnHoverGradBottom
+		} else {
+			pal.btnGradBottom
+		},
+		gui.Corners.All(9.0),
+		pal.btnBorder,
+		gui.Edges.All(0.5),
+	)
+	PaintSingleLineCentered(var scene, ts, unR, "彻底卸载清理", 12.0, pal.textPrimary)
+
+	// Divider 1
+	scene.InsertQuad(gui.SceneQuad{
+		bounds: gui.Rect.New(card.x + 24.0, card.y + 184.0, card.width - 48.0, 0.5)
+		background: pal.headerHairline
+	})
+
+	// Section 2: macOS Dock pinning
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 24.0, card.y + 198.0),
+		"2. macOS 程序坞 (Dock) 快捷固定",
+		secTitleStyle,
+	)
+	let dockHint = if state.integration.dockPinned {
+		"状态：已固定到 Dock · 可直接拖入压缩包或文件夹"
+	} else {
+		"状态：未固定 · 固定后可拖放文件到橡果图标一键打包/解压"
+	}
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(card.x + 24.0, card.y + 220.0), dockHint, subStyle)
+
+	let dockR = SettingsDockBtnRect(card)
+	let dockHov = state.hover == .SettingsDock
+	let dockLbl = if state.integration.dockPinned {
+		"从程序坞移除"
+	} else {
+		"固定到程序坞 (Dock)"
+	}
+	scene.PaintShadow(dockR, gui.Corners.All(9.0), pal.shadowBtn)
+	PaintVerticalGradQuad(
+		var scene,
+		dockR,
+		if dockHov {
+			pal.btnHoverGradTop
+		} else {
+			pal.btnGradTop
+		},
+		if dockHov {
+			pal.btnHoverGradBottom
+		} else {
+			pal.btnGradBottom
+		},
+		gui.Corners.All(9.0),
+		pal.btnBorder,
+		gui.Edges.All(0.5),
+	)
+	PaintSingleLineCentered(var scene, ts, dockR, dockLbl, 12.0, pal.textPrimary)
+
+	// Divider 2
+	scene.InsertQuad(gui.SceneQuad{
+		bounds: gui.Rect.New(card.x + 24.0, card.y + 258.0, card.width - 48.0, 0.5)
+		background: pal.headerHairline
+	})
+
+	// Section 3: Drop behaviors
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 24.0, card.y + 266.0),
+		"3. 拖放与程序坞默认行为",
+		secTitleStyle,
+	)
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(card.x + 24.0, card.y + 292.0), "拖入压缩包时：", subStyle)
+	let archIdx = if state.dropArchiveMode == .SmartExtractNow {
+		1
+	} else {
+		0
+	}
+	let archHov = match state.hover {
+		.SettingsDropArch(k) => k
+		_ => -1
+	}
+	PaintMiniSegmentedRow(
+		var scene,
+		ts,
+		pal,
+		gui.Rect.New(card.x + 150.0, card.y + 286.0, 224.0, 28.0),
+		SettingsDropArchSegRects(card),
+		["打开预览", "直接智能解压"],
+		archIdx,
+		archHov,
+	)
+
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(card.x + 24.0, card.y + 330.0), "拖入文件/文件夹：", subStyle)
+	let packIdx = if state.packPreset == .UniversalZip {
+		1
+	} else if state.packPreset == .FastTarZst {
+		2
+	} else {
+		0
+	}
+	let packHov = match state.hover {
+		.SettingsDropPack(k) => k
+		_ => -1
+	}
+	PaintMiniSegmentedRow(
+		var scene,
+		ts,
+		pal,
+		gui.Rect.New(card.x + 150.0, card.y + 324.0, 348.0, 28.0),
+		SettingsDropPackSegRects(card),
+		[".acorn 自愈", ".zip 通用", ".tar.zst 极速"],
+		packIdx,
+		packHov,
+	)
+
+	// Footer
+	let clsR = SettingsCloseBtnRect(card)
+	let clsHov = state.hover == .SettingsClose
+	scene.PaintShadow(clsR, gui.Corners.All(9.0), pal.shadowBtn)
+	PaintVerticalGradQuad(
+		var scene,
+		clsR,
+		if clsHov {
+			pal.btnHoverGradTop
+		} else {
+			pal.btnGradTop
+		},
+		if clsHov {
+			pal.btnHoverGradBottom
+		} else {
+			pal.btnGradBottom
+		},
+		gui.Corners.All(9.0),
+		pal.btnBorder,
+		gui.Edges.All(0.5),
+	)
+	PaintSingleLineCentered(var scene, ts, clsR, "完成", 12.0, pal.textPrimary)
+	scene.PopLayer()
+}

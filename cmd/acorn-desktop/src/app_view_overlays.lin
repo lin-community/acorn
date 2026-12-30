@@ -1,7 +1,38 @@
-//! Layered overlays for `acorn-desktop`: RS Health Modal sheet, ContextMenu, and Toast.
+//! Layered overlays for `acorn-desktop`: RS Health Modal sheet (20px radius, 6px jewel tiles),
+//! ContextMenu (with instant in-place Smart Extract), and Toast.
 
 import gui
 import gui_kit
+
+fun PaintJewelHealthTiles(
+	cells: List[gui_kit.BlockHealthStatus],
+	bounds: gui.Rect,
+	theme: gui_kit.KitTheme,
+	var scene: gui.Scene,
+) {
+	if bounds.IsEmpty() || cells.Len() == 0 {
+		return
+	}
+	let cellSize = 18.0
+	let cellGap = 5.0
+	let step = cellSize + cellGap
+	let cols = ((bounds.width + cellGap) / step) as I64
+	let safeCols = if cols < 1 { 1 } else { cols }
+	var i: I64 = 0
+	for i < cells.Len() {
+		let r = i / safeCols
+		let c = i % safeCols
+		let cx = bounds.x + c as F64 * step
+		let cy = bounds.y + r as F64 * step
+		if cy + cellSize > bounds.Bottom() {
+			break
+		}
+		let col = gui_kit.BlockHealthGrid.StatusColor(cells[i], theme)
+		let cellR = gui.Rect.New(cx, cy, cellSize, cellSize)
+		scene.PaintQuad(cellR, col, gui.Corners.All(6.0), gui.Color.Rgba(255u8, 255u8, 255u8, 56u8), gui.Edges.All(0.5))
+		i += 1
+	}
+}
 
 /// Paints RS Health Modal sheet, ContextMenu, and Toast notification overlays.
 pub fun PaintDesktopOverlays(
@@ -15,19 +46,28 @@ pub fun PaintDesktopOverlays(
 ) {
 	if state.healthOpen {
 		let card = ComputeHealthModalRect(vp.width, vp.height)
-		let radii = gui.Corners.All(16.0)
+		let radii = gui.Corners.All(20.0)
 		scene.PushLayer(gui_kit.Z_LAYER_MODAL)
 		scene.InsertQuad(gui.SceneQuad{ bounds: vp; background: pal.scrim })
 		scene.PaintShadow(card, radii, pal.shadowModal)
-		scene.PaintQuad(card, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(1.0))
+		scene.PaintQuad(card, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(0.5))
+		PaintTopSpecularSheen(var scene, card, 20.0, pal.cardTopHighlight)
 
 		// Modal Header
 		let hdrRect = gui.Rect.New(card.x, card.y, card.width, 52.0)
-		scene.PaintQuad(hdrRect, pal.headerBg, gui.Corners.Top(16.0), pal.headerHairline, gui.Edges.Bottom(1.0))
+		PaintVerticalGradQuad(
+			var scene,
+			hdrRect,
+			pal.headerGradTop,
+			pal.headerGradBottom,
+			gui.Corners.Top(20.0),
+			pal.headerHairline,
+			gui.Edges.Bottom(0.5),
+		)
 		PaintIconSprite(var scene, icons.iconShield, gui.Rect.New(card.x + 18.0, card.y + 17.0, 18.0, 18.0), pal.accent)
 		_ = ts.PaintTextToScene(
 			var scene,
-			gui.Vec2.New(card.x + 42.0, card.y + 16.0),
+			gui.Vec2.New(card.x + 42.0, card.y + 15.0),
 			"BLAKE3 与 Reed-Solomon 自愈健康",
 			gui.TextRunStyle{ fontPx: 15.0; lineHeightFactor: 1.2; color: pal.textPrimary },
 		)
@@ -48,7 +88,7 @@ pub fun PaintDesktopOverlays(
 			var scene,
 			gui.Vec2.New(card.x + 20.0, card.y + 66.0),
 			bodyTxt,
-			gui.TextRunStyle{ fontPx: 12.5; lineHeightFactor: 1.2; color: pal.textSecondary },
+			gui.TextRunStyle{ fontPx: 13.0; lineHeightFactor: 1.2; color: pal.textSecondary },
 		)
 
 		// Legend row
@@ -66,30 +106,26 @@ pub fun PaintDesktopOverlays(
 			scene.PaintQuad(
 				gui.Rect.New(lx, legY + 3.0, 10.0, 10.0),
 				legCols[li],
-				gui.Corners.All(3.0),
+				gui.Corners.All(4.0),
 				gui.Color.Transparent(),
 				gui.Edges.Zero(),
 			)
 			_ = ts.PaintTextToScene(
 				var scene,
-				gui.Vec2.New(lx + 15.0, legY),
+				gui.Vec2.New(lx + 15.0, legY - 0.5),
 				legLabels[li],
-				gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textTertiary },
+				gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary },
 			)
 			lx += 90.0
 			li += 1
 		}
 
-		// Heatmap tile container
-		let gridBox = gui.Rect.New(card.x + 20.0, card.y + 118.0, card.width - 40.0, card.height - 182.0)
-		scene.PaintQuad(gridBox, pal.codeBg, gui.Corners.All(10.0), pal.cardBorder, gui.Edges.All(1.0))
-		if state.healthCells.Len() > 0 {
-			var grid = gui_kit.BlockHealthGrid.New(state.healthCells, 22)
-			grid.cellSize = 14.0
-			grid.cellGap = 4.0
-			let inner = gui.Rect.New(gridBox.x + 12.0, gridBox.y + 14.0, gridBox.width - 24.0, gridBox.height - 46.0)
-			_ = grid.Paint(inner, theme, var scene)
-		}
+		// Heatmap jewel tile container (`14px` radius, `0.5px` border)
+		let gridBox = gui.Rect.New(card.x + 20.0, card.y + 118.0, card.width - 40.0, card.height - 184.0)
+		scene.PaintQuad(gridBox, pal.codeBg, gui.Corners.All(14.0), pal.cardBorder, gui.Edges.All(0.5))
+		let inner = gui.Rect.New(gridBox.x + 14.0, gridBox.y + 14.0, gridBox.width - 28.0, gridBox.height - 46.0)
+		PaintJewelHealthTiles(state.healthCells, inner, theme, var scene)
+
 		let capHint = if state.recoveryBlocks.parityBlocks > 0 {
 			"共 ${state.healthCells.Len()} 个存储块 · Reed-Solomon 可容忍最多 ${state.recoveryBlocks.parityBlocks} 个损坏块无损自愈"
 		} else {
@@ -97,22 +133,63 @@ pub fun PaintDesktopOverlays(
 		}
 		_ = ts.PaintTextToScene(
 			var scene,
-			gui.Vec2.New(gridBox.x + 12.0, gridBox.Bottom() - 26.0),
+			gui.Vec2.New(gridBox.x + 14.0, gridBox.Bottom() - 26.0),
 			capHint,
-			gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textTertiary },
+			gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary },
 		)
 
-		// Footer buttons: Primary blue "立即自愈修复" & Secondary "关闭"
+		// Footer buttons: Primary gradient "立即自愈修复" & Secondary "关闭"
 		let repairRect = HealthModalRepairBtnRect(card)
 		let closeRect = HealthModalCloseBtnRect(card)
-		scene.PaintShadow(repairRect, gui.Corners.All(8.0), pal.shadowAccent)
-		scene.PaintQuad(repairRect, pal.accent, gui.Corners.All(8.0), gui.Color.Transparent(), gui.Edges.Zero())
-		PaintSingleLineCentered(var scene, ts, repairRect, "立即自愈修复", 12.5, pal.accentText)
+		let priHov = state.hover == .ModalPrimary
+		let clsHov = state.hover == .ModalClose
+		let btnRadii = gui.Corners.All(10.0)
 
-		scene.PaintShadow(closeRect, gui.Corners.All(8.0), pal.shadowBtn)
-		scene.PaintQuad(closeRect, pal.btnBg, gui.Corners.All(8.0), pal.btnBorder, gui.Edges.All(1.0))
-		PaintSingleLineCentered(var scene, ts, closeRect, "关闭", 12.5, pal.textPrimary)
+		scene.PaintShadow(repairRect, btnRadii, pal.shadowAccent)
+		PaintVerticalGradQuad(
+			var scene,
+			repairRect,
+			if priHov {
+				pal.accentHoverGradTop
+			} else {
+				pal.accentGradTop
+			},
+			if priHov {
+				pal.accentHoverGradBottom
+			} else {
+				pal.accentGradBottom
+			},
+			btnRadii,
+			gui.Color.Transparent(),
+			gui.Edges.Zero(),
+		)
+		PaintTopSpecularSheen(var scene, repairRect, 8.0, pal.ctaTopHighlight)
+		PaintSingleLineCentered(var scene, ts, repairRect, "立即自愈修复", 13.0, pal.accentText)
+
+		scene.PaintShadow(closeRect, btnRadii, pal.shadowBtn)
+		PaintVerticalGradQuad(
+			var scene,
+			closeRect,
+			if clsHov {
+				pal.btnHoverGradTop
+			} else {
+				pal.btnGradTop
+			},
+			if clsHov {
+				pal.btnHoverGradBottom
+			} else {
+				pal.btnGradBottom
+			},
+			btnRadii,
+			pal.btnBorder,
+			gui.Edges.All(0.5),
+		)
+		PaintSingleLineCentered(var scene, ts, closeRect, "关闭", 13.0, pal.textPrimary)
 		scene.PopLayer()
+	}
+
+	if state.settingsOpen {
+		PaintSettingsSheet(state, pal, icons, var scene, ts, vp)
 	}
 
 	if state.ctxMenuOpen {
@@ -120,6 +197,7 @@ pub fun PaintDesktopOverlays(
 			gui_kit.ContextMenuItem.Action("open", "打开归档…", "O"),
 			gui_kit.ContextMenuItem.Action("pack", "新建压缩…", "N"),
 			gui_kit.ContextMenuItem.Action("extract", "智能解压…", "E"),
+			gui_kit.ContextMenuItem.Action("extract_here", "智能解压到同级目录", "⇧E"),
 			gui_kit.ContextMenuItem.Action("preview", "快速预览", "Space"),
 			gui_kit.ContextMenuItem.Separator(),
 			gui_kit.ContextMenuItem.Action("verify", "校验与自愈健康", "T"),

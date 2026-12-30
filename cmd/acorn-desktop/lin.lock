@@ -155,10 +155,10 @@ deps = ["font"]
 [[package]]
 name = "window"
 git = "https://github.com/lin-community/window.git"
-requested = "version:>=0.1.3"
-rev = "4405ece96ee541f5f6e4dded2508c80a32764787"
+requested = "version:>=0.1.4"
+rev = "8cb0bb50a8d471b86b7ef3f3900492215699f91c"
 pkg = "lin-community/window"
-version = "0.1.3"
+version = "0.1.4"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["dynload"]
 

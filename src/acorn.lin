@@ -178,6 +178,8 @@ pub import acorn.compat {
 
 // --- acorn.desktop ---
 pub import acorn.desktop {
+	AddMacOsFinderActionsWithStyle
+	AllKnownMacWorkflowNames
 	BuildAcornIcoBytes
 	BuildAcornPng32Bytes
 	BuildAcornSvg
@@ -189,13 +191,16 @@ pub import acorn.desktop {
 	DesktopPlan
 	DesktopPlanOptions
 	DesktopTarget
+	ResolveMacAppAndCli
 	ValidateDesktopBinPath
 }
 
 @When(BuildTarget.HAS_FS)
 pub import acorn.desktop {
+	CheckDesktopStatus
 	DesktopInstallOptions
 	DesktopReport
+	DesktopStatus
 	DetectHostDesktopTarget
 	InstallDesktop
 	UninstallDesktop

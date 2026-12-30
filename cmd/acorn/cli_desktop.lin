@@ -15,7 +15,7 @@ fun PrintUsage() {
 	Println("  acorn r|repair     <archive> [-o <repaired>]        Self-heal bit-rot via Reed-Solomon")
 	Println("  acorn info         [opts] <archive>                 Inspect header, flags & BLAKE3 root")
 	Println("  acorn bench        [-j N]                           Run engine performance microbenchmarks")
-	Println("  acorn desktop      install|uninstall [opts]         Manage user-space right-click menus")
+	Println("  acorn desktop      install|uninstall|status [opts]  Manage user-space right-click menus")
 	Println("  acorn gui|ui       [--pack|--vault|--extract|--test|--repair] [paths...]")
 	Println("  acorn --version                                     Print version")
 	Println("")
@@ -47,12 +47,12 @@ fun FormatBytes(n: I64) -> String {
 
 fun RunDesktop(cfg: CliConfig) -> I64 {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn desktop: expected `install` or `uninstall` (optional --dry-run --target ...)\n")
+		os.WriteStderr("acorn desktop: expected `install`, `uninstall`, or `status` (optional --dry-run --target ...)\n")
 		return 2
 	}
 	let action = cfg.positionals[0]
-	if action != "install" && action != "uninstall" {
-		os.WriteStderr("acorn desktop: unknown subcommand '" + action + "' (expected install or uninstall)\n")
+	if action != "install" && action != "uninstall" && action != "status" {
+		os.WriteStderr("acorn desktop: unknown subcommand '" + action + "' (expected install, uninstall, or status)\n")
 		return 2
 	}
 	let target = match acorn.DesktopTarget.Parse(cfg.desktopTarget) {
@@ -82,6 +82,27 @@ fun RunDesktop(cfg: CliConfig) -> I64 {
 		homeDir: cfg.output
 		lang: lang
 		menuStyle: style
+	}
+	if action == "status" {
+		let st = match acorn.CheckDesktopStatus(opts) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr(e.ToString() + "\n")
+				return 1
+			}
+		}
+		let stateTxt = if st.installed {
+			"installed"
+		} else {
+			"not-installed"
+		}
+		Println("acorn desktop status (target=" + st.target.Name() + ", " + stateTxt +
+			", ${st.presentCount}/${st.totalCount} files)")
+		Println("  bin: " + st.binPath)
+		for p in st.paths {
+			Println("  " + p)
+		}
+		return 0
 	}
 	let repRes = if action == "install" {
 		acorn.InstallDesktop(opts)

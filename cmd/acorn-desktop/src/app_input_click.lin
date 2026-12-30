@@ -1,0 +1,376 @@
+//! Left-click hit-test & Settings sheet click dispatch for `AcornDesktopState`.
+
+import gui
+import std.time
+
+const DOUBLE_CLICK_WINDOW_NS: I64 = 420_000_000
+
+def AcornDesktopState {
+	fun HandleSettingsClick(var self, x: F64, y: F64, w: F64, h: F64) {
+		let card = ComputeSettingsModalRect(w, h)
+		if RectContains(SettingsCloseBtnRect(card), x, y) || !RectContains(card, x, y) {
+			self.settingsOpen = false
+			self.dirty = true
+			return
+		}
+		if RectContains(SettingsInstallBtnRect(card), x, y) {
+			_ = self.InstallConfiguredContextMenu()
+			return
+		}
+		if RectContains(SettingsUninstallBtnRect(card), x, y) {
+			_ = self.UninstallConfiguredContextMenu()
+			return
+		}
+		if RectContains(SettingsDockBtnRect(card), x, y) {
+			_ = self.ToggleMacDockPinAction()
+			return
+		}
+		let stSegs = SettingsStyleSegRects(card)
+		if RectContains(stSegs[0], x, y) {
+			self.SetMenuStyle(.Smart)
+			return
+		}
+		if RectContains(stSegs[1], x, y) {
+			self.SetMenuStyle(.Flat)
+			return
+		}
+		if RectContains(stSegs[2], x, y) {
+			self.SetMenuStyle(.Cascaded)
+			return
+		}
+		let lgSegs = SettingsLangSegRects(card)
+		if RectContains(lgSegs[0], x, y) {
+			self.SetMenuLang(.Zh)
+			return
+		}
+		if RectContains(lgSegs[1], x, y) {
+			self.SetMenuLang(.En)
+			return
+		}
+		let daSegs = SettingsDropArchSegRects(card)
+		if RectContains(daSegs[0], x, y) {
+			self.SetDropArchiveMode(.OpenPreview)
+			return
+		}
+		if RectContains(daSegs[1], x, y) {
+			self.SetDropArchiveMode(.SmartExtractNow)
+			return
+		}
+		let dpSegs = SettingsDropPackSegRects(card)
+		if RectContains(dpSegs[0], x, y) {
+			self.SetPackPreset(.SelfHealAcorn)
+			self.SavePrefs()
+			return
+		}
+		if RectContains(dpSegs[1], x, y) {
+			self.SetPackPreset(.UniversalZip)
+			self.SavePrefs()
+			return
+		}
+		if RectContains(dpSegs[2], x, y) {
+			self.SetPackPreset(.FastTarZst)
+			self.SavePrefs()
+			return
+		}
+	}
+
+	fun HandleLeftClick(var self, x: F64, y: F64) {
+		let w = self.windowWidth as F64
+		let h = self.windowHeight as F64
+
+		let prevAddrFocus = self.addressFocused
+		let prevSearchFocus = self.searchFocused
+		self.addressFocused = false
+		self.addressSelectAll = false
+		self.searchFocused = false
+		if prevAddrFocus || prevSearchFocus {
+			self.dirty = true
+		}
+
+		// 1. ContextMenu overlay
+		if self.ctxMenuOpen {
+			let menuRect = ComputeContextMenuRect(self.ctxX, self.ctxY, w, h)
+			let hitIdx = HitTestContextMenuIndex(menuRect, x, y)
+			self.ctxMenuOpen = false
+			self.dirty = true
+			if hitIdx >= 0 {
+				self.DispatchContextMenuItem(hitIdx)
+			}
+			return
+		}
+
+		// 1b. Settings & System Integration Sheet overlay (⌘,)
+		if self.settingsOpen {
+			self.HandleSettingsClick(x, y, w, h)
+			return
+		}
+
+		// 2. RS Health Modal overlay
+		if self.healthOpen {
+			let card = ComputeHealthModalRect(w, h)
+			if RectContains(HealthModalRepairBtnRect(card), x, y) {
+				_ = self.RunRepairCurrent()
+				return
+			}
+			if RectContains(HealthModalCloseBtnRect(card), x, y) || !RectContains(card, x, y) {
+				self.healthOpen = false
+				self.dirty = true
+			}
+			return
+		}
+
+		// 3. Unified 54px Header Toolbar + Segmented Theme Control + Settings Gear
+		if y >= 0.0 && y < HEADER_H {
+			if RectContains(SettingsBtnRect(w), x, y) {
+				if self.settingsOpen {
+					self.settingsOpen = false
+					self.dirty = true
+				} else {
+					self.OpenSettingsSheet()
+				}
+				return
+			}
+			let segs = ThemeSegmentRects(w)
+			if RectContains(segs[0], x, y) {
+				self.SetTheme(.MacOsLight)
+				return
+			}
+			if RectContains(segs[1], x, y) {
+				self.SetTheme(.MacOsDark)
+				return
+			}
+			if RectContains(segs[2], x, y) {
+				self.SetTheme(.AcornForest)
+				return
+			}
+			let btns = ToolbarButtonRects()
+			let hasArchive = self.archivePath.Len() > 0
+			if RectContains(btns[0], x, y) {
+				_ = self.OpenArchiveDialog()
+				return
+			}
+			if RectContains(btns[1], x, y) {
+				_ = self.NewPackDialog()
+				return
+			}
+			if hasArchive && RectContains(btns[2], x, y) {
+				_ = self.SmartOrSelectedExtractDialog()
+				return
+			}
+			if hasArchive && RectContains(btns[3], x, y) {
+				_ = self.TogglePreviewSelected()
+				return
+			}
+			if hasArchive && RectContains(btns[4], x, y) {
+				_ = self.RunVerifyAndHeatmap()
+				return
+			}
+			return
+		}
+
+		// 4. Quick Preview Drawer
+		if self.previewOpen {
+			let dr = gui.Rect.New(w - PREVIEW_W, HEADER_H, PREVIEW_W, h - HEADER_H - STATUSBAR_H)
+			if RectContains(PreviewCloseBtnRect(dr), x, y) {
+				self.previewOpen = false
+				self.dirty = true
+				return
+			}
+			if self.previewEntry != .None && RectContains(PreviewExtractBtnRect(dr), x, y) {
+				_ = self.ExtractPreviewEntryDialog()
+				return
+			}
+			if self.previewEntry != .None && RectContains(PreviewCopyHashBtnRect(dr), x, y) {
+				_ = self.CopyPreviewHash()
+				return
+			}
+			if RectContains(dr, x, y) {
+				return
+			}
+		}
+
+		// 5. Finder-grade Sidebar
+		if x >= 0.0 && x < SIDEBAR_W && y >= HEADER_H && y < h - STATUSBAR_H {
+			let dmSegs = SidebarDropModeSegRects(h)
+			if RectContains(dmSegs[0], x, y) {
+				self.SetDropArchiveMode(.OpenPreview)
+				return
+			}
+			if RectContains(dmSegs[1], x, y) {
+				self.SetDropArchiveMode(.SmartExtractNow)
+				return
+			}
+			if RectContains(SidebarViewItemRect(0), x, y) {
+				self.healthOpen = false
+				if self.archivePath.Len() > 0 {
+					self.SetFolderPrefix("")
+				} else {
+					self.dirty = true
+				}
+				return
+			}
+			if RectContains(SidebarViewItemRect(1), x, y) {
+				_ = self.RunVerifyAndHeatmap()
+				return
+			}
+			if self.archivePath.Len() == 0 {
+				if RectContains(SidebarQuickStartItemRect(0), x, y) {
+					_ = self.OpenSampleArchive()
+					return
+				}
+				if RectContains(SidebarQuickStartItemRect(1), x, y) {
+					_ = self.NewPackDialog()
+					return
+				}
+				var pi: I64 = 0
+				for pi < 4 {
+					if RectContains(SidebarPresetRect(pi), x, y) {
+						self.SetPackPreset(PackPreset.FromIndex(pi))
+						self.SavePrefs()
+						return
+					}
+					pi += 1
+				}
+				if RectContains(SidebarInstallMenuBtnRect(h), x, y) {
+					_ = self.InstallConfiguredContextMenu()
+					return
+				}
+				return
+			}
+			if RectContains(SidebarFolderItemRect(0), x, y) {
+				self.healthOpen = false
+				self.SetFolderPrefix("")
+				return
+			}
+			var fi: I64 = 0
+			for fi < self.folderPrefixes.Len() && fi < 7 {
+				if RectContains(SidebarFolderItemRect(fi + 1), x, y) {
+					self.healthOpen = false
+					self.SetFolderPrefix(self.folderPrefixes[fi])
+					return
+				}
+				fi += 1
+			}
+			return
+		}
+
+		// 6. Always-visible Smart Path Address Bar
+		let mainRect = MainContentRect(w, h, self.previewOpen)
+		let addrPill = AddressBarPillRect(mainRect)
+		if RectContains(addrPill, x, y) {
+			if RectContains(AddressBarActionBtnRect(addrPill), x, y) {
+				_ = self.SubmitAddressBar()
+				return
+			}
+			if self.addressText.Len() > 0 && RectContains(AddressBarClearBtnRect(addrPill), x, y) {
+				self.addressText = ""
+				self.addressFocused = true
+				self.addressSelectAll = false
+				self.dirty = true
+				return
+			}
+			self.addressFocused = true
+			self.addressSelectAll = false
+			self.dirty = true
+			return
+		}
+
+		// 7. Empty State Hero Card
+		if self.archivePath.Len() == 0 {
+			let card = HeroCardRect(mainRect)
+			if RectContains(HeroPrimaryBtnRect(card), x, y) {
+				_ = self.OpenArchiveDialog()
+				return
+			}
+			if RectContains(HeroSecondaryBtnRect(card), x, y) {
+				_ = self.NewPackDialog()
+				return
+			}
+			if RectContains(HeroDropStripRect(card), x, y) {
+				_ = self.OpenArchiveDialog()
+				return
+			}
+			return
+		}
+
+		// 8. Breadcrumb bar (Search pill on right, root segment on left)
+		let crumbRect = BreadcrumbBarRect(mainRect)
+		if RectContains(crumbRect, x, y) {
+			let sRect = BreadcrumbSearchRect(crumbRect)
+			if self.searchQuery.Len() > 0 && RectContains(BreadcrumbSearchClearRect(sRect), x, y) {
+				self.SetSearchQuery("")
+				self.searchFocused = true
+				return
+			}
+			if RectContains(sRect, x, y) {
+				self.searchFocused = true
+				self.dirty = true
+				return
+			}
+			if self.currentPrefix.Len() > 0 {
+				let rootLen = if self.archiveTitle.Len() > 0 {
+					self.archiveTitle.Len()
+				} else {
+					10
+				}
+				let rootEnd = crumbRect.x + 40.0 + rootLen as F64 * 8.5
+				if x <= rootEnd {
+					self.SetFolderPrefix("")
+				}
+			}
+			return
+		}
+
+		// 9. Explorer Table Header (clickable column sort: 名称 / 大小 / 类型)
+		let tableRect = ExplorerTableRect(mainRect)
+		if y >= tableRect.y && y < tableRect.y + TABLE_HEADER_H {
+			let cols = TableColumnHeaderRects(tableRect)
+			if RectContains(cols[0], x, y) {
+				self.ToggleSortColumn(.Name)
+				return
+			}
+			if RectContains(cols[1], x, y) {
+				self.ToggleSortColumn(.Size)
+				return
+			}
+			if RectContains(cols[2], x, y) {
+				self.ToggleSortColumn(.Kind)
+				return
+			}
+			return
+		}
+
+		// 10. Explorer Table row selection, multi-select checkbox, and double-click
+		let bodyTop = tableRect.y + TABLE_HEADER_H
+		if x >= mainRect.x && x < mainRect.Right() && y >= bodyTop && y < tableRect.Bottom() &&
+				self.visibleEntries.Len() > 0 {
+			let relY = y - bodyTop + self.listState.scrollOffsetY
+			let row = (relY / TABLE_ROW_H) as I64
+			if row >= 0 && row < self.visibleEntries.Len() {
+				let ry = bodyTop + row as F64 * TABLE_ROW_H - self.listState.scrollOffsetY
+				if RectContains(TableRowCheckboxRect(tableRect, ry), x, y) {
+					self.selectedRow = row
+					self.ToggleMultiSelectRow(row)
+					return
+				}
+				let nowNs = time.SystemTime.Now().UnixNanos()
+				let isDbl = row == self.lastClickRow && self.lastClickNs > 0 && nowNs >= self.lastClickNs &&
+					nowNs - self.lastClickNs <= DOUBLE_CLICK_WINDOW_NS
+				self.selectedRow = row
+				self.listState.SelectAndScrollTo(row)
+				if isDbl {
+					self.lastClickRow = -1
+					self.lastClickNs = 0
+					_ = self.ActivateRow(row)
+				} else {
+					self.lastClickRow = row
+					self.lastClickNs = nowNs
+					if self.previewOpen {
+						_ = self.LoadPreviewForRow(row)
+					}
+					self.dirty = true
+				}
+			}
+		}
+	}
+}

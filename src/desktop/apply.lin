@@ -1,8 +1,9 @@
-//! User-space desktop integration executor (`install`, `--dry-run`, and `uninstall`).
+//! User-space desktop integration executor (`install`, `--dry-run`, `status`, and `uninstall`).
 //!
 //! Zero FFI, zero root/UAC privilege escalation. Optional host hooks (`chmod`, `reg.exe`,
-//! `update-mime-database`) run via `std.process.Command` (direct argv, no shell) only when
-//! targeting the live user profile and `!dryRun`.
+//! `pbs -flush`, `ie4uinit.exe`, `update-mime-database`, `update-desktop-database`) run via
+//! `std.process.Command` (direct argv, no shell) only when targeting the live user profile
+//! and `!dryRun`.
 
 @file:When(BuildTarget.HAS_FS)
 
@@ -12,7 +13,7 @@ import bytes
 import std.fs
 import std.os
 
-/// Options controlling `InstallDesktop` and `UninstallDesktop`.
+/// Options controlling `InstallDesktop`, `UninstallDesktop`, and `CheckDesktopStatus`.
 pub struct DesktopInstallOptions {
 	pub target: DesktopTarget = .Auto
 	pub dryRun: Bool = false
@@ -30,6 +31,16 @@ pub struct DesktopReport {
 	pub dryRun: Bool
 	pub paths: List[String]
 	pub commands: List[String]
+}
+
+/// Live installation status report returned by `CheckDesktopStatus`.
+pub struct DesktopStatus {
+	pub target: DesktopTarget
+	pub installed: Bool
+	pub presentCount: I64
+	pub totalCount: I64
+	pub binPath: String
+	pub paths: List[String]
 }
 
 @When(BuildTarget.HAS_PROCESS)
@@ -123,6 +134,51 @@ fun FormatCmd(argv: List[String]) -> String {
 	sb.Build()
 }
 
+fun CleanAllKnownMacWorkflows(home: String) {
+	let names = AllKnownMacWorkflowNames()
+	for name in names {
+		let wfDir = home + "/Library/Services/" + name + ".workflow"
+		if fs.Exists(wfDir) {
+			_ = fs.RemoveAll(wfDir)
+		}
+	}
+}
+
+/// Inspects whether user-space Acorn desktop integration files are currently installed on disk.
+pub fun CheckDesktopStatus(opts: DesktopInstallOptions) -> DesktopStatus ! acore.AcornError {
+	let target = if opts.target == .Auto {
+		DetectHostDesktopTarget()
+	} else {
+		opts.target
+	}
+	let home = try ResolveHomeDir(opts.homeDir)
+	let bin = ResolveBinPath(opts.binPath)
+	let plan = try BuildDesktopPlanWithOptions(DesktopPlanOptions{
+		target: target
+		homeDir: home
+		binPath: bin
+		lang: opts.lang
+		menuStyle: opts.menuStyle
+	})
+	let paths: List[String] = []
+	var present: I64 = 0
+	for f in plan.files {
+		paths.Push(f.path)
+		if fs.Exists(f.path) {
+			present += 1
+		}
+	}
+	let total = plan.files.Len()
+	.Ok(DesktopStatus{
+		target: target
+		installed: total > 0 && present == total
+		presentCount: present
+		totalCount: total
+		binPath: bin
+		paths: paths
+	})
+}
+
 /// Installs (or previews with `dryRun: true`) user-space file associations and right-click menus.
 pub fun InstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.AcornError {
 	let target = if opts.target == .Auto {
@@ -143,6 +199,11 @@ pub fun InstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.Aco
 	let paths: List[String] = []
 	let cmds: List[String] = []
 	let allowHooks = opts.runSystemHooks && !opts.dryRun && opts.homeDir.Len() == 0
+
+	// Clean any stale macOS Finder workflows before writing fresh style/lang workflows.
+	if target == .MacOS && !opts.dryRun {
+		CleanAllKnownMacWorkflows(plan.homeDir)
+	}
 
 	for f in plan.files {
 		paths.Push(f.path)
@@ -187,7 +248,8 @@ pub fun InstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.Aco
 	})
 }
 
-/// Cleanly removes all user-space file associations and right-click menus installed by `acorn`.
+/// Cleanly removes all user-space file associations and right-click menus installed by `acorn`
+/// across all styles/languages with zero leftovers.
 pub fun UninstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.AcornError {
 	let target = if opts.target == .Auto {
 		DetectHostDesktopTarget()
@@ -225,6 +287,19 @@ pub fun UninstallDesktop(opts: DesktopInstallOptions) -> DesktopReport ! acore.A
 		if !opts.dryRun {
 			_ = fs.RemoveAll(d)
 		}
+	}
+	if target == .MacOS {
+		for name in AllKnownMacWorkflowNames() {
+			let wfDir = plan.homeDir + "/Library/Services/" + name + ".workflow"
+			if !opts.dryRun && fs.Exists(wfDir) {
+				_ = fs.RemoveAll(wfDir)
+			}
+		}
+	}
+	let desktopDir = plan.homeDir + "/.acorn/desktop"
+	paths.Push(desktopDir)
+	if !opts.dryRun && fs.Exists(desktopDir) {
+		_ = fs.RemoveAll(desktopDir)
 	}
 
 	.Ok(DesktopReport{

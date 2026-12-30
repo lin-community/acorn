@@ -25,6 +25,35 @@ fun EscapeXml(s: String) -> String {
 	sb.Build()
 }
 
+/// Resolves an executable path into `(appBundlePath, cliBinPath)` for macOS `.app` bundles.
+/// Example: `.../Acorn.app/Contents/MacOS/acorn-desktop` -> `(".../Acorn.app", ".../Acorn.app/Contents/MacOS/acorn")`.
+pub fun ResolveMacAppAndCli(binPath: String) -> struct(String, String) {
+	let suffixDesktop = ".app/Contents/MacOS/acorn-desktop"
+	let suffixCli = ".app/Contents/MacOS/acorn"
+	if binPath.EndsWith(suffixDesktop) {
+		let appBundle = binPath[0..binPath.Len() - suffixDesktop.Len() + 4]
+		return .(appBundle, appBundle + "/Contents/MacOS/acorn")
+	}
+	if binPath.EndsWith(suffixCli) {
+		let appBundle = binPath[0..binPath.Len() - suffixCli.Len() + 4]
+		return .(appBundle, binPath)
+	}
+	if binPath.EndsWith(".app") {
+		return .(binPath, binPath + "/Contents/MacOS/acorn")
+	}
+	.("", binPath)
+}
+
+/// Returns every current and legacy Acorn macOS Finder workflow bundle name so style switches
+/// and uninstalls never leave orphaned `.workflow` bundles behind.
+pub fun AllKnownMacWorkflowNames() -> List[String] {
+	[
+		"Open with Acorn", "Smart Extract (Acorn)", "Extract to Subfolder (Acorn)",
+		"Compress to .acorn (Acorn)", "Compress to .zip (Acorn)", "Verify & Heal (Acorn)",
+		"Add to Archive (Acorn)",
+	]
+}
+
 fun BuildMacWorkflowPlist(menuTitle: String) -> String {
 	let titleXml = EscapeXml(menuTitle)
 	#"<?xml version="1.0" encoding="UTF-8"?>\#n"# + #"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\#n"# + """
@@ -90,24 +119,40 @@ fun PushMacWorkflow(
 	removeDirs.Push(wfDir)
 }
 
-/// Appends Bandizip-grade Finder Quick Actions workflows for macOS.
-pub fun AddMacOsFinderActions(
+fun MacNotifySnippet(msg: String) -> String {
+	#"osascript -e 'display notification ""# + msg + #"" with title "Acorn 橡果"' 2>/dev/null || true\#n"#
+}
+
+/// Appends Bandizip-grade Finder Quick Actions workflows for macOS honoring `menuStyle`:
+/// - `.Smart` / `.Cascaded`: 4 crisp actions (Open Preview, Smart Extract, Compress `.acorn`, Compress `.zip`)
+/// - `.Flat`: 6 actions (+ Extract to Subfolder, Verify & Heal)
+pub fun AddMacOsFinderActionsWithStyle(
 	files: List[DesktopAction],
 	removeDirs: List[String],
 	home: String,
 	binPath: String,
 	lang: DesktopLang,
+	menuStyle: DesktopMenuStyle,
 ) {
 	let isEn = lang == .En
+	let resolved = ResolveMacAppAndCli(binPath)
+	let appBundle = resolved.0
+	let cliBin = resolved.1
+
 	let openTitle = if isEn {
-		"Open with Acorn"
+		"Open Preview with Acorn"
 	} else {
-		"用 Acorn 打开"
+		"用 Acorn 打开预览"
 	}
 	let smartTitle = if isEn {
 		"Smart Extract (Acorn)"
 	} else {
 		"智能解压 (Acorn)"
+	}
+	let folderTitle = if isEn {
+		"Extract to Subfolder (Acorn)"
+	} else {
+		"解压到同名文件夹 (Acorn)"
 	}
 	let packAcornTitle = if isEn {
 		"Compress to .acorn (Self-Heal)"
@@ -119,27 +164,51 @@ pub fun AddMacOsFinderActions(
 	} else {
 		"压缩为 .zip"
 	}
-	let addDialogTitle = if isEn {
-		"Add to Archive (Acorn)..."
+	let verifyTitle = if isEn {
+		"Verify & Heal Archive (Acorn)"
 	} else {
-		"添加到压缩文件 (Acorn)..."
+		"校验与自愈修复 (Acorn)"
 	}
 
-	PushMacWorkflow(
-		files,
-		removeDirs,
-		home,
-		"Open with Acorn",
-		openTitle,
-		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath + #"' gui "$1"\#n"#,
-	)
+	let openScript = if appBundle.Len() > 0 {
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#nopen -a '"# + appBundle + #"' -- "$@"\#n"#
+	} else {
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + cliBin + #"' gui "$1"\#n"#
+	}
+	let smartDone = if isEn {
+		"Smart Extract completed"
+	} else {
+		"智能解压已完成"
+	}
+	let folderDone = if isEn {
+		"Extracted to subfolder"
+	} else {
+		"已解压到同名文件夹"
+	}
+	let packAcornDone = if isEn {
+		"Created self-healing .acorn archive"
+	} else {
+		"已打包自愈 .acorn 归档"
+	}
+	let packZipDone = if isEn {
+		"Created .zip archive"
+	} else {
+		"已打包 .zip 归档"
+	}
+	let verifyDone = if isEn {
+		"Archive verified & repaired"
+	} else {
+		"归档校验与自愈完成"
+	}
+
+	PushMacWorkflow(files, removeDirs, home, "Open with Acorn", openTitle, openScript)
 	PushMacWorkflow(
 		files,
 		removeDirs,
 		home,
 		"Smart Extract (Acorn)",
 		smartTitle,
-		#"set -eu\#nfor f in "$@"; do\#n  '"# + binPath + #"' x --smart -- "$f"\#ndone\#n"#,
+		#"set -eu\#nfor f in "$@"; do\#n  '"# + cliBin + #"' x --smart -- "$f"\#ndone\#n"# + MacNotifySnippet(smartDone),
 	)
 	PushMacWorkflow(
 		files,
@@ -147,8 +216,9 @@ pub fun AddMacOsFinderActions(
 		home,
 		"Compress to .acorn (Acorn)",
 		packAcornTitle,
-		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath +
-			#"' quick-pack --format acorn --solid --recovery 5 -- "$@"\#n"#,
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + cliBin +
+			#"' quick-pack --format acorn --solid --recovery 5 -- "$@"\#n"# +
+			MacNotifySnippet(packAcornDone),
 	)
 	PushMacWorkflow(
 		files,
@@ -156,14 +226,39 @@ pub fun AddMacOsFinderActions(
 		home,
 		"Compress to .zip (Acorn)",
 		packZipTitle,
-		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath + #"' quick-pack --format zip -- "$@"\#n"#,
+		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + cliBin +
+			#"' quick-pack --format zip -- "$@"\#n"# + MacNotifySnippet(packZipDone),
 	)
-	PushMacWorkflow(
-		files,
-		removeDirs,
-		home,
-		"Add to Archive (Acorn)",
-		addDialogTitle,
-		#"set -eu\#n[ "$#" -gt 0 ] || exit 0\#n'"# + binPath + #"' gui --pack -- "$@"\#n"#,
-	)
+
+	if menuStyle == .Flat {
+		PushMacWorkflow(
+			files,
+			removeDirs,
+			home,
+			"Extract to Subfolder (Acorn)",
+			folderTitle,
+			#"set -eu\#nfor f in "$@"; do\#n  '"# + cliBin +
+				#"' x --into-folder -- "$f"\#ndone\#n"# + MacNotifySnippet(folderDone),
+		)
+		PushMacWorkflow(
+			files,
+			removeDirs,
+			home,
+			"Verify & Heal (Acorn)",
+			verifyTitle,
+			#"set -eu\#nfor f in "$@"; do\#n  '"# + cliBin + #"' t -- "$f" || '"# + cliBin +
+				#"' r -- "$f"\#ndone\#n"# + MacNotifySnippet(verifyDone),
+		)
+	}
+}
+
+/// Appends Bandizip-grade Finder Quick Actions workflows for macOS (default `.Smart` style).
+pub fun AddMacOsFinderActions(
+	files: List[DesktopAction],
+	removeDirs: List[String],
+	home: String,
+	binPath: String,
+	lang: DesktopLang,
+) {
+	AddMacOsFinderActionsWithStyle(files, removeDirs, home, binPath, lang, .Smart)
 }

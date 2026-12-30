@@ -1,4 +1,5 @@
-//! Finder-grade 228px sidebar and archive summary card for `acorn-desktop`.
+//! Finder-grade 228px sidebar: View section, Quick Start + 4 Pack Presets,
+//! Folders tree, Dock Drop Mode toggle pill, Quick Tips Card, and Archive Summary Card.
 
 import acorn
 import gui
@@ -16,7 +17,7 @@ fun PaintSidebarRow(
 	hovered: Bool,
 	indentPx: F64,
 ) {
-	let radii = gui.Corners.All(7.0)
+	let radii = gui.Corners.All(9.0)
 	if active {
 		scene.PaintQuad(r, pal.accentPillBg, radii, gui.Color.Transparent(), gui.Edges.Zero())
 	} else if hovered {
@@ -45,7 +46,8 @@ fun PaintSidebarRow(
 		ellipsis: true
 	}
 	let lm = ts.MeasureTextPx("测", lblStyle)
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(ix + 21.0, r.y + (r.height - lm.y) * 0.5), label, lblStyle)
+	let ty = r.y + (r.height - lm.y) * 0.5 + OpticalTextOffsetY(label)
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(ix + 21.0, ty), label, lblStyle)
 
 	if badgeText.Len() > 0 {
 		let bs = ts.MeasureTextPx(badgeText, gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2 })
@@ -66,6 +68,104 @@ fun PaintSidebarRow(
 	}
 }
 
+fun PaintSidebarDropModeToggle(
+	state: AcornDesktopState,
+	pal: AppPalette,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	winH: F64,
+) {
+	let track = SidebarDropModeTrackRect(winH)
+	scene.PaintQuad(track, pal.segTrackBg, gui.Corners.All(13.0), pal.headerHairline, gui.Edges.All(0.5))
+	let segs = SidebarDropModeSegRects(winH)
+	let labels: List[String] = ["打开预览", "拖入即解压"]
+	let activeIdx = if state.dropArchiveMode == .SmartExtractNow {
+		1
+	} else {
+		0
+	}
+	var i: I64 = 0
+	for i < segs.Len() {
+		let sr = segs[i]
+		let isAct = i == activeIdx
+		let isHov = !isAct && state.hover == .SidebarDropMode(i)
+		if isAct {
+			PaintContactEdge(var scene, sr, gui.Corners.All(10.0), pal.shadowBtn.color)
+			scene.PaintQuad(sr, pal.segActiveBg, gui.Corners.All(10.0), pal.segActiveBorder, gui.Edges.All(0.5))
+		} else if isHov {
+			scene.PaintQuad(sr, pal.segHoverBg, gui.Corners.All(10.0), gui.Color.Transparent(), gui.Edges.Zero())
+		}
+		PaintSingleLineCentered(var scene, ts, sr, labels[i], 11.0, if isAct {
+			pal.textPrimary
+		} else {
+			pal.textSecondary
+		})
+		i += 1
+	}
+}
+
+fun PaintQuickTipsFooterCard(
+	state: AcornDesktopState,
+	pal: AppPalette,
+	icons: IconAtlasCache,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	cardRect: gui.Rect,
+	winH: F64,
+) {
+	let radii = gui.Corners.All(14.0)
+	PaintContactEdge(var scene, cardRect, radii, pal.shadowBtn.color)
+	scene.PaintQuad(cardRect, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(0.5))
+	PaintTopSpecularSheen(var scene, cardRect, 14.0, pal.cardTopHighlight)
+
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 10.0),
+		"O 打开 · N 新建 · Space 预览",
+		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textSecondary },
+	)
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 28.0),
+		"⌘V 粘贴直达 · ⌘, 系统集成",
+		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary },
+	)
+
+	let btnRect = SidebarInstallMenuBtnRect(winH)
+	let isHov = state.hover == .SidebarInstallMenu
+	let btnRadii = gui.Corners.All(9.0)
+	PaintContactEdge(var scene, btnRect, btnRadii, pal.shadowBtn.color)
+	PaintVerticalGradQuad(
+		var scene,
+		btnRect,
+		if isHov {
+			pal.btnHoverGradTop
+		} else {
+			pal.btnGradTop
+		},
+		if isHov {
+			pal.btnHoverGradBottom
+		} else {
+			pal.btnGradBottom
+		},
+		btnRadii,
+		pal.btnBorder,
+		gui.Edges.All(0.5),
+	)
+	PaintIconLabelCentered(
+		var scene,
+		ts,
+		btnRect,
+		icons.iconSpark,
+		13.0,
+		pal.accent,
+		"安装右键菜单",
+		12.0,
+		pal.textPrimary,
+		5.0,
+	)
+}
+
 fun PaintArchiveSummaryCard(
 	sess: acorn.ArchiveSession,
 	pal: AppPalette,
@@ -73,14 +173,16 @@ fun PaintArchiveSummaryCard(
 	ts: gui.TextSystem,
 	cardRect: gui.Rect,
 ) {
-	scene.PaintShadow(cardRect, gui.Corners.All(10.0), pal.shadowBtn)
-	scene.PaintQuad(cardRect, pal.cardBg, gui.Corners.All(10.0), pal.cardBorder, gui.Edges.All(1.0))
+	let radii = gui.Corners.All(14.0)
+	PaintContactEdge(var scene, cardRect, radii, pal.shadowBtn.color)
+	scene.PaintQuad(cardRect, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(0.5))
+	PaintTopSpecularSheen(var scene, cardRect, 14.0, pal.cardTopHighlight)
 
 	let fmtTxt = FormatArchiveFormatDisplay(sess.info.format)
 	let codecTxt = FormatCodecDisplay(sess.info.codec) + (if sess.info.solid { " Solid" } else { "" })
 	_ = ts.PaintTextToScene(
 		var scene,
-		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 11.0),
+		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 8.0),
 		"${fmtTxt} · ${codecTxt}",
 		gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textPrimary },
 	)
@@ -95,21 +197,20 @@ fun PaintArchiveSummaryCard(
 	}
 	_ = ts.PaintTextToScene(
 		var scene,
-		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 31.0),
+		gui.Vec2.New(cardRect.x + 12.0, cardRect.y + 25.0),
 		sizeLine,
-		gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textSecondary },
+		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textSecondary },
 	)
 
 	let smartLbl = match sess.smartPlan.mode {
 		.DirectSingleRoot => "智能解压 · 直出单目录"
 		.CreateSubfolder => "智能解压 · 自动建目录"
 	}
-	let smartRect = gui.Rect.New(cardRect.x + 10.0, cardRect.y + 53.0, cardRect.width - 20.0, 22.0)
-	scene.PaintQuad(smartRect, pal.accentPillBg, gui.Corners.All(6.0), gui.Color.Transparent(), gui.Edges.Zero())
+	let smartRect = gui.Rect.New(cardRect.x + 10.0, cardRect.y + 44.0, cardRect.width - 20.0, 20.0)
+	scene.PaintQuad(smartRect, pal.accentPillBg, gui.Corners.All(10.0), gui.Color.Transparent(), gui.Edges.Zero())
 	PaintSingleLineCentered(var scene, ts, smartRect, smartLbl, 11.0, pal.accentPillText)
 
-	// Green dot + BLAKE3 / RS status
-	let dotY = cardRect.y + 88.0
+	let dotY = cardRect.y + 71.0
 	scene.PaintQuad(
 		gui.Rect.New(cardRect.x + 12.0, dotY + 3.0, 7.0, 7.0),
 		pal.greenDot,
@@ -130,13 +231,13 @@ fun PaintArchiveSummaryCard(
 	}
 	_ = ts.PaintTextToScene(
 		var scene,
-		gui.Vec2.New(cardRect.x + 25.0, dotY),
+		gui.Vec2.New(cardRect.x + 25.0, dotY - 0.5),
 		secTxt,
-		gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textSecondary },
+		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textSecondary },
 	)
 }
 
-/// Paints the 228px Finder-grade sidebar (View section, Quick Start or Folders tree, and Summary Card).
+/// Paints the 228px Finder-grade sidebar.
 pub fun PaintSidebar(
 	state: AcornDesktopState,
 	pal: AppPalette,
@@ -147,7 +248,7 @@ pub fun PaintSidebar(
 ) {
 	let sbH = winH - HEADER_H - STATUSBAR_H
 	let sbRect = gui.Rect.New(0.0, HEADER_H, SIDEBAR_W, sbH)
-	scene.PaintQuad(sbRect, pal.sidebarBg, gui.Corners.Zero(), pal.sidebarHairline, gui.Edges.Right(1.0))
+	scene.PaintQuad(sbRect, pal.sidebarBg, gui.Corners.Zero(), pal.sidebarHairline, gui.Edges.Right(0.5))
 	scene.PushClip(sbRect)
 
 	let secStyle = gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary }
@@ -161,87 +262,116 @@ pub fun PaintSidebar(
 		.Some(s) => s.info.recoveryDataBlocks + s.info.recoveryParityBlocks
 		.None => 0
 	}
-	let allRect = SidebarViewItemRect(0)
-	let rsRect = SidebarViewItemRect(1)
 	let allActive = !state.healthOpen && state.currentPrefix.Len() == 0
 	PaintSidebarRow(
 		var scene,
 		ts,
 		pal,
-		allRect,
+		SidebarViewItemRect(0),
 		icons.iconGrid,
 		pal.accent,
 		"全部文件",
 		"${totalItems}",
 		allActive,
-		RectContains(allRect, state.mouseX, state.mouseY),
+		state.hover == .SidebarItem(0),
 		0.0,
 	)
 	PaintSidebarRow(
 		var scene,
 		ts,
 		pal,
-		rsRect,
+		SidebarViewItemRect(1),
 		icons.iconShield,
 		pal.greenDot,
 		"自愈健康 (RS)",
 		"${rsCount}",
 		state.healthOpen,
-		RectContains(rsRect, state.mouseX, state.mouseY),
+		state.hover == .SidebarItem(1),
 		0.0,
 	)
 
+	let footerRect = SidebarFooterCardRect(winH)
 	if state.archivePath.Len() == 0 {
 		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(20.0, HEADER_H + 122.0), "快速开始", secStyle)
-		let q0 = SidebarQuickStartItemRect(0)
-		let q1 = SidebarQuickStartItemRect(1)
 		PaintSidebarRow(
 			var scene,
 			ts,
 			pal,
-			q0,
+			SidebarQuickStartItemRect(0),
 			icons.iconFolder,
 			pal.folderIcon,
 			"打开示例归档",
 			"",
 			false,
-			RectContains(q0, state.mouseX, state.mouseY),
+			state.hover == .SidebarItem(10),
 			0.0,
 		)
 		PaintSidebarRow(
 			var scene,
 			ts,
 			pal,
-			q1,
+			SidebarQuickStartItemRect(1),
 			icons.iconPlus,
 			pal.textSecondary,
 			"新建自愈包",
 			"",
 			false,
-			RectContains(q1, state.mouseX, state.mouseY),
+			state.hover == .SidebarItem(11),
 			0.0,
 		)
+
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(20.0, HEADER_H + 224.0), "打包预设", secStyle)
+		var pi: I64 = 0
+		for pi < 4 {
+			let pr = SidebarPresetRect(pi)
+			let preset = PackPreset.FromIndex(pi)
+			let isAct = state.packPreset == preset
+			let isHov = state.hover == .SidebarPreset(pi)
+			let pBg = if isAct {
+				pal.accentPillBg
+			} else if isHov {
+				pal.rowHover
+			} else {
+				pal.cardBg
+			}
+			let pBdr = if isAct {
+				pal.accentPillBorder
+			} else {
+				pal.cardBorder
+			}
+			let pFg = if isAct {
+				pal.accentPillText
+			} else {
+				pal.textSecondary
+			}
+			scene.PaintQuad(pr, pBg, gui.Corners.All(8.0), pBdr, gui.Edges.All(0.5))
+			PaintSingleLineCentered(var scene, ts, pr, preset.Label(), 11.0, pFg)
+			pi += 1
+		}
+
+		PaintSidebarDropModeToggle(state, pal, var scene, ts, winH)
+		PaintQuickTipsFooterCard(state, pal, icons, var scene, ts, footerRect, winH)
 	} else {
 		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(20.0, HEADER_H + 122.0), "文件夹", secStyle)
-		let rootRow = SidebarFolderItemRect(0)
 		PaintSidebarRow(
 			var scene,
 			ts,
 			pal,
-			rootRow,
+			SidebarFolderItemRect(0),
 			icons.iconFolder,
 			pal.folderIcon,
 			state.archiveTitle,
 			"",
 			!state.healthOpen && state.currentPrefix.Len() == 0,
-			RectContains(rootRow, state.mouseX, state.mouseY),
+			state.hover == .SidebarItem(20),
 			0.0,
 		)
+		let dropTrack = SidebarDropModeTrackRect(winH)
 		var fi: I64 = 0
 		for fi < state.folderPrefixes.Len() && fi < 7 {
 			let pref = state.folderPrefixes[fi]
 			let fr = SidebarFolderItemRect(fi + 1)
-			if fr.Bottom() > sbRect.Bottom() - 128.0 {
+			if fr.Bottom() > dropTrack.y - 10.0 {
 				break
 			}
 			let depth = FolderIndentDepth(pref)
@@ -256,14 +386,14 @@ pub fun PaintSidebar(
 				FormatFolderLeaf(pref),
 				"",
 				!state.healthOpen && state.currentPrefix == pref,
-				RectContains(fr, state.mouseX, state.mouseY),
+				state.hover == .SidebarItem(21 + fi),
 				indent,
 			)
 			fi += 1
 		}
+		PaintSidebarDropModeToggle(state, pal, var scene, ts, winH)
 		if let .Some(sess) = state.session {
-			let sumRect = gui.Rect.New(12.0, sbRect.Bottom() - 120.0, SIDEBAR_W - 24.0, 108.0)
-			PaintArchiveSummaryCard(sess, pal, var scene, ts, sumRect)
+			PaintArchiveSummaryCard(sess, pal, var scene, ts, footerRect)
 		}
 	}
 	scene.PopClip()

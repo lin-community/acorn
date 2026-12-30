@@ -1,0 +1,409 @@
+//! System Integration Center: live right-click menu status/install/uninstall, macOS Dock
+//! pinning, LaunchServices registration, Dock/Window multi-path drop handling, and
+//! lightweight `~/.acorn/desktop-prefs.ini` preference persistence.
+
+import acorn
+import std.fs
+import std.os
+import std.process
+
+fun ResolveUserHomeDir() -> String {
+	let h = os.Env("HOME")
+	if h.Len() > 0 {
+		return h
+	}
+	os.Env("USERPROFILE")
+}
+
+/// Resolves the active `Acorn.app` bundle path on macOS when running from or alongside a bundle.
+pub fun ResolveAcornAppBundlePath() -> String {
+	if let .Ok(exe) = os.Executable() {
+		let suf = ".app/Contents/MacOS/acorn-desktop"
+		if exe.EndsWith(suf) {
+			return exe[0..exe.Len() - suf.Len() + 4]
+		}
+	}
+	if fs.Exists("/Applications/Acorn.app") {
+		return "/Applications/Acorn.app"
+	}
+	if fs.Exists("dist/Acorn.app") {
+		return "dist/Acorn.app"
+	}
+	""
+}
+
+fun RunBestEffortProc(prog: String, args: List[String]) -> String {
+	var cmd = process.Command.New(prog)
+	var i: I64 = 0
+	for i < args.Len() {
+		cmd.Arg(args[i])
+		i += 1
+	}
+	match cmd.Output() {
+		.Ok(out) => out.stdout
+		.Err(_) => ""
+	}
+}
+
+/// Queries live right-click menu installation status using `acorn.BuildDesktopPlanWithOptions`.
+pub fun QueryDesktopIntegrationStatus(
+	style: acorn.DesktopMenuStyle,
+	lang: acorn.DesktopLang,
+	headless: Bool,
+) -> IntegrationStatusInfo {
+	let target = acorn.DetectHostDesktopTarget()
+	let home = ResolveUserHomeDir()
+	let bin = match os.Executable() {
+		.Ok(p) => if p.Len() > 0 { p } else { "acorn" }
+		.Err(_) => "acorn"
+	}
+	let appBundle = ResolveAcornAppBundlePath()
+	var info = IntegrationStatusInfo{ targetName: target.Name(); appBundlePath: appBundle }
+	if home.Len() > 0 {
+		if let .Ok(plan) = acorn.BuildDesktopPlanWithOptions(acorn.DesktopPlanOptions{
+			target: target
+			homeDir: home
+			binPath: bin
+			lang: lang
+			menuStyle: style
+		}) {
+			var present: I64 = 0
+			for f in plan.files {
+				if fs.Exists(f.path) {
+					present += 1
+				}
+			}
+			info.menuPresentCount = present
+			info.menuTotalCount = plan.files.Len()
+			info.menuInstalled = info.menuTotalCount > 0 && present == info.menuTotalCount
+		}
+	}
+	if !headless && os.HostOs() == "macos" {
+		let dockOut = RunBestEffortProc("defaults", ["read", "com.apple.dock", "persistent-apps"])
+		info.dockPinned = dockOut.Contains("Acorn.app")
+	}
+	info
+}
+
+fun SendMacNotification(msg: String, headless: Bool) {
+	if headless || os.HostOs() != "macos" {
+		return
+	}
+	let script = "display notification \"" + msg + #"" with title "Acorn 橡果""#
+	_ = RunBestEffortProc("osascript", ["-e", script])
+}
+
+fun RefreshMacLaunchServices(appBundle: String, headless: Bool) {
+	if headless || os.HostOs() != "macos" || appBundle.Len() == 0 {
+		return
+	}
+	_ = RunBestEffortProc(
+		"/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+		["-f", appBundle],
+	)
+}
+
+fun PrefsFilePath() -> String {
+	let home = ResolveUserHomeDir()
+	if home.Len() == 0 {
+		return ""
+	}
+	home + "/.acorn/desktop-prefs.ini"
+}
+
+/// Persists desktop preferences into `~/.acorn/desktop-prefs.ini` (skipped in headless tests).
+pub fun SaveDesktopPrefs(state: AcornDesktopState) {
+	if state.headlessTestMode {
+		return
+	}
+	let path = PrefsFilePath()
+	if path.Len() == 0 {
+		return
+	}
+	_ = fs.EnsureDir(DirName(path))
+	let themeStr = match state.themeChoice {
+		.MacOsLight => "light"
+		.MacOsDark => "dark"
+		.AcornForest => "forest"
+	}
+	let dropStr = match state.dropArchiveMode {
+		.OpenPreview => "preview"
+		.SmartExtractNow => "extract"
+	}
+	let txt = "theme=" + themeStr + "\n" + "menu_style=" + state.menuStyle.Name() + "\n" + "menu_lang=" +
+		state.menuLang.Name() + "\n" + "drop_archive_mode=" + dropStr + "\n" + "pack_preset=" +
+		"${state.packPreset.Index()}\n"
+	_ = fs.WriteText(path, txt)
+}
+
+/// Loads saved preferences from `~/.acorn/desktop-prefs.ini` (no-op in headless tests or if absent).
+pub fun LoadDesktopPrefs(var state: AcornDesktopState) {
+	if state.headlessTestMode {
+		return
+	}
+	let path = PrefsFilePath()
+	if path.Len() == 0 || !fs.Exists(path) {
+		return
+	}
+	let raw = match fs.ReadText(path) {
+		.Ok(s) => s
+		.Err(_) => return
+	}
+	let lines = SplitPreviewLines(raw, 64)
+	for line in lines {
+		if line.StartsWith("theme=") {
+			state.themeChoice = ThemeChoice.Parse(line[6..line.Len()])
+		} else if line.StartsWith("menu_style=") {
+			if let .Ok(st) = acorn.DesktopMenuStyle.Parse(line[11..line.Len()]) {
+				state.menuStyle = st
+			}
+		} else if line.StartsWith("menu_lang=") {
+			if let .Ok(lg) = acorn.DesktopLang.Parse(line[10..line.Len()]) {
+				state.menuLang = lg
+			}
+		} else if line.StartsWith("drop_archive_mode=") {
+			let v = line[18..line.Len()]
+			state.dropArchiveMode = if v == "extract" {
+				.SmartExtractNow
+			} else {
+				.OpenPreview
+			}
+		} else if line.StartsWith("pack_preset=") {
+			let v = line[12..line.Len()]
+			if v == "1" {
+				state.packPreset = .UniversalZip
+			} else if v == "2" {
+				state.packPreset = .FastTarZst
+			} else if v == "3" {
+				state.packPreset = .EncryptedVault
+			} else {
+				state.packPreset = .SelfHealAcorn
+			}
+		}
+	}
+}
+
+def AcornDesktopState {
+	/// Persists desktop preferences into `~/.acorn/desktop-prefs.ini` (skipped in headless tests).
+	pub fun SavePrefs(self) {
+		SaveDesktopPrefs(self)
+	}
+
+	/// Refreshes live OS right-click menu & Dock pin status snapshot.
+	pub fun RefreshIntegrationStatus(var self) {
+		self.integration = QueryDesktopIntegrationStatus(self.menuStyle, self.menuLang, self.headlessTestMode)
+		self.dirty = true
+	}
+
+	/// Opens the macOS Settings & System Integration sheet (`⌘,`) with fresh live status.
+	pub fun OpenSettingsSheet(var self) {
+		self.ctxMenuOpen = false
+		self.healthOpen = false
+		self.settingsOpen = true
+		self.RefreshIntegrationStatus()
+	}
+
+	/// Updates menu style preference and refreshes status.
+	pub fun SetMenuStyle(var self, st: acorn.DesktopMenuStyle) {
+		self.menuStyle = st
+		self.SavePrefs()
+		self.RefreshIntegrationStatus()
+	}
+
+	/// Updates menu language preference and refreshes status.
+	pub fun SetMenuLang(var self, lg: acorn.DesktopLang) {
+		self.menuLang = lg
+		self.SavePrefs()
+		self.RefreshIntegrationStatus()
+	}
+
+	/// Switches archive drop behavior (`打开预览` vs `直接智能解压`) and persists preference.
+	pub fun SetDropArchiveMode(var self, mode: DropArchiveMode) {
+		if self.dropArchiveMode == mode {
+			return
+		}
+		self.dropArchiveMode = mode
+		let lbl = if mode == .OpenPreview {
+			"打开预览"
+		} else {
+			"拖入即智能解压"
+		}
+		self.statusText = "拖放模式已切换 · ${lbl}"
+		self.SavePrefs()
+		self.dirty = true
+	}
+
+	/// Installs or updates right-click menus with active `(menuStyle, menuLang)` + LaunchServices refresh.
+	pub fun InstallConfiguredContextMenu(var self) -> Bool {
+		self.lastDialogAction = "install_menu"
+		let opts = acorn.DesktopInstallOptions{
+			dryRun: self.headlessTestMode
+			lang: self.menuLang
+			menuStyle: self.menuStyle
+		}
+		match acorn.InstallDesktop(opts) {
+			.Ok(rep) => {
+				RefreshMacLaunchServices(self.integration.appBundlePath, self.headlessTestMode)
+				self.RefreshIntegrationStatus()
+				if self.headlessTestMode {
+					self.integration.menuInstalled = true
+					self.integration.menuPresentCount = rep.paths.Len()
+					self.integration.menuTotalCount = rep.paths.Len()
+				}
+				self.statusText = "右键菜单已安装/更新（${rep.paths.Len()} 项）"
+				self.SetToast(
+					.Success,
+					"右键菜单已更新",
+					"风格：${self.menuStyle.Name()} · 已注册 ${rep.paths.Len()} 项",
+				)
+				true
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "安装右键菜单失败", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Completely uninstalls all Acorn right-click menus with zero leftovers.
+	pub fun UninstallConfiguredContextMenu(var self) -> Bool {
+		self.lastDialogAction = "uninstall_menu"
+		let opts = acorn.DesktopInstallOptions{
+			dryRun: self.headlessTestMode
+			lang: self.menuLang
+			menuStyle: self.menuStyle
+		}
+		match acorn.UninstallDesktop(opts) {
+			.Ok(_) => {
+				self.RefreshIntegrationStatus()
+				if self.headlessTestMode {
+					self.integration.menuInstalled = false
+					self.integration.menuPresentCount = 0
+				}
+				self.statusText = "右键菜单已彻底卸载清理"
+				self.SetToast(.Info, "右键菜单已卸载", "所有 Acorn 快捷菜单均已清理")
+				true
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "卸载右键菜单失败", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Pins or unpins `Acorn.app` on the macOS Dock (executes ONLY on explicit user click).
+	pub fun ToggleMacDockPinAction(var self) -> Bool {
+		self.lastDialogAction = "toggle_dock"
+		if self.headlessTestMode {
+			self.integration.dockPinned = !self.integration.dockPinned
+			let msg = if self.integration.dockPinned {
+				"已固定到程序坞 (模拟)"
+			} else {
+				"已从程序坞移除 (模拟)"
+			}
+			self.SetToast(.Success, "程序坞集成", msg)
+			return true
+		}
+		if os.HostOs() != "macos" {
+			self.SetToast(.Info, "程序坞集成", "仅在 macOS 上支持固定到程序坞 (Dock)")
+			return false
+		}
+		let appPath = if self.integration.appBundlePath.Len() > 0 {
+			self.integration.appBundlePath
+		} else {
+			ResolveAcornAppBundlePath()
+		}
+		if appPath.Len() == 0 {
+			self.SetToast(.Warning, "未找到 Acorn.app", "请先从 Acorn.app 启动或将其放入 /Applications")
+			return false
+		}
+		if !self.integration.dockPinned {
+			let xmlEntry = "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>" +
+				appPath +
+				"</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>"
+			_ = RunBestEffortProc("defaults", ["write", "com.apple.dock", "persistent-apps", "-array-add", xmlEntry])
+			_ = RunBestEffortProc("killall", ["Dock"])
+			self.RefreshIntegrationStatus()
+			self.SetToast(
+				.Success,
+				"已固定到程序坞",
+				"拖放任意文件到 Dock 橡果图标即可一键打包或解压",
+			)
+			return true
+		}
+		let py = "import plistlib, os, subprocess; p=os.path.expanduser('~/Library/Preferences/com.apple.dock.plist'); d=plistlib.load(open(p,'rb')); d['persistent-apps']=[x for x in d.get('persistent-apps',[]) if 'Acorn.app' not in str(x)]; plistlib.dump(d, open(p,'wb')); subprocess.run(['killall','Dock'])"
+		_ = RunBestEffortProc("python3", ["-c", py])
+		self.RefreshIntegrationStatus()
+		self.SetToast(.Info, "已从程序坞移除", "Acorn.app 已从 macOS Dock 移除")
+		true
+	}
+
+	/// Handles multi-path Dock or window `WindowEvent.FileDrop{ paths }` honoring `dropArchiveMode`
+	/// and active `packPreset`.
+	pub fun HandleDroppedPaths(var self, paths: List[String]) -> Bool {
+		self.dragActive = false
+		if paths.Len() == 0 {
+			return false
+		}
+		let cleanPaths: List[String] = []
+		for raw in paths {
+			let p = SanitizePastedPath(raw)
+			if p.Len() > 0 {
+				cleanPaths.Push(p)
+			}
+		}
+		if cleanPaths.Len() == 0 {
+			return false
+		}
+		var allArchives = true
+		for p in cleanPaths {
+			if !IsSupportedArchivePath(p) {
+				allArchives = false
+				break
+			}
+		}
+		if allArchives {
+			if self.dropArchiveMode == .OpenPreview {
+				return match self.OpenArchivePath(cleanPaths[0]) {
+					.Ok(_) => true
+					.Err(_) => false
+				}
+			}
+			var totalExtracted: I64 = 0
+			var okCount: I64 = 0
+			for p in cleanPaths {
+				match acorn.ExtractFileSmart(p, DirName(p), self.CurrentExtractOptions()) {
+					.Ok(res) => {
+						totalExtracted += res.1
+						okCount += 1
+					}
+					.Err(err) => self.SetToast(.Error, "拖入智能解压失败", err.ToString())
+				}
+			}
+			if okCount > 0 {
+				let msg = "已智能解压 ${okCount} 个归档（共 ${totalExtracted} 项）"
+				self.statusText = msg
+				self.SetToast(.Success, "拖入智能解压完成", msg)
+				SendMacNotification(msg, self.headlessTestMode)
+				return true
+			}
+			return false
+		}
+		// Non-archive files/folders -> immediate Quick-Pack using active packPreset!
+		let fmt = self.packPreset.ArchiveFormat()
+		let opts = BuildPresetPackOptions(self.packPreset, .None)
+		match acorn.QuickPackFile(cleanPaths, fmt, "", opts) {
+			.Ok(res) => {
+				_ = self.OpenArchivePath(res.0)
+				let msg = "${BaseName(res.0)} · ${FormatByteSize(res.1)}"
+				self.SetToast(.Success, "拖入一键打包完成", msg)
+				SendMacNotification("一键打包完成：" + BaseName(res.0), self.headlessTestMode)
+				true
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "拖入打包失败", err.ToString())
+				false
+			}
+		}
+	}
+}

@@ -1,0 +1,482 @@
+//! Smart Path Address Bar sanitizer, 4 Pack Presets, Quick-Pack, multi-select extraction,
+//! in-place Smart Extract, and clipboard helpers for `AcornDesktopState`.
+
+import acorn
+import dialogs
+import std.fs
+import std.os
+
+fun HexDigitValue(b: U8) -> I64 {
+	if b >= b'0' && b <= b'9' {
+		return (b - b'0') as I64
+	}
+	if b >= b'a' && b <= b'f' {
+		return (b - b'a') as I64 + 10
+	}
+	if b >= b'A' && b <= b'F' {
+		return (b - b'A') as I64 + 10
+	}
+	-1
+}
+
+fun DecodePercentUtf8(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		if s.ByteAt(i) == b'%' && i + 2 < s.Len() {
+			let hi = HexDigitValue(s.ByteAt(i + 1))
+			let lo = HexDigitValue(s.ByteAt(i + 2))
+			if hi >= 0 && lo >= 0 {
+				sb.AppendByte((hi * 16 + lo) as U8)
+				i += 3
+				continue
+			}
+		}
+		sb.AppendByte(s.ByteAt(i))
+		i += 1
+	}
+	sb.Build()
+}
+
+fun TrimSpaceBytes(s: String) -> String {
+	var lo: I64 = 0
+	var hi: I64 = s.Len()
+	for lo < hi {
+		let b = s.ByteAt(lo)
+		if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
+			lo += 1
+		} else {
+			break
+		}
+	}
+	for hi > lo {
+		let b = s.ByteAt(hi - 1)
+		if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
+			hi -= 1
+		} else {
+			break
+		}
+	}
+	s[lo..hi]
+}
+
+/// Sanitizes pasted OS/terminal/Finder paths: trims whitespace/newlines, strips surrounding
+/// `'...'` / `"..."` quotes, decodes `file://` URIs & `%XX` escapes, and expands leading `~/`.
+pub fun SanitizePastedPath(raw: String) -> String {
+	var s = TrimSpaceBytes(raw)
+	// Strip surrounding single or double quotes (common from terminal drag/copy).
+	var stripped = true
+	for stripped && s.Len() >= 2 {
+		stripped = false
+		let first = s.ByteAt(0)
+		let last = s.ByteAt(s.Len() - 1)
+		if (first == b'\'' && last == b'\'') || (first == b'"' && last == b'"') {
+			s = TrimSpaceBytes(s[1..s.Len() - 1])
+			stripped = true
+		}
+	}
+	if s.StartsWith("file://localhost/") {
+		s = DecodePercentUtf8(s[16..s.Len()])
+	} else if s.StartsWith("file://") {
+		s = DecodePercentUtf8(s[7..s.Len()])
+	} else if s.Contains("%20") || s.Contains("%2F") || s.Contains("%2f") {
+		s = DecodePercentUtf8(s)
+	}
+	if s == "~" || s.StartsWith("~/") {
+		let home = os.Env("HOME")
+		let resolvedHome = if home.Len() > 0 {
+			home
+		} else {
+			os.Env("USERPROFILE")
+		}
+		if resolvedHome.Len() > 0 {
+			if s.Len() == 1 {
+				s = resolvedHome
+			} else {
+				s = resolvedHome + s[1..s.Len()]
+			}
+		}
+	}
+	s
+}
+
+/// Returns `true` when `path` ends with a supported archive extension.
+pub fun IsSupportedArchivePath(path: String) -> Bool {
+	acorn.DetectFormatFromPath(path) != .None
+}
+
+/// Builds `acorn.PackOptions` matching the chosen `PackPreset` and optional vault password.
+pub fun BuildPresetPackOptions(preset: PackPreset, vaultPw: ?String) -> acorn.PackOptions {
+	match preset {
+		.SelfHealAcorn => acorn.PackOptions{
+			codec: .Zstd
+			level: 3
+			solid: true
+			recoveryPercent: 5
+		}
+		.UniversalZip => acorn.PackOptions{
+			codec: .Gzip
+			level: 6
+			solid: false
+			recoveryPercent: 0
+		}
+		.FastTarZst => acorn.PackOptions{
+			codec: .Zstd
+			level: 3
+			solid: false
+			recoveryPercent: 0
+		}
+		.EncryptedVault => acorn.PackOptions{
+			codec: .Zstd
+			level: 3
+			solid: true
+			recoveryPercent: 10
+			password: vaultPw
+			hideNames: vaultPw != .None
+		}
+	}
+}
+
+def AcornDesktopState {
+	/// Switches the active Quick-Pack / New-Pack preset (`0..3`).
+	pub fun SetPackPreset(var self, preset: PackPreset) {
+		if self.packPreset == preset {
+			return
+		}
+		self.packPreset = preset
+		self.statusText = "打包预设已切换 · ${preset.Label()}"
+		self.dirty = true
+	}
+
+	/// Focuses the Smart Path Address Bar and selects all existing text for instant overwrite.
+	pub fun FocusAddressBar(var self) {
+		self.searchFocused = false
+		self.addressFocused = true
+		self.addressSelectAll = self.addressText.Len() > 0
+		self.dirty = true
+	}
+
+	/// Appends a typed UTF-8 codepoint into the Smart Path Address Bar.
+	pub fun AppendAddressCodepoint(var self, cp: U32) -> Bool {
+		if cp < 32u32 || cp == 127u32 {
+			return false
+		}
+		let ch = EncodeUtf8Codepoint(cp)
+		if ch.Len() == 0 {
+			return false
+		}
+		if self.addressSelectAll {
+			self.addressText = ch
+			self.addressSelectAll = false
+		} else if self.addressText.Len() < 1024 {
+			self.addressText = self.addressText + ch
+		}
+		self.dirty = true
+		true
+	}
+
+	/// Removes the last UTF-8 codepoint (or clears when select-all is active) in the Address Bar.
+	pub fun BackspaceAddressText(var self) -> Bool {
+		if self.addressText.Len() == 0 {
+			return false
+		}
+		if self.addressSelectAll {
+			self.addressText = ""
+			self.addressSelectAll = false
+		} else {
+			self.addressText = PopLastUtf8Char(self.addressText)
+		}
+		self.dirty = true
+		true
+	}
+
+	/// Handles OS clipboard paste (`Cmd/Ctrl+V`): feeds Search when search-focused, otherwise
+	/// sanitizes and populates the Smart Path Address Bar (even from Empty State!).
+	pub fun PasteTextIntoActiveField(var self, rawClip: String) -> Bool {
+		let trimmed = TrimSpaceBytes(rawClip)
+		if trimmed.Len() == 0 {
+			return false
+		}
+		if self.searchFocused && self.archivePath.Len() > 0 {
+			var clean = trimmed
+			if clean.Len() > 64 {
+				clean = clean[0..64]
+			}
+			self.searchQuery = clean
+			self.RebuildVisibleEntries()
+			return true
+		}
+		let cleanPath = SanitizePastedPath(trimmed)
+		self.addressText = cleanPath
+		self.addressFocused = true
+		self.addressSelectAll = false
+		self.searchFocused = false
+		self.statusText = "已粘贴路径 · 按 Enter 直达打开或打包"
+		self.dirty = true
+		true
+	}
+
+	/// Requests copying the current BLAKE3 hash (when previewing) or archive/address path to OS clipboard.
+	pub fun RequestCopyContext(var self) -> Bool {
+		if self.previewOpen && self.selectedRow >= 0 && self.selectedRow < self.visibleEntries.Len() {
+			let hash = self.visibleEntries[self.selectedRow].blake3Hex
+			if hash.Len() > 0 {
+				self.pendingClipWrite = .Some(hash)
+				self.SetToast(.Success, "已复制 BLAKE3 哈希", hash)
+				return true
+			}
+		}
+		let target = if self.archivePath.Len() > 0 {
+			self.archivePath
+		} else {
+			self.addressText
+		}
+		if target.Len() == 0 {
+			return false
+		}
+		self.pendingClipWrite = .Some(target)
+		self.SetToast(.Success, "已复制路径", BaseName(target))
+		true
+	}
+
+	/// Copies the currently previewed file's BLAKE3 hash to OS clipboard with Toast feedback.
+	pub fun CopyPreviewHash(var self) -> Bool {
+		if self.selectedRow < 0 || self.selectedRow >= self.visibleEntries.Len() {
+			return false
+		}
+		let hash = self.visibleEntries[self.selectedRow].blake3Hex
+		if hash.Len() == 0 {
+			self.SetToast(.Info, "无哈希摘要", "当前格式条目未包含 BLAKE3 摘要")
+			return false
+		}
+		self.pendingClipWrite = .Some(hash)
+		self.SetToast(.Success, "已复制 BLAKE3 哈希", hash)
+		true
+	}
+
+	/// Returns the smart right-side action label for the Address Bar pill.
+	pub fun AddressBarActionLabel(self) -> String {
+		let clean = SanitizePastedPath(self.addressText)
+		if clean.Len() == 0 {
+			return "前往 ↵"
+		}
+		if IsSupportedArchivePath(clean) {
+			return "打开 ↵"
+		}
+		if fs.Exists(clean) {
+			return self.packPreset.ActionLabel()
+		}
+		"前往 ↵"
+	}
+
+	/// Atomically packs `inputs` into `outputPath` honoring the active `packPreset` and opens it.
+	pub fun PackPathsAndOpen(var self, inputs: List[String], outputPath: String) -> Bool {
+		if inputs.Len() == 0 || outputPath.Len() == 0 {
+			self.SetToast(.Warning, "新建压缩", "请至少选择一个文件并指定输出路径")
+			return false
+		}
+		var vaultPw: ?String = .None
+		if self.packPreset == .EncryptedVault && !self.headlessTestMode {
+			let opts = dialogs.InputBoxOptions.New("设置保险箱密码", "请输入 AES-256-GCM 加密密码")
+			match dialogs.PasswordBoxWithFallback(opts) {
+				.Ok(.Some(pw)) => {
+					if pw.Len() == 0 {
+						return false
+					}
+					vaultPw = .Some(pw)
+				}
+				_ => return false
+			}
+		}
+		let ext = self.packPreset.ArchiveFormat().Extension()
+		let finalPath = if acorn.DetectFormatFromPath(outputPath) == .None {
+			outputPath + ext
+		} else {
+			outputPath
+		}
+		let packOpts = BuildPresetPackOptions(self.packPreset, vaultPw)
+		match acorn.PackPathsToFile(inputs, finalPath, packOpts) {
+			.Ok(written) => match self.OpenArchivePathWithPassword(finalPath, vaultPw) {
+				.Ok(_) => {
+					self.SetToast(.Success, "归档已创建", "${BaseName(finalPath)} · ${FormatByteSize(written)}")
+					true
+				}
+				.Err(_) => false
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "创建压缩失败", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Submits the Smart Path Address Bar: opens archives immediately, or Quick-Packs any existing
+	/// folder/file beside itself using the active `packPreset` and opens the resulting archive.
+	pub fun SubmitAddressBar(var self) -> Bool {
+		let clean = SanitizePastedPath(self.addressText)
+		self.addressText = clean
+		self.addressFocused = false
+		self.addressSelectAll = false
+		if clean.Len() == 0 {
+			self.SetToast(.Info, "智能地址栏", "请输入或 ⌘V 粘贴压缩包或文件夹路径")
+			return false
+		}
+		if IsSupportedArchivePath(clean) {
+			return match self.OpenArchivePath(clean) {
+				.Ok(_) => true
+				.Err(_) => false
+			}
+		}
+		if !fs.Exists(clean) {
+			self.SetToast(.Error, "路径不存在", clean)
+			return false
+		}
+		var vaultPw: ?String = .None
+		if self.packPreset == .EncryptedVault && !self.headlessTestMode {
+			let opts = dialogs.InputBoxOptions.New(
+				"设置保险箱密码",
+				"为「${BaseName(clean)}」设置加密密码",
+			)
+			match dialogs.PasswordBoxWithFallback(opts) {
+				.Ok(.Some(pw)) => {
+					if pw.Len() == 0 {
+						return false
+					}
+					vaultPw = .Some(pw)
+				}
+				_ => return false
+			}
+		}
+		let fmt = self.packPreset.ArchiveFormat()
+		let opts = BuildPresetPackOptions(self.packPreset, vaultPw)
+		match acorn.QuickPackFile([clean], fmt, "", opts) {
+			.Ok(res) => match self.OpenArchivePathWithPassword(res.0, vaultPw) {
+				.Ok(_) => {
+					self.SetToast(.Success, "一键打包完成", "${BaseName(res.0)} · ${FormatByteSize(res.1)}")
+					true
+				}
+				.Err(_) => false
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "快速打包失败", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Instant In-Place Smart Extract (`Shift+E` / ContextMenu): extracts directly beside archive.
+	pub fun SmartExtractInPlace(var self) -> Bool {
+		if self.archivePath.Len() == 0 {
+			self.SetToast(.Info, "未打开归档", "请先打开归档再执行同级解压")
+			return false
+		}
+		let destDir = DirName(self.archivePath)
+		match self.SmartExtractToDir(destDir) {
+			.Ok(_) => true
+			.Err(_) => false
+		}
+	}
+
+	/// Returns paths of all rows currently checked via multi-select checkboxes (`X` or checkbox click).
+	pub fun SelectedEntryPaths(self) -> List[String] {
+		let out: List[String] = []
+		var i: I64 = 0
+		for i < self.visibleEntries.Len() {
+			let isSel = match self.multiSelected.Get(i) {
+				.Some(v) => v
+				.None => false
+			}
+			if isSel {
+				out.Push(self.visibleEntries[i].path)
+			}
+			i += 1
+		}
+		out
+	}
+
+	/// Extracts ONLY the checked multi-selected entries into `destDir` via `acorn.ExtractSelectedToDir`.
+	pub fun ExtractSelectedToDir(var self, destDir: String) -> I64 ! String {
+		if self.archivePath.Len() == 0 {
+			return .Err("no archive loaded")
+		}
+		let paths = self.SelectedEntryPaths()
+		if paths.Len() == 0 {
+			return .Err("no entries selected")
+		}
+		match acorn.ExtractSelectedToDir(self.archivePath, paths, destDir, self.CurrentExtractOptions()) {
+			.Ok(cnt) => {
+				self.statusText = "已提取选中 ${cnt} 项至 ${BaseName(destDir)}"
+				self.SetToast(.Success, "选中提取完成", "已提取 ${cnt} 项至 ${BaseName(destDir)}")
+				.Ok(cnt)
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "提取选中失败", err.ToString())
+				.Err(err.ToString())
+			}
+		}
+	}
+
+	/// Prompts for a folder (or extracts selected if `multiSelectedCount > 0`, else Smart Extract).
+	pub fun SmartOrSelectedExtractDialog(var self) -> Bool {
+		if self.multiSelectedCount == 0 {
+			return self.SmartExtractDialog()
+		}
+		if self.archivePath.Len() == 0 {
+			return false
+		}
+		self.lastDialogAction = "extract_selected"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let opts = dialogs.FolderOptions
+			.New()
+			.WithTitle("选择目标目录（提取 ${self.multiSelectedCount} 项）")
+		match dialogs.SelectFolderWithFallback(opts) {
+			.Ok(.Some(dir)) => match self.ExtractSelectedToDir(dir) {
+				.Ok(_) => true
+				.Err(_) => false
+			}
+			_ => false
+		}
+	}
+
+	/// Extracts only the currently previewed file into `destDir` via `acorn.ExtractSelectedToDir`.
+	pub fun ExtractPreviewEntryToDir(var self, destDir: String) -> Bool {
+		if self.archivePath.Len() == 0 {
+			return false
+		}
+		let entryPath = match self.previewEntry {
+			.Some(p) => p.path
+			.None => return false
+		}
+		match acorn.ExtractSelectedToDir(self.archivePath, [entryPath], destDir, self.CurrentExtractOptions()) {
+			.Ok(cnt) => {
+				self.statusText = "已提取「${BaseName(entryPath)}」至 ${BaseName(destDir)}"
+				self.SetToast(.Success, "单文件提取完成", "${BaseName(entryPath)} (${cnt} 项)")
+				true
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "单文件提取失败", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Prompts for a target folder and extracts only the currently previewed file.
+	pub fun ExtractPreviewEntryDialog(var self) -> Bool {
+		if self.previewEntry == .None || self.archivePath.Len() == 0 {
+			return false
+		}
+		self.lastDialogAction = "extract_preview"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let opts = dialogs.FolderOptions.New().WithTitle("选择保存目录（提取此文件）")
+		match dialogs.SelectFolderWithFallback(opts) {
+			.Ok(.Some(dir)) => self.ExtractPreviewEntryToDir(dir)
+			_ => false
+		}
+	}
+}

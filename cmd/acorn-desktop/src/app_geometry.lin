@@ -1,0 +1,387 @@
+//! Shared layout constants, hit-test geometry, and `ComputeHoverZone` for `acorn-desktop`
+//! (single source of truth for rendering, hover feedback, and click dispatch).
+
+import gui
+
+pub const DESKTOP_VERSION: String = "0.2.2"
+pub const HEADER_H: F64 = 54.0
+pub const STATUSBAR_H: F64 = 28.0
+pub const SIDEBAR_W: F64 = 228.0
+pub const ADDRESS_BAR_H: F64 = 44.0
+pub const BREADCRUMB_H: F64 = 38.0
+pub const TABLE_HEADER_H: F64 = 30.0
+pub const TABLE_ROW_H: F64 = 30.0
+pub const TABLE_CHECK_COL_W: F64 = 28.0
+pub const PREVIEW_W: F64 = 320.0
+pub const PREVIEW_LINE_H: F64 = 18.0
+pub const HERO_CARD_W: F64 = 528.0
+pub const HERO_CARD_H: F64 = 368.0
+pub const SEARCH_BAR_W: F64 = 190.0
+
+const CTX_MENU_W: F64 = 222.0
+const CTX_ROW_H: F64 = 26.0
+const CTX_SEP_H: F64 = 9.0
+const CTX_TOTAL_H: F64 = 236.0
+const MODAL_W: F64 = 524.0
+const MODAL_H: F64 = 328.0
+
+/// Returns the 5 unified-header toolbar button rectangles.
+pub fun ToolbarButtonRects() -> List[gui.Rect] {
+	let y = 12.0
+	let h = 30.0
+	let gap = 7.0
+	let widths: List[F64] = [72.0, 96.0, 114.0, 96.0, 96.0]
+	let out: List[gui.Rect] = []
+	var x = 184.0
+	var i: I64 = 0
+	for i < widths.Len() {
+		let w = widths[i]
+		out.Push(gui.Rect.New(x, y, w, h))
+		x += w + gap
+		i += 1
+	}
+	out
+}
+
+/// Returns the right-aligned macOS Segmented Control track rectangle for `(浅色 | 深色 | 森林)`.
+pub fun ThemeSegmentTrackRect(winW: F64) -> gui.Rect {
+	let trackW = 156.0
+	let trackH = 30.0
+	let x = if winW - 54.0 - trackW > 688.0 {
+		winW - 54.0 - trackW
+	} else {
+		688.0
+	}
+	gui.Rect.New(x, 12.0, trackW, trackH)
+}
+
+/// Returns the top-right Settings gear button (`⌘,`) rectangle.
+pub fun SettingsBtnRect(winW: F64) -> gui.Rect {
+	let x = if winW - 16.0 - 30.0 > 852.0 {
+		winW - 16.0 - 30.0
+	} else {
+		852.0
+	}
+	gui.Rect.New(x, 12.0, 30.0, 30.0)
+}
+
+/// Returns the 3 individual segment rectangles (`0=浅色`, `1=深色`, `2=森林`).
+pub fun ThemeSegmentRects(winW: F64) -> List[gui.Rect] {
+	let tr = ThemeSegmentTrackRect(winW)
+	let pad = 3.0
+	let segW = (tr.width - pad * 2.0) / 3.0
+	let segH = tr.height - pad * 2.0
+	[
+		gui.Rect.New(tr.x + pad, tr.y + pad, segW, segH),
+		gui.Rect.New(tr.x + pad + segW, tr.y + pad, segW, segH),
+		gui.Rect.New(tr.x + pad + segW * 2.0, tr.y + pad, segW, segH),
+	]
+}
+
+/// Computes the main content canvas rectangle right of the sidebar and between header & status bar.
+pub fun MainContentRect(winW: F64, winH: F64, previewOpen: Bool) -> gui.Rect {
+	let pw = if previewOpen { PREVIEW_W } else { 0.0 }
+	let w = if winW - SIDEBAR_W - pw > 80.0 {
+		winW - SIDEBAR_W - pw
+	} else {
+		80.0
+	}
+	let h = if winH - HEADER_H - STATUSBAR_H > 80.0 {
+		winH - HEADER_H - STATUSBAR_H
+	} else {
+		80.0
+	}
+	gui.Rect.New(SIDEBAR_W, HEADER_H, w, h)
+}
+
+/// Top editable Smart Path Address Bar strip (ALWAYS visible in Empty & Open states).
+pub fun AddressBarStripRect(mainRect: gui.Rect) -> gui.Rect {
+	gui.Rect.New(mainRect.x, mainRect.y, mainRect.width, ADDRESS_BAR_H)
+}
+
+/// Inner Safari/Finder-style rounded Address Bar pill (`h=32px`, `rounded=9px`).
+pub fun AddressBarPillRect(mainRect: gui.Rect) -> gui.Rect {
+	let w = if mainRect.width - 28.0 > 140.0 {
+		mainRect.width - 28.0
+	} else {
+		140.0
+	}
+	gui.Rect.New(mainRect.x + 14.0, mainRect.y + 6.0, w, 32.0)
+}
+
+/// Right-side smart action pill button (`打开 ↵` / `打包 .acorn ↵` / `前往 ↵`) inside the Address Bar.
+pub fun AddressBarActionBtnRect(pill: gui.Rect) -> gui.Rect {
+	let w = 96.0
+	gui.Rect.New(pill.Right() - w - 5.0, pill.y + 5.0, w, 22.0)
+}
+
+/// Clear (`×`) button just left of the smart action pill inside the Address Bar.
+pub fun AddressBarClearBtnRect(pill: gui.Rect) -> gui.Rect {
+	let act = AddressBarActionBtnRect(pill)
+	gui.Rect.New(act.x - 24.0, pill.y + 7.0, 18.0, 18.0)
+}
+
+/// Computes the centered `528x368` Empty-State Hero Card rectangle below the Address Bar.
+pub fun HeroCardRect(mainRect: gui.Rect) -> gui.Rect {
+	let body = gui.Rect.New(
+		mainRect.x,
+		mainRect.y + ADDRESS_BAR_H,
+		mainRect.width,
+		if mainRect.height - ADDRESS_BAR_H > 120.0 {
+			mainRect.height - ADDRESS_BAR_H
+		} else {
+			120.0
+		},
+	)
+	let w = if body.width - 48.0 < HERO_CARD_W {
+		if body.width - 48.0 > 280.0 {
+			body.width - 48.0
+		} else {
+			280.0
+		}
+	} else {
+		HERO_CARD_W
+	}
+	let h = if body.height - 28.0 < HERO_CARD_H {
+		if body.height - 28.0 > 240.0 {
+			body.height - 28.0
+		} else {
+			240.0
+		}
+	} else {
+		HERO_CARD_H
+	}
+	let x = body.x + (body.width - w) * 0.5
+	let y = body.y + (body.height - h) * 0.5 - 4.0
+	gui.Rect.New(x, if y < body.y + 10.0 { body.y + 10.0 } else { y }, w, h)
+}
+
+/// Primary CTA button (`打开归档`, `h=40px`) inside the centered Hero Card.
+pub fun HeroPrimaryBtnRect(card: gui.Rect) -> gui.Rect {
+	let btnW = 152.0
+	let btnH = 40.0
+	let gap = 12.0
+	let totalW = btnW * 2.0 + gap
+	let startX = card.x + (card.width - totalW) * 0.5
+	gui.Rect.New(startX, card.y + 186.0, btnW, btnH)
+}
+
+/// Secondary CTA button (`新建压缩`, `h=40px`) inside the centered Hero Card.
+pub fun HeroSecondaryBtnRect(card: gui.Rect) -> gui.Rect {
+	let p = HeroPrimaryBtnRect(card)
+	gui.Rect.New(p.Right() + 12.0, p.y, p.width, p.height)
+}
+
+/// Bounding strip for the centered 6 format micro-chips inside the Hero Card.
+pub fun HeroDropStripRect(card: gui.Rect) -> gui.Rect {
+	let w = if card.width - 56.0 > 220.0 {
+		card.width - 56.0
+	} else {
+		card.width - 24.0
+	}
+	gui.Rect.New(card.x + (card.width - w) * 0.5, card.y + 248.0, w, 26.0)
+}
+
+/// Sidebar primary view rows (`0=全部文件`, `1=自愈健康 (RS)`).
+pub fun SidebarViewItemRect(idx: I64) -> gui.Rect {
+	let topY = HEADER_H + 38.0 + idx as F64 * 34.0
+	gui.Rect.New(12.0, topY, SIDEBAR_W - 24.0, 30.0)
+}
+
+/// Sidebar empty-state quick start rows (`0=打开示例归档`, `1=新建自愈包`).
+pub fun SidebarQuickStartItemRect(idx: I64) -> gui.Rect {
+	let topY = HEADER_H + 144.0 + idx as F64 * 34.0
+	gui.Rect.New(12.0, topY, SIDEBAR_W - 24.0, 30.0)
+}
+
+/// Sidebar empty-state 4 Pack Preset pill rectangles (2x2 grid below Quick Start).
+pub fun SidebarPresetRect(idx: I64) -> gui.Rect {
+	let baseY = HEADER_H + 246.0
+	let col = idx % 2
+	let row = idx / 2
+	let gap = 6.0
+	let cellW = (SIDEBAR_W - 24.0 - gap) * 0.5
+	let cellH = 26.0
+	gui.Rect.New(12.0 + col as F64 * (cellW + gap), baseY + row as F64 * (cellH + gap), cellW, cellH)
+}
+
+/// Sidebar folder rows when an archive is open (`0=root`, `1..8=folderPrefixes[idx-1]`).
+pub fun SidebarFolderItemRect(idx: I64) -> gui.Rect {
+	let topY = HEADER_H + 144.0 + idx as F64 * 30.0
+	gui.Rect.New(12.0, topY, SIDEBAR_W - 24.0, 26.0)
+}
+
+/// Compact Dock Drop Mode toggle pill track (`打开预览` ⇄ `拖入即解压`) right above footer card.
+pub fun SidebarDropModeTrackRect(winH: F64) -> gui.Rect {
+	let sbBottom = winH - STATUSBAR_H
+	gui.Rect.New(12.0, sbBottom - 134.0, SIDEBAR_W - 24.0, 26.0)
+}
+
+/// Individual segment rectangles (`0=打开预览`, `1=拖入即解压`) inside the Sidebar Drop Mode toggle.
+pub fun SidebarDropModeSegRects(winH: F64) -> List[gui.Rect] {
+	let tr = SidebarDropModeTrackRect(winH)
+	let segW = (tr.width - 6.0) * 0.5
+	[
+		gui.Rect.New(tr.x + 3.0, tr.y + 3.0, segW, tr.height - 6.0),
+		gui.Rect.New(tr.x + 3.0 + segW, tr.y + 3.0, segW, tr.height - 6.0),
+	]
+}
+
+/// Bottom sidebar card rectangle (`Archive Summary Card` when open, `Quick Tips Card` when empty).
+pub fun SidebarFooterCardRect(winH: F64) -> gui.Rect {
+	let sbBottom = winH - STATUSBAR_H
+	gui.Rect.New(12.0, sbBottom - 102.0, SIDEBAR_W - 24.0, 92.0)
+}
+
+/// Clickable `安装右键菜单` button inside the empty-state Sidebar Quick Tips card.
+pub fun SidebarInstallMenuBtnRect(winH: F64) -> gui.Rect {
+	let card = SidebarFooterCardRect(winH)
+	gui.Rect.New(card.x + 10.0, card.Bottom() - 36.0, card.width - 20.0, 26.0)
+}
+
+/// Breadcrumb Bar rectangle (below Address Bar when an archive is open).
+pub fun BreadcrumbBarRect(mainRect: gui.Rect) -> gui.Rect {
+	gui.Rect.New(mainRect.x, mainRect.y + ADDRESS_BAR_H, mainRect.width, BREADCRUMB_H)
+}
+
+/// Explorer Table rectangle (below Address Bar + Breadcrumb Bar).
+pub fun ExplorerTableRect(mainRect: gui.Rect) -> gui.Rect {
+	let top = mainRect.y + ADDRESS_BAR_H + BREADCRUMB_H
+	gui.Rect.New(mainRect.x, top, mainRect.width, if mainRect.Bottom() - top > 60.0 {
+		mainRect.Bottom() - top
+	} else {
+		60.0
+	})
+}
+
+/// Right-aligned `190px` rounded Search Pill rectangle inside the Breadcrumb Bar.
+pub fun BreadcrumbSearchRect(crumbRect: gui.Rect) -> gui.Rect {
+	let w = if crumbRect.width > 340.0 {
+		SEARCH_BAR_W
+	} else {
+		136.0
+	}
+	gui.Rect.New(crumbRect.Right() - 14.0 - w, crumbRect.y + 7.0, w, 24.0)
+}
+
+/// Clear (`×`) button inside the right edge of the Search Pill.
+pub fun BreadcrumbSearchClearRect(searchRect: gui.Rect) -> gui.Rect {
+	gui.Rect.New(searchRect.Right() - 22.0, searchRect.y + 3.0, 18.0, 18.0)
+}
+
+/// Returns the 4 table column header rectangles `[名称, 大小, 类型, BLAKE3]`.
+pub fun TableColumnHeaderRects(tableRect: gui.Rect) -> List[gui.Rect] {
+	let colSizeW = 92.0
+	let colKindW = 72.0
+	let colHashW = 104.0
+	let padX = 16.0
+	let xCheck = tableRect.x + padX
+	let xName = xCheck + TABLE_CHECK_COL_W
+	let nameW = if tableRect.width - padX * 2.0 - TABLE_CHECK_COL_W - colSizeW - colKindW - colHashW > 130.0 {
+		tableRect.width - padX * 2.0 - TABLE_CHECK_COL_W - colSizeW - colKindW - colHashW
+	} else {
+		130.0
+	}
+	let xSize = xName + nameW
+	let xKind = xSize + colSizeW
+	let xHash = xKind + colKindW
+	[
+		gui.Rect.New(xName, tableRect.y, nameW, TABLE_HEADER_H),
+		gui.Rect.New(xSize, tableRect.y, colSizeW, TABLE_HEADER_H),
+		gui.Rect.New(xKind, tableRect.y, colKindW, TABLE_HEADER_H),
+		gui.Rect.New(xHash, tableRect.y, colHashW, TABLE_HEADER_H),
+	]
+}
+
+/// Checkbox hit-rect on the left of table row `ry`.
+pub fun TableRowCheckboxRect(tableRect: gui.Rect, ry: F64) -> gui.Rect {
+	gui.Rect.New(tableRect.x + 14.0, ry + 5.0, 22.0, 20.0)
+}
+
+/// Quick Preview Drawer close button (`×`) rectangle.
+pub fun PreviewCloseBtnRect(drawerRect: gui.Rect) -> gui.Rect {
+	gui.Rect.New(drawerRect.Right() - 36.0, drawerRect.y + 14.0, 24.0, 24.0)
+}
+
+/// Quick Preview Drawer mini action button 1 (`提取此文件`).
+pub fun PreviewExtractBtnRect(drawerRect: gui.Rect) -> gui.Rect {
+	gui.Rect.New(drawerRect.x + 14.0, drawerRect.y + 94.0, 96.0, 24.0)
+}
+
+/// Quick Preview Drawer mini action button 2 (`复制哈希`).
+pub fun PreviewCopyHashBtnRect(drawerRect: gui.Rect) -> gui.Rect {
+	gui.Rect.New(drawerRect.x + 118.0, drawerRect.y + 94.0, 86.0, 24.0)
+}
+
+/// RS Health Modal centered sheet rectangle (`524x328`).
+pub fun ComputeHealthModalRect(winW: F64, winH: F64) -> gui.Rect {
+	let maxW = if winW - 32.0 > 120.0 {
+		winW - 32.0
+	} else {
+		120.0
+	}
+	let maxH = if winH - 32.0 > 100.0 {
+		winH - 32.0
+	} else {
+		100.0
+	}
+	let w = if MODAL_W < maxW { MODAL_W } else { maxW }
+	let h = if MODAL_H < maxH { MODAL_H } else { maxH }
+	let x = if winW > w { (winW - w) * 0.5 } else { 0.0 }
+	let y = if winH > h { (winH - h) * 0.5 } else { 0.0 }
+	gui.Rect.New(x, y, w, h)
+}
+
+/// RS Health Modal primary action button (`立即自愈修复`).
+pub fun HealthModalRepairBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 216.0, card.Bottom() - 48.0, 122.0, 32.0)
+}
+
+/// RS Health Modal secondary close button (`关闭`).
+pub fun HealthModalCloseBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 84.0, card.Bottom() - 48.0, 68.0, 32.0)
+}
+
+/// Computes the clamped screen rectangle of the active ContextMenu matching `gui_kit.ContextMenu.Paint`.
+pub fun ComputeContextMenuRect(ctxX: F64, ctxY: F64, winW: F64, winH: F64) -> gui.Rect {
+	let maxX = if winW - CTX_MENU_W - 4.0 > 4.0 {
+		winW - CTX_MENU_W - 4.0
+	} else {
+		4.0
+	}
+	let maxY = if winH - CTX_TOTAL_H - 4.0 > 4.0 {
+		winH - CTX_TOTAL_H - 4.0
+	} else {
+		4.0
+	}
+	gui.Rect.New(ClampF64(ctxX, 4.0, maxX), ClampF64(ctxY, 4.0, maxY), CTX_MENU_W, CTX_TOTAL_H)
+}
+
+/// Returns the clicked/hovered ContextMenu item index (`0..9`, or `-1` if outside or on separator).
+pub fun HitTestContextMenuIndex(menuRect: gui.Rect, x: F64, y: F64) -> I64 {
+	if x < menuRect.x || x > menuRect.Right() || y < menuRect.y || y > menuRect.Bottom() {
+		return -1
+	}
+	let heights: List[F64] = [
+		CTX_ROW_H, CTX_ROW_H, CTX_ROW_H, CTX_ROW_H, CTX_ROW_H, CTX_SEP_H, CTX_ROW_H, CTX_ROW_H,
+		CTX_SEP_H, CTX_ROW_H,
+	]
+	var cy = menuRect.y + 5.0
+	var i: I64 = 0
+	for i < heights.Len() {
+		let h = heights[i]
+		if y >= cy && y < cy + h {
+			if i == 5 || i == 8 {
+				return -1
+			}
+			return i
+		}
+		cy += h
+		i += 1
+	}
+	-1
+}
+
+pub fun RectContains(r: gui.Rect, x: F64, y: F64) -> Bool {
+	x >= r.x && x <= r.Right() && y >= r.y && y <= r.Bottom()
+}

@@ -276,7 +276,9 @@ pub fun BuildDesktopPlanWithOptions(opts: DesktopPlanOptions) -> DesktopPlan ! a
 				kind: "reg"
 			})
 			postCmds.Push(["reg.exe", "import", instReg])
+			postCmds.Push(["ie4uinit.exe", "-show"])
 			unCmds.Push(["reg.exe", "import", unReg])
+			unCmds.Push(["ie4uinit.exe", "-show"])
 		}
 		.MacOS => {
 			files.Push(DesktopAction{
@@ -285,7 +287,9 @@ pub fun BuildDesktopPlanWithOptions(opts: DesktopPlanOptions) -> DesktopPlan ! a
 				executable: false
 				kind: "icon"
 			})
-			AddMacOsFinderActions(files, removeDirs, cleanHome, opts.binPath, opts.lang)
+			AddMacOsFinderActionsWithStyle(files, removeDirs, cleanHome, opts.binPath, opts.lang, opts.menuStyle)
+			postCmds.Push(["/System/Library/CoreServices/pbs", "-flush"])
+			unCmds.Push(["/System/Library/CoreServices/pbs", "-flush"])
 		}
 		.Uos | .Kylin | .Kde | .Gnome | .Xdg => {
 			files.Push(DesktopAction{

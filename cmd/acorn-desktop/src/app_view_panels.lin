@@ -1,193 +1,9 @@
-//! Main canvas panels & overlays for `acorn-desktop`:
-//! Empty-State Hero Card, Breadcrumb Bar, Apple Finder Explorer Table,
-//! Quick Preview Drawer, RS Health Modal, Context Menu, and Toast.
+//! Explorer panels for `acorn-desktop`: Breadcrumb + Live Search Bar,
+//! Finder-grade sortable Explorer Table with checkboxes, and Quick Preview Drawer.
 
 import gui
 
-fun PaintSingleLineCentered(
-	var scene: gui.Scene,
-	ts: gui.TextSystem,
-	r: gui.Rect,
-	text: String,
-	fontPx: F64,
-	color: gui.Color,
-) {
-	let style = gui.TextRunStyle{ fontPx: fontPx; lineHeightFactor: 1.2; color: color }
-	let m = ts.MeasureTextPx(text, style)
-	let x = r.x + (r.width - m.x) * 0.5
-	let y = r.y + (r.height - m.y) * 0.5
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(x, y), text, style)
-}
-
-fun PaintIconLabelCentered(
-	var scene: gui.Scene,
-	ts: gui.TextSystem,
-	r: gui.Rect,
-	icon: IconSprite,
-	iconSize: F64,
-	iconTint: gui.Color,
-	label: String,
-	fontPx: F64,
-	textColor: gui.Color,
-	gap: F64,
-) {
-	let style = gui.TextRunStyle{ fontPx: fontPx; lineHeightFactor: 1.2; color: textColor }
-	let m = ts.MeasureTextPx(label, style)
-	let totalW = iconSize + gap + m.x
-	let startX = r.x + (r.width - totalW) * 0.5
-	let iy = r.y + (r.height - iconSize) * 0.5
-	let ty = r.y + (r.height - m.y) * 0.5
-	PaintIconSprite(var scene, icon, gui.Rect.New(startX, iy, iconSize, iconSize), iconTint)
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(startX + iconSize + gap, ty), label, style)
-}
-
-/// Paints the centered Apple / Things 3 / Linear cohesive Empty-State Hero Card.
-pub fun PaintEmptyHeroCard(
-	state: AcornDesktopState,
-	pal: AppPalette,
-	icons: IconAtlasCache,
-	var scene: gui.Scene,
-	ts: gui.TextSystem,
-	mainRect: gui.Rect,
-) {
-	// Studio subtle off-white / dark canvas background
-	scene.InsertQuad(gui.SceneQuad{ bounds: mainRect; background: pal.canvasBg })
-
-	let card = HeroCardRect(mainRect)
-	let cardRadii = gui.Corners.All(16.0)
-	// Multi-layer macOS ambient + elevated drop shadow
-	scene.PaintShadow(card, cardRadii, pal.shadowCard)
-	scene.PaintShadow(card, cardRadii, pal.shadowCardAmbient)
-	let borderCol = if state.dragActive {
-		pal.accent
-	} else {
-		pal.cardBorder
-	}
-	let borderW = if state.dragActive { 2.0 } else { 1.0 }
-	scene.PaintQuad(card, pal.cardBg, cardRadii, borderCol, gui.Edges.All(borderW))
-
-	// 1. Centered 64x64 crisp Forest Acorn emblem with soft drop shadow
-	let embSize = 64.0
-	let embRect = gui.Rect.New(card.x + (card.width - embSize) * 0.5, card.y + 30.0, embSize, embSize)
-	scene.PaintShadow(embRect, gui.Corners.All(15.0), pal.shadowCardAmbient)
-	PaintIconSprite(var scene, icons.emblemLg, embRect, gui.Color.White())
-
-	// 2. Crisp Title & Subtitle
-	PaintSingleLineCentered(
-		var scene,
-		ts,
-		gui.Rect.New(card.x + 24.0, card.y + 106.0, card.width - 48.0, 28.0),
-		"橡果归档 · Acorn",
-		20.0,
-		pal.textPrimary,
-	)
-	PaintSingleLineCentered(
-		var scene,
-		ts,
-		gui.Rect.New(card.x + 24.0, card.y + 140.0, card.width - 48.0, 22.0),
-		"拖入任意压缩包秒速预览，或一键创建带自愈保护的归档",
-		13.0,
-		pal.textSecondary,
-	)
-
-	// 3. Two balanced side-by-side macOS CTA buttons
-	let priRect = HeroPrimaryBtnRect(card)
-	let secRect = HeroSecondaryBtnRect(card)
-	let priHover = RectContains(priRect, state.mouseX, state.mouseY)
-	let secHover = RectContains(secRect, state.mouseX, state.mouseY)
-	let ctaRadii = gui.Corners.All(9.0)
-
-	scene.PaintShadow(priRect, ctaRadii, pal.shadowAccent)
-	scene.PaintQuad(
-		priRect,
-		if priHover {
-			pal.accentHover
-		} else {
-			pal.accent
-		},
-		ctaRadii,
-		gui.Color.Transparent(),
-		gui.Edges.Zero(),
-	)
-	PaintIconLabelCentered(
-		var scene,
-		ts,
-		priRect,
-		icons.iconOpen,
-		15.0,
-		pal.accentText,
-		"打开归档…",
-		13.5,
-		pal.accentText,
-		7.0,
-	)
-
-	scene.PaintShadow(secRect, ctaRadii, pal.shadowBtn)
-	scene.PaintQuad(
-		secRect,
-		if secHover { pal.btnHoverBg } else { pal.btnBg },
-		ctaRadii,
-		pal.btnBorder,
-		gui.Edges.All(1.0),
-	)
-	PaintIconLabelCentered(
-		var scene,
-		ts,
-		secRect,
-		icons.iconPlus,
-		15.0,
-		pal.textPrimary,
-		"新建压缩…",
-		13.5,
-		pal.textPrimary,
-		7.0,
-	)
-
-	// 4. Inner drop-zone format strip
-	let strip = HeroDropStripRect(card)
-	let stripBorder = if state.dragActive {
-		pal.accent
-	} else {
-		pal.dropStripBorder
-	}
-	let stripBg = if state.dragActive {
-		pal.accentPillBg
-	} else {
-		pal.dropStripBg
-	}
-	scene.PaintQuad(strip, stripBg, gui.Corners.All(9.0), stripBorder, gui.Edges.All(1.0))
-	PaintSingleLineCentered(
-		var scene,
-		ts,
-		strip,
-		".acorn · .zip · .tar.zst · .tar.gz · .tar.lz4 · .tar.br",
-		12.0,
-		if state.dragActive {
-			pal.accentPillText
-		} else {
-			pal.textSecondary
-		},
-	)
-
-	// 5. Three calm feature badge chips at bottom
-	let chips: List[String] = ["智能防套娃", "AES-256 加密", "RS 比特自愈"]
-	let chipW = 104.0
-	let chipH = 26.0
-	let chipGap = 10.0
-	let totalChipW = chipW * 3.0 + chipGap * 2.0
-	var cx = card.x + (card.width - totalChipW) * 0.5
-	let cy = card.y + 304.0
-	var i: I64 = 0
-	for i < chips.Len() {
-		let cr = gui.Rect.New(cx, cy, chipW, chipH)
-		scene.PaintQuad(cr, pal.pillBg, gui.Corners.All(13.0), pal.pillBorder, gui.Edges.All(1.0))
-		PaintSingleLineCentered(var scene, ts, cr, chips[i], 11.5, pal.pillText)
-		cx += chipW + chipGap
-		i += 1
-	}
-}
-
-/// Paints the 36px crisp macOS Breadcrumb Bar above the Explorer table.
+/// Paints the 38px Breadcrumb Bar with right-aligned `190px` Live Search Pill.
 pub fun PaintBreadcrumbBar(
 	state: AcornDesktopState,
 	pal: AppPalette,
@@ -196,11 +12,34 @@ pub fun PaintBreadcrumbBar(
 	ts: gui.TextSystem,
 	barRect: gui.Rect,
 ) {
-	scene.PaintQuad(barRect, pal.tableBg, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Bottom(1.0))
+	scene.PaintQuad(barRect, pal.tableBg, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Bottom(0.5))
 	scene.PushClip(barRect)
 
+	let sRect = BreadcrumbSearchRect(barRect)
+
+	// Right-side summary count pill placed left of the Search Bar when room allows
+	let summaryTxt = if state.searchQuery.Len() > 0 {
+		"匹配 ${state.visibleEntries.Len()} 项"
+	} else {
+		match state.session {
+			.Some(s) => "${state.visibleEntries.Len()} 项 · ${FormatByteSize(s.info.totalUncompressed)}"
+			.None => "${state.visibleEntries.Len()} 项"
+		}
+	}
+	let sumStyle = gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.pillText }
+	let sm = ts.MeasureTextPx(summaryTxt, sumStyle)
+	let pillW = sm.x + 16.0
+	let countPillRect = gui.Rect.New(sRect.x - 10.0 - pillW, barRect.y + 8.0, pillW, 22.0)
+
+	// Left-side breadcrumb trail clipped safely before count/search area
+	let trailMaxX = if countPillRect.x > barRect.x + 160.0 {
+		countPillRect.x - 10.0
+	} else {
+		sRect.x - 10.0
+	}
+	scene.PushClip(gui.Rect.New(barRect.x, barRect.y, trailMaxX - barRect.x, barRect.height))
 	var x = barRect.x + 16.0
-	PaintIconSprite(var scene, icons.iconFolder, gui.Rect.New(x, barRect.y + 11.0, 14.0, 14.0), pal.folderIcon)
+	PaintIconSprite(var scene, icons.iconFolder, gui.Rect.New(x, barRect.y + 12.0, 14.0, 14.0), pal.folderIcon)
 	x += 20.0
 
 	let rootLabel = if state.archiveTitle.Len() > 0 {
@@ -213,9 +52,9 @@ pub fun PaintBreadcrumbBar(
 	} else {
 		pal.textSecondary
 	}
-	let segStyle = gui.TextRunStyle{ fontPx: 12.5; lineHeightFactor: 1.2; color: rootCol }
+	let segStyle = gui.TextRunStyle{ fontPx: 13.0; lineHeightFactor: 1.2; color: rootCol }
 	let rm = ts.MeasureTextPx(rootLabel, segStyle)
-	let ty = barRect.y + (barRect.height - rm.y) * 0.5
+	let ty = barRect.y + (barRect.height - rm.y) * 0.5 + OpticalTextOffsetY(rootLabel)
 	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(x, ty), rootLabel, segStyle)
 	x += rm.x + 6.0
 
@@ -227,14 +66,14 @@ pub fun PaintBreadcrumbBar(
 				PaintIconSprite(
 					var scene,
 					icons.iconChevron,
-					gui.Rect.New(x, barRect.y + 12.0, 12.0, 12.0),
+					gui.Rect.New(x, barRect.y + 13.0, 12.0, 12.0),
 					pal.textTertiary,
 				)
 				x += 16.0
 				let part = state.currentPrefix[start..i]
 				let isLast = i + 1 >= state.currentPrefix.Len()
 				let pStyle = gui.TextRunStyle{
-					fontPx: 12.5
+					fontPx: 13.0
 					lineHeightFactor: 1.2
 					color: if isLast {
 						pal.textPrimary
@@ -243,31 +82,110 @@ pub fun PaintBreadcrumbBar(
 					}
 				}
 				let pm = ts.MeasureTextPx(part, pStyle)
-				_ = ts.PaintTextToScene(var scene, gui.Vec2.New(x, barRect.y + (barRect.height - pm.y) * 0.5), part, pStyle)
+				let py = barRect.y + (barRect.height - pm.y) * 0.5 + OpticalTextOffsetY(part)
+				_ = ts.PaintTextToScene(var scene, gui.Vec2.New(x, py), part, pStyle)
 				x += pm.x + 6.0
 			}
 			start = i + 1
 		}
 		i += 1
 	}
+	scene.PopClip()
 
-	// Right-side summary pill
-	let summaryTxt = match state.session {
-		.Some(s) => "${state.visibleEntries.Len()} 项 · ${FormatByteSize(s.info.totalUncompressed)}"
-		.None => "${state.visibleEntries.Len()} 项"
+	if countPillRect.x > x + 8.0 {
+		scene.PaintQuad(countPillRect, pal.pillBg, gui.Corners.All(11.0), pal.pillBorder, gui.Edges.All(0.5))
+		PaintSingleLineCentered(var scene, ts, countPillRect, summaryTxt, 11.0, pal.pillText)
 	}
-	let sumStyle = gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.pillText }
-	let sm = ts.MeasureTextPx(summaryTxt, sumStyle)
-	let pillW = sm.x + 18.0
-	let pillRect = gui.Rect.New(barRect.Right() - 16.0 - pillW, barRect.y + 7.0, pillW, 22.0)
-	if pillRect.x > x + 12.0 {
-		scene.PaintQuad(pillRect, pal.pillBg, gui.Corners.All(11.0), pal.pillBorder, gui.Edges.All(1.0))
-		PaintSingleLineCentered(var scene, ts, pillRect, summaryTxt, 11.5, pal.pillText)
+
+	// Right-side 190px macOS rounded Search Pill
+	let sHov = state.hover == .SearchBox || state.hover == .SearchClear
+	let sBg = if state.searchFocused {
+		pal.cardBg
+	} else if sHov {
+		pal.cardBg
+	} else {
+		pal.searchBg
+	}
+	let sBdr = if state.searchFocused {
+		pal.accent
+	} else {
+		pal.searchBorder
+	}
+	let sBdrW = if state.searchFocused { 1.5 } else { 0.5 }
+	scene.PaintQuad(sRect, sBg, gui.Corners.All(12.0), sBdr, gui.Edges.All(sBdrW))
+	PaintIconSprite(
+		var scene,
+		icons.iconSearch,
+		gui.Rect.New(sRect.x + 8.0, sRect.y + 5.5, 13.0, 13.0),
+		if state.searchFocused {
+			pal.accent
+		} else {
+			pal.textTertiary
+		},
+	)
+
+	let hasQ = state.searchQuery.Len() > 0
+	let qMaxW = if hasQ {
+		sRect.width - 48.0
+	} else {
+		sRect.width - 30.0
+	}
+	let qX = sRect.x + 25.0
+	if hasQ {
+		let qStyle = gui.TextRunStyle{
+			fontPx: 12.0
+			lineHeightFactor: 1.2
+			color: pal.textPrimary
+			wrapWidthPx: if qMaxW > 20.0 { qMaxW } else { 20.0 }
+			maxLines: 1
+			ellipsis: true
+		}
+		let qm = ts.MeasureTextPx(state.searchQuery, qStyle)
+		let qy = sRect.y + (sRect.height - qm.y) * 0.5 + OpticalTextOffsetY(state.searchQuery)
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(qX, qy), state.searchQuery, qStyle)
+		if state.searchFocused {
+			let cx = qX + (if qm.x + 2.0 < qMaxW {
+				qm.x + 2.0
+			} else {
+				qMaxW
+			})
+			scene.InsertQuad(gui.SceneQuad{
+				bounds: gui.Rect.New(cx, sRect.y + 5.0, 1.5, 14.0)
+				background: pal.accent
+			})
+		}
+		let clrR = BreadcrumbSearchClearRect(sRect)
+		let clrHov = state.hover == .SearchClear
+		scene.PaintQuad(
+			clrR,
+			if clrHov { pal.btnHoverBg } else { pal.pillBg },
+			gui.Corners.All(9.0),
+			gui.Color.Transparent(),
+			gui.Edges.Zero(),
+		)
+		PaintIconSprite(
+			var scene,
+			icons.iconClose,
+			gui.Rect.New(clrR.x + 4.5, clrR.y + 4.5, 9.0, 9.0),
+			pal.textSecondary,
+		)
+	} else {
+		let ph = "搜索文件… ( / )"
+		let phStyle = gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textTertiary }
+		let pm = ts.MeasureTextPx(ph, phStyle)
+		let py = sRect.y + (sRect.height - pm.y) * 0.5 + OpticalTextOffsetY(ph)
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(qX, py), ph, phStyle)
+		if state.searchFocused {
+			scene.InsertQuad(gui.SceneQuad{
+				bounds: gui.Rect.New(qX, sRect.y + 5.0, 1.5, 14.0)
+				background: pal.accent
+			})
+		}
 	}
 	scene.PopClip()
 }
 
-/// Paints the Apple Finder-grade archive explorer table (header + virtualized 30px rows).
+/// Paints the Apple Finder-grade archive explorer table (sortable headers + checkboxes + virtualized rows).
 pub fun PaintExplorerTable(
 	state: AcornDesktopState,
 	pal: AppPalette,
@@ -279,36 +197,84 @@ pub fun PaintExplorerTable(
 	scene.InsertQuad(gui.SceneQuad{ bounds: tableRect; background: pal.tableBg })
 	scene.PushClip(tableRect)
 
-	let colSizeW = 92.0
-	let colKindW = 68.0
-	let colHashW = 104.0
-	let padX = 16.0
-	let nameW = if tableRect.width - padX * 2.0 - colSizeW - colKindW - colHashW > 140.0 {
-		tableRect.width - padX * 2.0 - colSizeW - colKindW - colHashW
-	} else {
-		140.0
-	}
-	let xName = tableRect.x + padX
-	let xSize = xName + nameW
-	let xKind = xSize + colSizeW
-	let xHash = xKind + colKindW
+	let cols = TableColumnHeaderRects(tableRect)
+	let nameCol = cols[0]
+	let sizeCol = cols[1]
+	let kindCol = cols[2]
+	let hashCol = cols[3]
 
-	// Table header row (30px)
+	// Table header row (30px) with clickable sort hover & ▲/▼ indicator
 	let hdrRect = gui.Rect.New(tableRect.x, tableRect.y, tableRect.width, TABLE_HEADER_H)
-	scene.PaintQuad(hdrRect, pal.rowAlt, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Bottom(1.0))
-	let hdrStyle = gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textTertiary }
-	let hm = ts.MeasureTextPx("名称", hdrStyle)
-	let hdrTy = hdrRect.y + (hdrRect.height - hm.y) * 0.5
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(xName, hdrTy), "名称", hdrStyle)
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(xSize, hdrTy), "大小", gui.TextRunStyle{
-		fontPx: 11.5
+	scene.PaintQuad(hdrRect, pal.rowAlt, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Bottom(0.5))
+	var hi: I64 = 0
+	for hi < 3 {
+		if state.hover == .TableHeader(hi) {
+			let hr = cols[hi]
+			scene.PaintQuad(
+				gui.Rect.New(hr.x - 4.0, hr.y + 3.0, hr.width, hr.height - 6.0),
+				pal.rowHover,
+				gui.Corners.All(6.0),
+				gui.Color.Transparent(),
+				gui.Edges.Zero(),
+			)
+		}
+		hi += 1
+	}
+
+	let arrow = if state.sortAsc { " ▲" } else { " ▼" }
+	let nameLbl = if state.sortCol == .Name {
+		"名称" + arrow
+	} else {
+		"名称"
+	}
+	let sizeLbl = if state.sortCol == .Size {
+		"大小" + arrow
+	} else {
+		"大小"
+	}
+	let kindLbl = if state.sortCol == .Kind {
+		"类型" + arrow
+	} else {
+		"类型"
+	}
+	let hm = ts.MeasureTextPx("名称", gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2 })
+	let hdrTy = hdrRect.y + (hdrRect.height - hm.y) * 0.5 - 1.0
+
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(nameCol.x, hdrTy), nameLbl, gui.TextRunStyle{
+		fontPx: 12.0
 		lineHeightFactor: 1.2
-		color: pal.textTertiary
-		align: .Right
-		wrapWidthPx: colSizeW - 14.0
+		color: if state.sortCol == .Name {
+			pal.textPrimary
+		} else {
+			pal.textTertiary
+		}
 	})
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(xKind + 10.0, hdrTy), "类型", hdrStyle)
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(xHash + 6.0, hdrTy), "BLAKE3", hdrStyle)
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(sizeCol.x, hdrTy), sizeLbl, gui.TextRunStyle{
+		fontPx: 12.0
+		lineHeightFactor: 1.2
+		color: if state.sortCol == .Size {
+			pal.textPrimary
+		} else {
+			pal.textTertiary
+		}
+		align: .Right
+		wrapWidthPx: sizeCol.width - 14.0
+	})
+	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(kindCol.x + 10.0, hdrTy), kindLbl, gui.TextRunStyle{
+		fontPx: 12.0
+		lineHeightFactor: 1.2
+		color: if state.sortCol == .Kind {
+			pal.textPrimary
+		} else {
+			pal.textTertiary
+		}
+	})
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(hashCol.x + 6.0, hdrTy),
+		"BLAKE3",
+		gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textTertiary },
+	)
 
 	// Virtualized 30px rows
 	let bodyTop = tableRect.y + TABLE_HEADER_H
@@ -316,6 +282,25 @@ pub fun PaintExplorerTable(
 	scene.PushClip(bodyRect)
 
 	let entries = state.visibleEntries
+	if entries.Len() == 0 {
+		let emptyMsg = if state.searchQuery.Len() > 0 {
+			"未找到匹配「${state.searchQuery}」的归档条目"
+		} else {
+			"当前目录为空"
+		}
+		PaintSingleLineCentered(
+			var scene,
+			ts,
+			gui.Rect.New(bodyRect.x, bodyRect.y + 36.0, bodyRect.width, 28.0),
+			emptyMsg,
+			13.0,
+			pal.textTertiary,
+		)
+		scene.PopClip()
+		scene.PopClip()
+		return
+	}
+
 	let scrollY = state.listState.scrollOffsetY
 	var startRow = (scrollY / TABLE_ROW_H) as I64
 	if startRow < 0 {
@@ -327,21 +312,33 @@ pub fun PaintExplorerTable(
 		if ry > bodyRect.Bottom() {
 			break
 		}
-		let rowRect = gui.Rect.New(tableRect.x, ry, tableRect.width, TABLE_ROW_H)
 		let isSel = row == state.selectedRow
 		let isMulti = match state.multiSelected.Get(row) {
 			.Some(v) => v
 			.None => false
 		}
-		let isHov = RectContains(rowRect, state.mouseX, state.mouseY)
+		let isHov = state.hover == .TableRow(row)
+		let pillRow = gui.Rect.New(tableRect.x + 8.0, ry + 2.0, tableRect.width - 16.0, TABLE_ROW_H - 4.0)
 		if isSel || isMulti {
-			let pillRow = gui.Rect.New(tableRect.x + 8.0, ry + 2.0, tableRect.width - 16.0, TABLE_ROW_H - 4.0)
-			scene.PaintQuad(pillRow, pal.rowSelectedBg, gui.Corners.All(6.0), gui.Color.Transparent(), gui.Edges.Zero())
+			scene.PaintQuad(pillRow, pal.rowSelectedBg, gui.Corners.All(8.0), gui.Color.Transparent(), gui.Edges.Zero())
 		} else if isHov {
-			let pillRow = gui.Rect.New(tableRect.x + 8.0, ry + 2.0, tableRect.width - 16.0, TABLE_ROW_H - 4.0)
-			scene.PaintQuad(pillRow, pal.rowHover, gui.Corners.All(6.0), gui.Color.Transparent(), gui.Edges.Zero())
+			scene.PaintQuad(pillRow, pal.rowHover, gui.Corners.All(8.0), gui.Color.Transparent(), gui.Edges.Zero())
 		} else if row % 2 == 1 {
-			scene.InsertQuad(gui.SceneQuad{ bounds: rowRect; background: pal.rowAlt })
+			scene.PaintQuad(pillRow, pal.rowAlt, gui.Corners.All(6.0), gui.Color.Transparent(), gui.Edges.Zero())
+		}
+
+		// Row multi-select checkbox (14x14 rounded-4px)
+		let cbRect = gui.Rect.New(tableRect.x + 17.0, ry + 8.0, 14.0, 14.0)
+		if isMulti {
+			scene.PaintQuad(cbRect, pal.accent, gui.Corners.All(4.0), gui.Color.Transparent(), gui.Edges.Zero())
+			PaintIconSprite(
+				var scene,
+				icons.iconCheck,
+				gui.Rect.New(cbRect.x + 2.0, cbRect.y + 2.0, 10.0, 10.0),
+				pal.accentText,
+			)
+		} else {
+			scene.PaintQuad(cbRect, pal.cardBg, gui.Corners.All(4.0), pal.btnBorder, gui.Edges.All(0.5))
 		}
 
 		let e = entries[row]
@@ -358,7 +355,7 @@ pub fun PaintExplorerTable(
 		} else {
 			pal.fileIcon
 		}
-		PaintIconSprite(var scene, iconSp, gui.Rect.New(xName, ry + 7.5, 15.0, 15.0), iconTint)
+		PaintIconSprite(var scene, iconSp, gui.Rect.New(nameCol.x, ry + 7.5, 15.0, 15.0), iconTint)
 
 		let fg = if isSel {
 			pal.rowSelectedText
@@ -374,8 +371,8 @@ pub fun PaintExplorerTable(
 			fontPx: 13.0
 			lineHeightFactor: 1.2
 			color: fg
-			wrapWidthPx: if nameW - 28.0 > 40.0 {
-				nameW - 28.0
+			wrapWidthPx: if nameCol.width - 28.0 > 40.0 {
+				nameCol.width - 28.0
 			} else {
 				40.0
 			}
@@ -383,20 +380,21 @@ pub fun PaintExplorerTable(
 			ellipsis: true
 		}
 		let nm = ts.MeasureTextPx("Ag", nameStyle)
-		let rowTy = ry + (TABLE_ROW_H - nm.y) * 0.5
-		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(xName + 22.0, rowTy), e.path, nameStyle)
+		let rowTy = ry + (TABLE_ROW_H - nm.y) * 0.5 + OpticalTextOffsetY(e.path)
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(nameCol.x + 22.0, rowTy), e.path, nameStyle)
 
 		let sizeTxt = if isDir { "—" } else { FormatByteSize(e.size) }
-		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(xSize, rowTy + 0.5), sizeTxt, gui.TextRunStyle{
+		let metaTy = ry + (TABLE_ROW_H - nm.y) * 0.5
+		_ = ts.PaintTextToScene(var scene, gui.Vec2.New(sizeCol.x, metaTy), sizeTxt, gui.TextRunStyle{
 			fontPx: 12.0
 			lineHeightFactor: 1.2
 			color: subFg
 			align: .Right
-			wrapWidthPx: colSizeW - 14.0
+			wrapWidthPx: sizeCol.width - 14.0
 		})
 		_ = ts.PaintTextToScene(
 			var scene,
-			gui.Vec2.New(xKind + 10.0, rowTy + 0.5),
+			gui.Vec2.New(kindCol.x + 10.0, metaTy - 0.5),
 			FormatEntryKindZh(e.kind),
 			gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: subFg },
 		)
@@ -409,131 +407,13 @@ pub fun PaintExplorerTable(
 		}
 		_ = ts.PaintTextToScene(
 			var scene,
-			gui.Vec2.New(xHash + 6.0, rowTy + 0.5),
+			gui.Vec2.New(hashCol.x + 6.0, metaTy),
 			hashTxt,
-			gui.TextRunStyle{ fontPx: 11.5; lineHeightFactor: 1.2; color: pal.textTertiary },
+			gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textTertiary },
 		)
 		row += 1
 	}
 
 	scene.PopClip()
-	scene.PopClip()
-}
-
-/// Paints the 320px right-side Quick Preview Drawer with clean header, pills, and text viewer.
-pub fun PaintQuickPreviewDrawer(
-	state: AcornDesktopState,
-	pal: AppPalette,
-	icons: IconAtlasCache,
-	var scene: gui.Scene,
-	ts: gui.TextSystem,
-	drawerRect: gui.Rect,
-) {
-	if !state.previewOpen {
-		return
-	}
-	scene.PaintQuad(drawerRect, pal.cardBg, gui.Corners.Zero(), pal.sidebarHairline, gui.Edges.Left(1.0))
-	scene.PushClip(drawerRect)
-
-	var title = "快速预览"
-	var subtitle = "选择文件查看即时预览"
-	var sizePill = ""
-	var mimePill = ""
-	if let .Some(prev) = state.previewEntry {
-		title = BaseName(prev.path)
-		subtitle = prev.path
-		sizePill = FormatByteSize(prev.totalSize)
-		mimePill = prev.mimeKind
-	}
-
-	// Header section
-	let hdrRect = gui.Rect.New(drawerRect.x, drawerRect.y, drawerRect.width, 58.0)
-	scene.PaintQuad(hdrRect, pal.headerBg, gui.Corners.Zero(), pal.headerHairline, gui.Edges.Bottom(1.0))
-	PaintIconSprite(
-		var scene,
-		icons.iconFile,
-		gui.Rect.New(drawerRect.x + 14.0, drawerRect.y + 15.0, 16.0, 16.0),
-		pal.accent,
-	)
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(drawerRect.x + 36.0, drawerRect.y + 13.0), title, gui.TextRunStyle{
-		fontPx: 13.5
-		lineHeightFactor: 1.2
-		color: pal.textPrimary
-		wrapWidthPx: drawerRect.width - 84.0
-		maxLines: 1
-		ellipsis: true
-	})
-	_ = ts.PaintTextToScene(var scene, gui.Vec2.New(drawerRect.x + 36.0, drawerRect.y + 34.0), subtitle, gui.TextRunStyle{
-		fontPx: 11.0
-		lineHeightFactor: 1.2
-		color: pal.textTertiary
-		wrapWidthPx: drawerRect.width - 54.0
-		maxLines: 1
-		ellipsis: true
-	})
-
-	// Circular close button (×)
-	let closeRect = PreviewCloseBtnRect(drawerRect)
-	let closeHov = RectContains(closeRect, state.mouseX, state.mouseY)
-	scene.PaintQuad(
-		closeRect,
-		if closeHov { pal.btnHoverBg } else { pal.pillBg },
-		gui.Corners.All(12.0),
-		pal.pillBorder,
-		gui.Edges.All(1.0),
-	)
-	PaintIconSprite(
-		var scene,
-		icons.iconClose,
-		gui.Rect.New(closeRect.x + 6.0, closeRect.y + 6.0, 12.0, 12.0),
-		pal.textSecondary,
-	)
-
-	// Metadata pills row
-	var bodyTop = drawerRect.y + 68.0
-	if sizePill.Len() > 0 || mimePill.Len() > 0 {
-		var px = drawerRect.x + 14.0
-		if mimePill.Len() > 0 {
-			let ms = ts.MeasureTextPx(mimePill, gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2 })
-			let r1 = gui.Rect.New(px, bodyTop, ms.x + 16.0, 22.0)
-			scene.PaintQuad(r1, pal.accentPillBg, gui.Corners.All(11.0), gui.Color.Transparent(), gui.Edges.Zero())
-			PaintSingleLineCentered(var scene, ts, r1, mimePill, 11.0, pal.accentPillText)
-			px += r1.width + 8.0
-		}
-		if sizePill.Len() > 0 {
-			let ss = ts.MeasureTextPx(sizePill, gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2 })
-			let r2 = gui.Rect.New(px, bodyTop, ss.x + 16.0, 22.0)
-			scene.PaintQuad(r2, pal.pillBg, gui.Corners.All(11.0), pal.pillBorder, gui.Edges.All(1.0))
-			PaintSingleLineCentered(var scene, ts, r2, sizePill, 11.0, pal.pillText)
-		}
-		bodyTop += 32.0
-	}
-
-	// Code / Text viewer surface
-	let codeRect = gui.Rect.New(
-		drawerRect.x + 14.0,
-		bodyTop,
-		drawerRect.width - 28.0,
-		drawerRect.Bottom() - bodyTop - 14.0,
-	)
-	if codeRect.height > 24.0 {
-		scene.PaintQuad(codeRect, pal.codeBg, gui.Corners.All(10.0), pal.cardBorder, gui.Edges.All(1.0))
-		scene.PushClip(gui.Rect.New(codeRect.x + 10.0, codeRect.y + 10.0, codeRect.width - 20.0, codeRect.height - 20.0))
-		var cy = codeRect.y + 12.0
-		var i: I64 = 0
-		for i < state.previewLines.Len() && cy < codeRect.Bottom() - 14.0 {
-			_ = ts.PaintTextToScene(var scene, gui.Vec2.New(codeRect.x + 12.0, cy), state.previewLines[i], gui.TextRunStyle{
-				fontPx: 12.0
-				lineHeightFactor: 1.35
-				color: pal.textPrimary
-				wrapWidthPx: codeRect.width - 24.0
-				maxLines: 1
-				ellipsis: true
-			})
-			cy += 18.0
-			i += 1
-		}
-		scene.PopClip()
-	}
 	scene.PopClip()
 }

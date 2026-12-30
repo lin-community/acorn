@@ -1,0 +1,363 @@
+//! Core retained UI enums and state structs for `acorn-desktop`.
+
+import acorn
+import gui
+import gui_kit
+
+/// Behavior when an archive file is dropped onto the window or macOS Dock icon.
+pub enum DropArchiveMode {
+	OpenPreview
+	SmartExtractNow
+}
+
+def DropArchiveMode: Eq {
+	pub fun Eq(self, other: DropArchiveMode) -> Bool {
+		match self {
+			.OpenPreview => match other {
+				.OpenPreview => true
+				_ => false
+			}
+			.SmartExtractNow => match other {
+				.SmartExtractNow => true
+				_ => false
+			}
+		}
+	}
+}
+
+/// Lightweight interactive hover target tracked on `MouseMove` (zero redraws while unchanged).
+pub enum HoverZone {
+	None
+	ToolbarBtn(I64)
+	ThemeSeg(I64)
+	SettingsBtn
+	SidebarItem(I64)
+	SidebarPreset(I64)
+	SidebarDropMode(I64)
+	SidebarInstallMenu
+	AddressBox
+	AddressClear
+	AddressAction
+	HeroPrimary
+	HeroSecondary
+	SearchBox
+	SearchClear
+	TableHeader(I64)
+	TableRow(I64)
+	PreviewClose
+	PreviewExtract
+	PreviewCopyHash
+	ModalPrimary
+	ModalClose
+	SettingsStyle(I64)
+	SettingsLang(I64)
+	SettingsInstall
+	SettingsUninstall
+	SettingsDock
+	SettingsDropArch(I64)
+	SettingsDropPack(I64)
+	SettingsClose
+	CtxItem(I64)
+}
+
+def HoverZone: Eq {
+	pub fun Eq(self, other: HoverZone) -> Bool {
+		match self {
+			.None => match other {
+				.None => true
+				_ => false
+			}
+			.ToolbarBtn(a) => match other {
+				.ToolbarBtn(b) => a == b
+				_ => false
+			}
+			.ThemeSeg(a) => match other {
+				.ThemeSeg(b) => a == b
+				_ => false
+			}
+			.SettingsBtn => match other {
+				.SettingsBtn => true
+				_ => false
+			}
+			.SidebarItem(a) => match other {
+				.SidebarItem(b) => a == b
+				_ => false
+			}
+			.SidebarPreset(a) => match other {
+				.SidebarPreset(b) => a == b
+				_ => false
+			}
+			.SidebarDropMode(a) => match other {
+				.SidebarDropMode(b) => a == b
+				_ => false
+			}
+			.SidebarInstallMenu => match other {
+				.SidebarInstallMenu => true
+				_ => false
+			}
+			.AddressBox => match other {
+				.AddressBox => true
+				_ => false
+			}
+			.AddressClear => match other {
+				.AddressClear => true
+				_ => false
+			}
+			.AddressAction => match other {
+				.AddressAction => true
+				_ => false
+			}
+			.HeroPrimary => match other {
+				.HeroPrimary => true
+				_ => false
+			}
+			.HeroSecondary => match other {
+				.HeroSecondary => true
+				_ => false
+			}
+			.SearchBox => match other {
+				.SearchBox => true
+				_ => false
+			}
+			.SearchClear => match other {
+				.SearchClear => true
+				_ => false
+			}
+			.TableHeader(a) => match other {
+				.TableHeader(b) => a == b
+				_ => false
+			}
+			.TableRow(a) => match other {
+				.TableRow(b) => a == b
+				_ => false
+			}
+			.PreviewClose => match other {
+				.PreviewClose => true
+				_ => false
+			}
+			.PreviewExtract => match other {
+				.PreviewExtract => true
+				_ => false
+			}
+			.PreviewCopyHash => match other {
+				.PreviewCopyHash => true
+				_ => false
+			}
+			.ModalPrimary => match other {
+				.ModalPrimary => true
+				_ => false
+			}
+			.ModalClose => match other {
+				.ModalClose => true
+				_ => false
+			}
+			.SettingsStyle(a) => match other {
+				.SettingsStyle(b) => a == b
+				_ => false
+			}
+			.SettingsLang(a) => match other {
+				.SettingsLang(b) => a == b
+				_ => false
+			}
+			.SettingsInstall => match other {
+				.SettingsInstall => true
+				_ => false
+			}
+			.SettingsUninstall => match other {
+				.SettingsUninstall => true
+				_ => false
+			}
+			.SettingsDock => match other {
+				.SettingsDock => true
+				_ => false
+			}
+			.SettingsDropArch(a) => match other {
+				.SettingsDropArch(b) => a == b
+				_ => false
+			}
+			.SettingsDropPack(a) => match other {
+				.SettingsDropPack(b) => a == b
+				_ => false
+			}
+			.SettingsClose => match other {
+				.SettingsClose => true
+				_ => false
+			}
+			.CtxItem(a) => match other {
+				.CtxItem(b) => a == b
+				_ => false
+			}
+		}
+	}
+}
+
+/// Active sort column for the Finder-grade archive explorer table.
+pub enum SortColumn {
+	Name
+	Size
+	Kind
+}
+
+def SortColumn: Eq {
+	pub fun Eq(self, other: SortColumn) -> Bool {
+		match self {
+			.Name => match other {
+				.Name => true
+				_ => false
+			}
+			.Size => match other {
+				.Size => true
+				_ => false
+			}
+			.Kind => match other {
+				.Kind => true
+				_ => false
+			}
+		}
+	}
+}
+
+/// Four one-click packing presets selectable in Sidebar / Address Bar / Dock quick-pack.
+pub enum PackPreset {
+	SelfHealAcorn
+	UniversalZip
+	FastTarZst
+	EncryptedVault
+}
+
+def PackPreset: Eq {
+	pub fun Eq(self, other: PackPreset) -> Bool {
+		self.Index() == other.Index()
+	}
+}
+
+def PackPreset {
+	pub fun Index(self) -> I64 {
+		match self {
+			.SelfHealAcorn => 0
+			.UniversalZip => 1
+			.FastTarZst => 2
+			.EncryptedVault => 3
+		}
+	}
+
+	pub fun FromIndex(idx: I64) -> PackPreset {
+		if idx == 1 {
+			return .UniversalZip
+		}
+		if idx == 2 {
+			return .FastTarZst
+		}
+		if idx == 3 {
+			return .EncryptedVault
+		}
+		.SelfHealAcorn
+	}
+
+	pub fun Label(self) -> String {
+		match self {
+			.SelfHealAcorn => "自愈 .acorn"
+			.UniversalZip => "通用 .zip"
+			.FastTarZst => "极速 .tar.zst"
+			.EncryptedVault => "加密保险箱"
+		}
+	}
+
+	pub fun ActionLabel(self) -> String {
+		match self {
+			.SelfHealAcorn => "打包 .acorn ↵"
+			.UniversalZip => "打包 .zip ↵"
+			.FastTarZst => "打包 .tar.zst ↵"
+			.EncryptedVault => "加密打包 ↵"
+		}
+	}
+
+	pub fun ArchiveFormat(self) -> acorn.ArchiveFormat {
+		match self {
+			.SelfHealAcorn => .Acorn
+			.UniversalZip => .Zip
+			.FastTarZst => .TarZst
+			.EncryptedVault => .Acorn
+		}
+	}
+}
+
+/// Live OS right-click menu & Dock integration snapshot shown in the Settings sheet.
+pub struct IntegrationStatusInfo {
+	pub menuInstalled: Bool = false
+	pub menuPresentCount: I64 = 0
+	pub menuTotalCount: I64 = 0
+	pub targetName: String = "macos"
+	pub dockPinned: Bool = false
+	pub appBundlePath: String = ""
+}
+
+/// Ephemeral toast notification displayed on `Z_LAYER_TOAST`.
+pub struct DesktopToast {
+	pub active: Bool = false
+	pub level: gui_kit.ToastLevel = .Info
+	pub title: String = ""
+	pub message: String = ""
+}
+
+/// Complete retained desktop state for `acorn-desktop` (zero FFI, directly unit-testable).
+pub struct AcornDesktopState {
+	pub themeChoice: ThemeChoice = .MacOsLight
+	pub packPreset: PackPreset = .SelfHealAcorn
+	pub dropArchiveMode: DropArchiveMode = .OpenPreview
+	pub menuStyle: acorn.DesktopMenuStyle = .Smart
+	pub menuLang: acorn.DesktopLang = .Zh
+	pub settingsOpen: Bool = false
+	pub integration: IntegrationStatusInfo = IntegrationStatusInfo{}
+	pub windowWidth: I32 = 1120 as I32
+	pub windowHeight: I32 = 740 as I32
+	pub dpiScale: F64 = 1.0
+	pub shouldClose: Bool = false
+	pub archivePath: String = ""
+	pub archiveTitle: String = ""
+	pub addressText: String = ""
+	pub addressFocused: Bool = false
+	pub addressSelectAll: Bool = false
+	pub session: ?acorn.ArchiveSession = .None
+	pub activePassword: ?String = .None
+	pub currentPrefix: String = ""
+	pub searchQuery: String = ""
+	pub searchFocused: Bool = false
+	pub sortCol: SortColumn = .Name
+	pub sortAsc: Bool = true
+	pub visibleEntries: List[acorn.EntryMeta] = []
+	pub folderPrefixes: List[String] = []
+	pub listState: gui.UniformListState = gui.UniformListState.New(0, TABLE_ROW_H, 520.0)
+	pub selectedRow: I64 = -1
+	pub lastClickRow: I64 = -1
+	pub lastClickNs: I64 = 0
+	pub multiSelected: Map[I64, Bool]
+	pub multiSelectedCount: I64 = 0
+	pub previewOpen: Bool = false
+	pub previewEntry: ?acorn.PreviewEntryResult = .None
+	pub previewLines: List[String] = []
+	pub previewScrollY: F64 = 0.0
+	pub healthOpen: Bool = false
+	pub verifyReport: ?acorn.VerifyReport = .None
+	pub recoveryBlocks: acorn.RecoveryBlockMap = acorn.RecoveryBlockMap{}
+	pub healthCells: List[gui_kit.BlockHealthStatus] = []
+	pub ctxMenuOpen: Bool = false
+	pub ctxX: F64 = 0.0
+	pub ctxY: F64 = 0.0
+	pub ctxHovered: I64 = 0
+	pub hover: HoverZone = .None
+	pub modSuper: Bool = false
+	pub modCtrl: Bool = false
+	pub modShift: Bool = false
+	pub pendingClipPaste: Bool = false
+	pub pendingClipWrite: ?String = .None
+	pub statusText: String = "就绪 · 拖放归档、⌘V 粘贴路径或点击「打开」开始"
+	pub toast: DesktopToast = DesktopToast{}
+	pub mouseX: F64 = -1.0
+	pub mouseY: F64 = -1.0
+	pub mouseDown: Bool = false
+	pub dragActive: Bool = false
+	pub headlessTestMode: Bool = false
+	pub lastDialogAction: String = ""
+	pub dirty: Bool = true
+}

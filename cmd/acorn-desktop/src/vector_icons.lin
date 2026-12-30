@@ -1,7 +1,7 @@
 //! Pure-Lin 2x supersampled SDF RGBA vector icon and Forest Acorn emblem generators.
 //!
-//! Produces crisp `gui.ScenePolychromeSprite` textures with zero dependency on Unicode
-//! icon fonts or emoji glyphs, ensuring zero tofu boxes across all platforms and DPIs.
+//! Produces crisp `gui.ScenePolychromeSprite` textures with SF-Symbols Regular/Light
+//! stroke proportions (`~1.2px`) and sculpted macOS Sequoia app-icon gloss.
 
 import core.math
 import gui
@@ -29,6 +29,9 @@ pub struct IconAtlasCache {
 	pub iconLock: IconSprite
 	pub iconCheck: IconSprite
 	pub iconGrid: IconSprite
+	pub iconSearch: IconSprite
+	pub iconSpark: IconSprite
+	pub iconGear: IconSprite
 }
 
 def IconAtlasCache {
@@ -49,6 +52,9 @@ def IconAtlasCache {
 			iconLock: BuildMonoIcon(32, 9)
 			iconCheck: BuildMonoIcon(32, 10)
 			iconGrid: BuildMonoIcon(32, 11)
+			iconSearch: BuildMonoIcon(32, 12)
+			iconSpark: BuildMonoIcon(32, 13)
+			iconGear: BuildMonoIcon(32, 14)
 		}
 	}
 }
@@ -132,46 +138,55 @@ fun SdfSeg(px: F64, py: F64, ax: F64, ay: F64, bx: F64, by: F64) -> F64 {
 }
 
 fun SampleAcornEmblem(nx: F64, ny: F64) -> struct(F64, F64, F64, F64) {
-	// Squircle badge bounds
-	let dBadge = SdfBox(nx, ny, 0.5, 0.5, 0.46, 0.46, 0.19)
+	// macOS Sequoia continuous squircle badge bounds
+	let dBadge = SdfBox(nx, ny, 0.5, 0.5, 0.46, 0.46, 0.21)
 	if dBadge > 0.0 {
 		return .(0.0, 0.0, 0.0, 0.0)
 	}
 
-	// Rich emerald-to-forest-amber gradient (#065F46 -> #047857 -> #78350F)
-	let t = Clamp01(nx * 0.42 + ny * 0.58)
+	// Rich emerald-to-forest-amber sculpted gradient (#065F46 -> #047857 -> #78350F)
+	let t = Clamp01(nx * 0.40 + ny * 0.60)
 	var r: F64 = 6.0
 	var g: F64 = 95.0
 	var b: F64 = 70.0
 	if t < 0.55 {
 		let u = t / 0.55
 		r = 6.0 + (4.0 - 6.0) * u
-		g = 95.0 + (120.0 - 95.0) * u
-		b = 70.0 + (87.0 - 70.0) * u
+		g = 95.0 + (124.0 - 95.0) * u
+		b = 70.0 + (89.0 - 70.0) * u
 	} else {
 		let u = (t - 0.55) / 0.45
-		r = 4.0 + (120.0 - 4.0) * u
-		g = 120.0 + (53.0 - 120.0) * u
-		b = 87.0 + (15.0 - 87.0) * u
+		r = 4.0 + (116.0 - 4.0) * u
+		g = 124.0 + (55.0 - 124.0) * u
+		b = 89.0 + (16.0 - 89.0) * u
 	}
 
-	// Subtle top-left specular glow + inner rim highlight
-	let glow = Clamp01(1.0 - math.Sqrt((nx - 0.30) * (nx - 0.30) + (ny - 0.22) * (ny - 0.22)) * 1.45)
-	r = MinV(255.0, r + glow * 26.0)
-	g = MinV(255.0, g + glow * 34.0)
-	b = MinV(255.0, b + glow * 22.0)
-	if dBadge > -0.025 {
-		r = r * 0.86 + 255.0 * 0.14
-		g = g * 0.86 + 255.0 * 0.14
-		b = b * 0.86 + 255.0 * 0.14
+	// Delicate top glossy specular highlight arc + top-left radiance
+	let glow = Clamp01(1.0 - math.Sqrt((nx - 0.32) * (nx - 0.32) + (ny - 0.20) * (ny - 0.20)) * 1.40)
+	r = MinV(255.0, r + glow * 30.0)
+	g = MinV(255.0, g + glow * 38.0)
+	b = MinV(255.0, b + glow * 26.0)
+	let arcY = 0.13 + (nx - 0.5) * (nx - 0.5) * 0.42
+	if ny < 0.32 && ny > 0.05 {
+		let arcBand = Clamp01(1.0 - AbsV(ny - arcY) * 14.0) * Clamp01(1.0 - AbsV(nx - 0.5) * 2.4)
+		r = r * (1.0 - arcBand * 0.18) + 255.0 * (arcBand * 0.18)
+		g = g * (1.0 - arcBand * 0.18) + 255.0 * (arcBand * 0.18)
+		b = b * (1.0 - arcBand * 0.18) + 255.0 * (arcBand * 0.18)
+	}
+	// Fine sculpted inner rim bevel
+	if dBadge > -0.022 {
+		let rimAmt = if ny < 0.52 { 0.22 } else { 0.08 }
+		r = r * (1.0 - rimAmt) + 255.0 * rimAmt
+		g = g * (1.0 - rimAmt) + 255.0 * rimAmt
+		b = b * (1.0 - rimAmt) + 255.0 * rimAmt
 	}
 
 	// Curved stem at top-center
-	let dStem = SdfSeg(nx, ny, 0.495, 0.155, 0.50, 0.30) - 0.030
+	let dStem = SdfSeg(nx, ny, 0.495, 0.155, 0.50, 0.30) - 0.029
 	if dStem <= 0.0 {
-		r = 214.0
-		g = 250.0
-		b = 232.0
+		r = 216.0
+		g = 252.0
+		b = 234.0
 	}
 
 	// Vibrant angled emerald leaf on upper-right
@@ -181,8 +196,8 @@ fun SampleAcornEmblem(nx: F64, ny: F64) -> struct(F64, F64, F64, F64) {
 	if leafDist <= 1.0 {
 		let lt = Clamp01(0.5 - ly * 5.0)
 		r = 42.0 + 30.0 * lt
-		g = 205.0 + 35.0 * lt
-		b = 148.0 + 20.0 * lt
+		g = 208.0 + 34.0 * lt
+		b = 150.0 + 20.0 * lt
 	}
 
 	// Warm golden-amber acorn nut (smooth teardrop profile)
@@ -191,15 +206,13 @@ fun SampleAcornEmblem(nx: F64, ny: F64) -> struct(F64, F64, F64, F64) {
 		let halfNutW = 0.235 * math.Sin(nt * 2.55 + 0.38)
 		if AbsV(nx - 0.5) <= MaxV(0.0, halfNutW) {
 			let shadeX = Clamp01((nx - 0.33) / 0.34)
-			r = 252.0 - 74.0 * nt - 24.0 * shadeX
-			g = 214.0 - 122.0 * nt - 28.0 * shadeX
-			b = 122.0 - 92.0 * nt - 16.0 * shadeX
-			// Soft highlight on left flank of nut
-			let spec = Clamp01(1.0 - math.Sqrt((nx - 0.41) * (nx - 0.41) + (ny - 0.58) * (ny - 0.58)) * 5.8)
-			r = MinV(255.0, r + spec * 36.0)
-			g = MinV(255.0, g + spec * 32.0)
-			b = MinV(255.0, b + spec * 24.0)
-			// Subtle cast shadow under cap brim
+			r = 252.0 - 72.0 * nt - 22.0 * shadeX
+			g = 216.0 - 120.0 * nt - 26.0 * shadeX
+			b = 124.0 - 90.0 * nt - 16.0 * shadeX
+			let spec = Clamp01(1.0 - math.Sqrt((nx - 0.40) * (nx - 0.40) + (ny - 0.57) * (ny - 0.57)) * 5.5)
+			r = MinV(255.0, r + spec * 40.0)
+			g = MinV(255.0, g + spec * 36.0)
+			b = MinV(255.0, b + spec * 26.0)
 			if ny < 0.485 {
 				let brimSh = Clamp01((0.485 - ny) / 0.055)
 				r *= 1.0 - 0.28 * brimSh
@@ -213,15 +226,15 @@ fun SampleAcornEmblem(nx: F64, ny: F64) -> struct(F64, F64, F64, F64) {
 	let capOval = (nx - 0.5) / 0.275 * ((nx - 0.5) / 0.275) + (ny - 0.44) / 0.165 * ((ny - 0.44) / 0.165)
 	if ny <= 0.475 && capOval <= 1.0 {
 		let ct = Clamp01((ny - 0.275) / 0.20)
-		r = 253.0 - 48.0 * ct
-		g = 238.0 - 110.0 * ct
-		b = 186.0 - 148.0 * ct
+		r = 254.0 - 46.0 * ct
+		g = 240.0 - 108.0 * ct
+		b = 188.0 - 146.0 * ct
 		let gridA = AbsV(math.Sin((nx + ny) * 34.0))
 		let gridB = AbsV(math.Sin((nx - ny) * 34.0))
-		if gridA < 0.20 || gridB < 0.20 {
-			r *= 0.84
-			g *= 0.80
-			b *= 0.74
+		if gridA < 0.19 || gridB < 0.19 {
+			r *= 0.85
+			g *= 0.81
+			b *= 0.75
 		}
 	}
 
@@ -273,92 +286,94 @@ pub fun BuildAcornEmblemTexture(sizePx: I64) -> IconSprite {
 }
 
 fun EvalMonoIconSdf(kind: I64, nx: F64, ny: F64) -> F64 {
-	let sw = 0.046
+	// Delicate SF-Symbols Regular/Light half-stroke (~1.2px at 14-15px render size)
+	let sw = 0.036
 	if kind == 0 {
-		// IconOpen: macOS clean folder outline with tab
-		let body = AbsV(SdfBox(nx, ny, 0.50, 0.56, 0.36, 0.26, 0.08)) - sw
-		let tab = AbsV(SdfBox(nx, ny, 0.31, 0.27, 0.16, 0.08, 0.05)) - sw
-		let lip = SdfSeg(nx, ny, 0.18, 0.39, 0.82, 0.39) - sw * 0.85
+		// IconOpen: macOS clean folder outline with rounded tab
+		let body = AbsV(SdfBox(nx, ny, 0.50, 0.57, 0.36, 0.25, 0.09)) - sw
+		let tab = AbsV(SdfBox(nx, ny, 0.31, 0.28, 0.16, 0.075, 0.055)) - sw
+		let lip = SdfSeg(nx, ny, 0.19, 0.40, 0.81, 0.40) - sw * 0.82
 		return MinV(MinV(body, tab), lip)
 	}
 	if kind == 1 {
-		// IconPlus: rounded box + centered crisp plus
-		let frame = AbsV(SdfBox(nx, ny, 0.50, 0.50, 0.35, 0.35, 0.12)) - sw
-		let hBar = SdfSeg(nx, ny, 0.32, 0.50, 0.68, 0.50) - sw
-		let vBar = SdfSeg(nx, ny, 0.50, 0.32, 0.50, 0.68) - sw
+		// IconPlus: rounded squircle + centered delicate plus
+		let frame = AbsV(SdfBox(nx, ny, 0.50, 0.50, 0.35, 0.35, 0.14)) - sw
+		let hBar = SdfSeg(nx, ny, 0.33, 0.50, 0.67, 0.50) - sw
+		let vBar = SdfSeg(nx, ny, 0.50, 0.33, 0.50, 0.67) - sw
 		return MinV(frame, MinV(hBar, vBar))
 	}
 	if kind == 2 {
-		// IconExtract: down arrow into open tray
-		let shaft = SdfSeg(nx, ny, 0.50, 0.16, 0.50, 0.61) - sw
-		let headL = SdfSeg(nx, ny, 0.33, 0.45, 0.50, 0.62) - sw
-		let headR = SdfSeg(nx, ny, 0.67, 0.45, 0.50, 0.62) - sw
-		let trayB = SdfSeg(nx, ny, 0.18, 0.82, 0.82, 0.82) - sw
-		let trayL = SdfSeg(nx, ny, 0.18, 0.64, 0.18, 0.82) - sw
-		let trayR = SdfSeg(nx, ny, 0.82, 0.64, 0.82, 0.82) - sw
+		// IconExtract: delicate down arrow into open tray
+		let shaft = SdfSeg(nx, ny, 0.50, 0.17, 0.50, 0.60) - sw
+		let headL = SdfSeg(nx, ny, 0.34, 0.45, 0.50, 0.61) - sw
+		let headR = SdfSeg(nx, ny, 0.66, 0.45, 0.50, 0.61) - sw
+		let trayB = SdfSeg(nx, ny, 0.19, 0.81, 0.81, 0.81) - sw
+		let trayL = SdfSeg(nx, ny, 0.19, 0.64, 0.19, 0.81) - sw
+		let trayR = SdfSeg(nx, ny, 0.81, 0.64, 0.81, 0.81) - sw
 		return MinV(MinV(shaft, MinV(headL, headR)), MinV(trayB, MinV(trayL, trayR)))
 	}
 	if kind == 3 {
-		// IconEye: crisp Quick Look eye contour + pupil
-		let dx = (nx - 0.50) / 0.39
+		// IconEye: crisp Quick Look eye contour + delicate pupil
+		let dx = (nx - 0.50) / 0.38
 		var eyeRing = 1.0
-		if AbsV(dx) <= 1.05 {
-			let arc = 0.25 * MaxV(0.0, 1.0 - dx * dx)
+		if AbsV(dx) <= 1.04 {
+			let arc = 0.24 * MaxV(0.0, 1.0 - dx * dx)
 			let dTop = AbsV(ny - (0.50 - arc))
 			let dBot = AbsV(ny - (0.50 + arc))
 			eyeRing = MinV(dTop, dBot) - sw
 		}
-		let pupil = SdfCircle(nx, ny, 0.50, 0.50, 0.125)
-		return MinV(eyeRing, pupil)
+		let pupil = AbsV(SdfCircle(nx, ny, 0.50, 0.50, 0.125)) - sw
+		let dot = SdfCircle(nx, ny, 0.50, 0.50, 0.05)
+		return MinV(eyeRing, MinV(pupil, dot))
 	}
 	if kind == 4 {
-		// IconShield: symmetrical shield outline + checkmark
-		let topBar = SdfSeg(nx, ny, 0.21, 0.21, 0.79, 0.21) - sw
-		let sideL = SdfSeg(nx, ny, 0.21, 0.21, 0.21, 0.50) - sw
-		let sideR = SdfSeg(nx, ny, 0.79, 0.21, 0.79, 0.50) - sw
-		let botL = SdfSeg(nx, ny, 0.21, 0.50, 0.50, 0.86) - sw
-		let botR = SdfSeg(nx, ny, 0.79, 0.50, 0.50, 0.86) - sw
-		let chkA = SdfSeg(nx, ny, 0.36, 0.51, 0.46, 0.62) - sw * 0.92
-		let chkB = SdfSeg(nx, ny, 0.46, 0.62, 0.65, 0.39) - sw * 0.92
+		// IconShield: symmetrical shield outline + delicate checkmark
+		let topBar = SdfSeg(nx, ny, 0.22, 0.21, 0.78, 0.21) - sw
+		let sideL = SdfSeg(nx, ny, 0.22, 0.21, 0.22, 0.50) - sw
+		let sideR = SdfSeg(nx, ny, 0.78, 0.21, 0.78, 0.50) - sw
+		let botL = SdfSeg(nx, ny, 0.22, 0.50, 0.50, 0.85) - sw
+		let botR = SdfSeg(nx, ny, 0.78, 0.50, 0.50, 0.85) - sw
+		let chkA = SdfSeg(nx, ny, 0.37, 0.51, 0.46, 0.61) - sw * 0.94
+		let chkB = SdfSeg(nx, ny, 0.46, 0.61, 0.64, 0.40) - sw * 0.94
 		let outline = MinV(MinV(topBar, MinV(sideL, sideR)), MinV(botL, botR))
 		return MinV(outline, MinV(chkA, chkB))
 	}
 	if kind == 5 {
-		// IconFolder: classic filled macOS Finder folder silhouette
-		let body = SdfBox(nx, ny, 0.50, 0.57, 0.38, 0.27, 0.08)
-		let tab = SdfBox(nx, ny, 0.31, 0.29, 0.17, 0.10, 0.06)
+		// IconFolder: classic rounded macOS Finder folder silhouette
+		let body = SdfBox(nx, ny, 0.50, 0.57, 0.38, 0.26, 0.10)
+		let tab = SdfBox(nx, ny, 0.31, 0.30, 0.17, 0.10, 0.07)
 		return MinV(body, tab)
 	}
 	if kind == 6 {
-		// IconFile: crisp document outline with folded corner & subtle lines
-		let leftE = SdfSeg(nx, ny, 0.22, 0.14, 0.22, 0.86) - sw
-		let botE = SdfSeg(nx, ny, 0.22, 0.86, 0.78, 0.86) - sw
-		let rightE = SdfSeg(nx, ny, 0.78, 0.34, 0.78, 0.86) - sw
-		let topE = SdfSeg(nx, ny, 0.22, 0.14, 0.58, 0.14) - sw
-		let foldDiag = SdfSeg(nx, ny, 0.58, 0.14, 0.78, 0.34) - sw
-		let foldH = SdfSeg(nx, ny, 0.58, 0.34, 0.78, 0.34) - sw * 0.8
-		let foldV = SdfSeg(nx, ny, 0.58, 0.14, 0.58, 0.34) - sw * 0.8
-		let line1 = SdfSeg(nx, ny, 0.34, 0.54, 0.66, 0.54) - sw * 0.72
-		let line2 = SdfSeg(nx, ny, 0.34, 0.68, 0.58, 0.68) - sw * 0.72
+		// IconFile: delicate document outline with folded corner & fine lines
+		let leftE = SdfSeg(nx, ny, 0.23, 0.15, 0.23, 0.85) - sw
+		let botE = SdfSeg(nx, ny, 0.23, 0.85, 0.77, 0.85) - sw
+		let rightE = SdfSeg(nx, ny, 0.77, 0.34, 0.77, 0.85) - sw
+		let topE = SdfSeg(nx, ny, 0.23, 0.15, 0.58, 0.15) - sw
+		let foldDiag = SdfSeg(nx, ny, 0.58, 0.15, 0.77, 0.34) - sw
+		let foldH = SdfSeg(nx, ny, 0.58, 0.34, 0.77, 0.34) - sw * 0.82
+		let foldV = SdfSeg(nx, ny, 0.58, 0.15, 0.58, 0.34) - sw * 0.82
+		let line1 = SdfSeg(nx, ny, 0.35, 0.54, 0.65, 0.54) - sw * 0.75
+		let line2 = SdfSeg(nx, ny, 0.35, 0.68, 0.57, 0.68) - sw * 0.75
 		let edges = MinV(MinV(leftE, botE), MinV(rightE, topE))
 		let fold = MinV(foldDiag, MinV(foldH, foldV))
 		return MinV(MinV(edges, fold), MinV(line1, line2))
 	}
 	if kind == 7 {
-		// IconClose: crisp rounded X
-		let a = SdfSeg(nx, ny, 0.27, 0.27, 0.73, 0.73) - sw * 1.15
-		let b = SdfSeg(nx, ny, 0.73, 0.27, 0.27, 0.73) - sw * 1.15
+		// IconClose: delicate rounded X
+		let a = SdfSeg(nx, ny, 0.28, 0.28, 0.72, 0.72) - sw * 1.1
+		let b = SdfSeg(nx, ny, 0.72, 0.28, 0.28, 0.72) - sw * 1.1
 		return MinV(a, b)
 	}
 	if kind == 8 {
-		// IconChevron: crisp right chevron >
-		let a = SdfSeg(nx, ny, 0.36, 0.24, 0.64, 0.50) - sw * 1.1
-		let b = SdfSeg(nx, ny, 0.64, 0.50, 0.36, 0.76) - sw * 1.1
+		// IconChevron: delicate right chevron >
+		let a = SdfSeg(nx, ny, 0.37, 0.25, 0.63, 0.50) - sw * 1.08
+		let b = SdfSeg(nx, ny, 0.63, 0.50, 0.37, 0.75) - sw * 1.08
 		return MinV(a, b)
 	}
 	if kind == 9 {
 		// IconLock: rounded padlock body + top U-shackle
-		let body = SdfBox(nx, ny, 0.50, 0.66, 0.27, 0.20, 0.06)
+		let body = SdfBox(nx, ny, 0.50, 0.66, 0.27, 0.20, 0.08)
 		let ring = if ny <= 0.48 {
 			AbsV(SdfCircle(nx, ny, 0.50, 0.46, 0.17)) - sw
 		} else {
@@ -367,23 +382,53 @@ fun EvalMonoIconSdf(kind: I64, nx: F64, ny: F64) -> F64 {
 		return MinV(body, ring)
 	}
 	if kind == 10 {
-		// IconCheck: crisp checkmark
-		let a = SdfSeg(nx, ny, 0.20, 0.53, 0.42, 0.74) - sw * 1.25
-		let b = SdfSeg(nx, ny, 0.42, 0.74, 0.80, 0.28) - sw * 1.25
+		// IconCheck: delicate checkmark
+		let a = SdfSeg(nx, ny, 0.21, 0.53, 0.42, 0.73) - sw * 1.18
+		let b = SdfSeg(nx, ny, 0.42, 0.73, 0.79, 0.29) - sw * 1.18
 		return MinV(a, b)
 	}
-	// IconGrid (kind == 11): 2x2 rounded mini-squares for "全部文件"
-	let tl = SdfBox(nx, ny, 0.31, 0.31, 0.13, 0.13, 0.04)
-	let tr = SdfBox(nx, ny, 0.69, 0.31, 0.13, 0.13, 0.04)
-	let bl = SdfBox(nx, ny, 0.31, 0.69, 0.13, 0.13, 0.04)
-	let br = SdfBox(nx, ny, 0.69, 0.69, 0.13, 0.13, 0.04)
-	MinV(MinV(tl, tr), MinV(bl, br))
+	if kind == 11 {
+		// IconGrid: 2x2 soft-rounded mini-squares for "全部文件"
+		let tl = SdfBox(nx, ny, 0.31, 0.31, 0.13, 0.13, 0.055)
+		let tr = SdfBox(nx, ny, 0.69, 0.31, 0.13, 0.13, 0.055)
+		let bl = SdfBox(nx, ny, 0.31, 0.69, 0.13, 0.13, 0.055)
+		let br = SdfBox(nx, ny, 0.69, 0.69, 0.13, 0.13, 0.055)
+		return MinV(MinV(tl, tr), MinV(bl, br))
+	}
+	if kind == 12 {
+		// IconSearch: delicate SF-Symbols magnifying glass
+		let lens = AbsV(SdfCircle(nx, ny, 0.44, 0.44, 0.24)) - sw * 1.05
+		let handle = SdfSeg(nx, ny, 0.62, 0.62, 0.82, 0.82) - sw * 1.15
+		return MinV(lens, handle)
+	}
+	if kind == 13 {
+		// IconSpark (kind == 13): Finder context-menu / install badge icon (menu card + lines)
+		let cardBox = AbsV(SdfBox(nx, ny, 0.50, 0.50, 0.34, 0.32, 0.10)) - sw
+		let l1 = SdfSeg(nx, ny, 0.30, 0.38, 0.70, 0.38) - sw * 0.88
+		let l2 = SdfSeg(nx, ny, 0.30, 0.54, 0.62, 0.54) - sw * 0.88
+		let l3 = SdfSeg(nx, ny, 0.30, 0.68, 0.52, 0.68) - sw * 0.88
+		return MinV(MinV(cardBox, l1), MinV(l2, l3))
+	}
+	// IconGear (kind == 14): delicate SF-Symbols settings gear
+	let outerRing = AbsV(SdfCircle(nx, ny, 0.50, 0.50, 0.25)) - sw
+	let innerRing = AbsV(SdfCircle(nx, ny, 0.50, 0.50, 0.10)) - sw * 0.9
+	let tN = SdfSeg(nx, ny, 0.50, 0.14, 0.50, 0.25) - sw * 1.1
+	let tS = SdfSeg(nx, ny, 0.50, 0.75, 0.50, 0.86) - sw * 1.1
+	let tW = SdfSeg(nx, ny, 0.14, 0.50, 0.25, 0.50) - sw * 1.1
+	let tE = SdfSeg(nx, ny, 0.75, 0.50, 0.86, 0.50) - sw * 1.1
+	let tNW = SdfSeg(nx, ny, 0.24, 0.24, 0.32, 0.32) - sw * 1.05
+	let tNE = SdfSeg(nx, ny, 0.76, 0.24, 0.68, 0.32) - sw * 1.05
+	let tSW = SdfSeg(nx, ny, 0.24, 0.76, 0.32, 0.68) - sw * 1.05
+	let tSE = SdfSeg(nx, ny, 0.76, 0.76, 0.68, 0.68) - sw * 1.05
+	let cardinals = MinV(MinV(tN, tS), MinV(tW, tE))
+	let diags = MinV(MinV(tNW, tNE), MinV(tSW, tSE))
+	MinV(MinV(outerRing, innerRing), MinV(cardinals, diags))
 }
 
 fun BuildMonoIcon(texSize: I64, kind: I64) -> IconSprite {
 	let pixels = List[U32].WithCapacity(texSize * texSize)
 	let invSize = 1.0 / texSize as F64
-	let aaSpan = invSize * 1.15
+	let aaSpan = invSize * 1.10
 	var y: I64 = 0
 	for y < texSize {
 		var x: I64 = 0
