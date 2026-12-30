@@ -1,0 +1,280 @@
+//! Headless end-to-end tests for `acorn-desktop` using `window.Window.OpenMock`
+//! and real Reed-Solomon-protected `.acorn` archives inside `t.TempDir()`.
+
+@file:When(BuildTarget.IS_TEST)
+
+import acorn
+import gui
+import std.fs
+import std.testing
+import window
+
+fun CreateSampleAcornArchive(t: ^testing.Test, dir: String) -> String {
+	let entries: List[acorn.ArchiveEntry] = [
+		acorn.ArchiveEntry.Text(
+			"docs/guide.md",
+			"# Acorn Native Direct UI\nZero browser, zero Electron.\n",
+		),
+		acorn.ArchiveEntry.Text(
+			"src/hello.lin",
+			"fun Main() {\n\tPrintln(\"hello acorn-desktop\")\n}\n",
+		),
+		acorn.ArchiveEntry.Text(
+			"README.txt",
+			"acorn 0.2.0 reed-solomon test payload",
+		),
+	]
+	let packed = match acorn.Pack(entries, acorn.PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: false
+		recoveryPercent: 10
+	}) {
+		.Ok(b) => b
+		.Err(err) => {
+			t.Assert(false, "failed to pack sample .acorn archive: " + err.ToString())
+			return ""
+		}
+	}
+	let archivePath = dir + "/sample.acorn"
+	match fs.WriteBytes(archivePath, packed.AsSlice()) {
+		.Ok(_) => {}
+		.Err(err) => t.Assert(false, "failed to write sample archive: " + err.ToString())
+	}
+	archivePath
+}
+
+fun OpenTestMockWindow(t: ^testing.Test, w: I32, h: I32) -> window.Window {
+	let cfg = window.WindowConfig{
+		title: "acorn 橡果 (headless test)"
+		width: w
+		height: h
+		resizable: true
+		visible: false
+		vsync: false
+		highDpi: false
+	}
+	match window.Window.OpenMock(cfg) {
+		.Ok(win) => win
+		.Err(err) => {
+			t.Assert(false, "OpenMock failed: " + err.ToString())
+			match window.Window.OpenMock(window.WindowConfig.Default()) {
+				.Ok(w2) => w2
+				.Err(_) => {
+					panic "unreachable mock window fallback"
+				}
+			}
+		}
+	}
+}
+
+@Test
+fun TestDefaultThemeIsMacOsLightAndArgsParsing(t: ^testing.Test) {
+	let st = AcornDesktopState.New()
+	t.Assert(st.themeChoice == .MacOsLight, "default theme must be MacOsLight")
+	let kit = st.KitTheme()
+	// macOS Native Crisp Light: #F5F5F7 sidebar, #FFFFFF canvas, #007AFF accent.
+	t.Equal(kit.design.sidebarBg.r, 245u8)
+	t.Equal(kit.design.sidebarBg.g, 245u8)
+	t.Equal(kit.design.sidebarBg.b, 247u8)
+	t.Equal(kit.design.canvasBg.r, 255u8)
+	t.Equal(kit.design.canvasBg.g, 255u8)
+	t.Equal(kit.design.canvasBg.b, 255u8)
+	t.Equal(kit.design.accent.r, 0u8)
+	t.Equal(kit.design.accent.g, 122u8)
+	t.Equal(kit.design.accent.b, 255u8)
+
+	let parsed = match ParseDesktopArgs(["acorn-desktop", "demo.acorn", "--theme", "dark"]) {
+		.Ok(v) => v
+		.Err(err) => {
+			t.Assert(false, "ParseDesktopArgs failed: " + err)
+			return
+		}
+	}
+	t.Equal(parsed.archivePath, "demo.acorn")
+	t.Assert(parsed.theme == .MacOsDark)
+
+	// Font loader must never crash and must expose standard OS paths without user-home leaks.
+	let paths = CandidateSystemFontPaths()
+	t.Assert(paths.Len() >= 8)
+	let ts = gui.TextSystem.New()
+	let rep = LoadSystemFonts(ts)
+	t.Assert(rep.loadedCount >= 0)
+	t.Assert(rep.usingFallback == (rep.loadedCount == 0))
+}
+
+@Test
+fun TestEndToEndDesktopRenderPreviewHeatmapDarkModeAndSmartExtract(t: ^testing.Test) {
+	let tmpDir = t.TempDir()
+	let archivePath = CreateSampleAcornArchive(t, tmpDir)
+	let w = 960 as I32
+	let h = 620 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(w, h, .MacOsLight)
+	match app.state.OpenArchivePath(archivePath) {
+		.Ok(_) => {}
+		.Err(msg) => t.Assert(false, "OpenArchivePath failed: " + msg)
+	}
+	t.Equal(app.state.visibleEntries.Len(), 3)
+	t.Equal(app.state.selectedRow, 0)
+
+	// 1. Render initial macOS Native Crisp Light frame onto MockWindow.
+	let keep1 = match RunSingleFrame(var win, var app) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "RunSingleFrame #1 failed: " + msg)
+			false
+		}
+	}
+	t.Assert(keep1)
+	t.Equal(win.MockPresentCount(), 1)
+
+	// Traffic light red dot at (18, 20) -> #FF5F57
+	let redDot = app.view.surface.GetPixel(18, 20)
+	t.Equal(redDot.r, 255u8)
+	t.Equal(redDot.g, 95u8)
+	t.Equal(redDot.b, 87u8)
+
+	// Sidebar lower blank area at (100, h - 45) -> macOS Light #F5F5F7
+	let lightSb = app.view.surface.GetPixel(100, (h - 45 as I32) as I64)
+	t.Equal(lightSb.r, 245u8)
+	t.Equal(lightSb.g, 245u8)
+	t.Equal(lightSb.b, 247u8)
+
+	// 2. Dispatch Down -> Space to select second entry and open Quick Preview drawer.
+	_ = win.InjectMockEvent(.KeyDown{ key: .Down; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .Space; repeat: false })
+	_ = match RunSingleFrame(var win, var app) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "RunSingleFrame #2 (preview) failed: " + msg)
+			false
+		}
+	}
+	t.Equal(app.state.selectedRow, 1)
+	t.Assert(app.state.previewOpen, "Space should open Quick Preview drawer")
+	match app.state.previewEntry {
+		.Some(prev) => {
+			t.Assert(prev.isText, "selected source file preview must be text")
+			t.Assert(prev.textContent.Contains("acorn-desktop"), "preview must contain real file text")
+		}
+		.None => t.Assert(false, "expected previewEntry to be populated")
+	}
+	t.Assert(app.state.previewLines.Len() > 0)
+	t.Equal(win.MockPresentCount(), 2)
+
+	// 3. Trigger Verify + Reed-Solomon BlockHealthGrid overlay via key T.
+	_ = win.InjectMockEvent(.KeyDown{ key: .T; repeat: false })
+	_ = match RunSingleFrame(var win, var app) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "RunSingleFrame #3 (RS heatmap) failed: " + msg)
+			false
+		}
+	}
+	t.Assert(app.state.healthOpen, "T key must open RS health modal")
+	t.Assert(app.state.recoveryBlocks.present, "archive packed with --recovery 10 must have RS recovery blocks")
+	t.Assert(app.state.healthCells.Len() > 0, "BlockHealthGrid cells must be populated")
+	// Modal scrim must darken the sidebar area at (100, h - 45).
+	let scrimmedSb = app.view.surface.GetPixel(100, (h - 45 as I32) as I64)
+	t.Assert(scrimmedSb.r < lightSb.r, "RS Health modal scrim must darken background")
+	// First BlockHealthGrid cell inside centered 500x290 modal card -> Healthy green #28CD41.
+	let cell0 = app.view.surface.GetPixel(254, 267)
+	t.Equal(cell0.r, 40u8)
+	t.Equal(cell0.g, 205u8)
+	t.Equal(cell0.b, 65u8)
+
+	// Dismiss overlays with Esc, then switch to macOS Dark (D) and verify dark palette pixels.
+	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .D; repeat: false })
+	_ = match RunSingleFrame(var win, var app) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "RunSingleFrame #4 (dark mode) failed: " + msg)
+			false
+		}
+	}
+	t.Assert(app.state.themeChoice == .MacOsDark)
+	let darkSb = app.view.surface.GetPixel(100, (h - 45 as I32) as I64)
+	t.Equal(darkSb.r, 37u8)
+	t.Equal(darkSb.g, 37u8)
+	t.Equal(darkSb.b, 39u8)
+
+	// 4. SmartExtractToDir into a fresh temp folder and verify extracted file matches byte-for-byte.
+	let outBase = tmpDir + "/extracted"
+	let exRes = match app.state.SmartExtractToDir(outBase) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "SmartExtractToDir failed: " + msg)
+			return
+		}
+	}
+	let actualDir = exRes.0
+	let extractedCount = exRes.1
+	t.Equal(extractedCount, 3)
+	let extractedBytes = match fs.ReadBytes(actualDir + "/src/hello.lin") {
+		.Ok(b) => b
+		.Err(err) => {
+			t.Assert(false, "failed to read extracted file: " + err.ToString())
+			return
+		}
+	}
+	let extractedHello = String.FromBytes(extractedBytes.AsSlice())
+	t.Equal(extractedHello, "fun Main() {\n\tPrintln(\"hello acorn-desktop\")\n}\n")
+
+	// 5. Folder navigation, context menu, repair, and CloseRequested termination.
+	app.state.SetFolderPrefix("docs/")
+	t.Equal(app.state.visibleEntries.Len(), 1)
+	app.state.SetFolderPrefix("")
+	t.Equal(app.state.visibleEntries.Len(), 3)
+	t.Assert(app.state.RunRepairCurrent(), "RunRepairCurrent on healthy RS archive should succeed")
+	_ = win.InjectMockEvent(.CloseRequested)
+	let keepAfterClose = match RunSingleFrame(var win, var app) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "RunSingleFrame #5 (close) failed: " + msg)
+			true
+		}
+	}
+	t.Assert(!keepAfterClose, "CloseRequested must stop the frame loop")
+}
+
+@Test
+fun TestEmptyStateContextMenuAndThemeCycleRender(t: ^testing.Test) {
+	let w = 880 as I32
+	let h = 560 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(w, h, .MacOsLight)
+	_ = match RunSingleFrame(var win, var app) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "Empty state frame failed: " + msg)
+			false
+		}
+	}
+	t.Equal(win.MockPresentCount(), 1)
+	// Main canvas blank margin in empty state -> #FFFFFF
+	let canvasPx = app.view.surface.GetPixel(240, 500)
+	t.Equal(canvasPx.r, 255u8)
+	t.Equal(canvasPx.g, 255u8)
+	t.Equal(canvasPx.b, 255u8)
+
+	// Right-click opens ContextMenu and M cycles MacOsLight -> MacOsDark -> AcornForest.
+	_ = win.InjectMockEvent(.MouseDown{ button: .Right; x: 320.0; y: 200.0 })
+	_ = win.InjectMockEvent(.KeyDown{ key: .M; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .M; repeat: false })
+	_ = match RunSingleFrame(var win, var app) {
+		.Ok(v) => v
+		.Err(msg) => {
+			t.Assert(false, "ContextMenu + AcornForest frame failed: " + msg)
+			false
+		}
+	}
+	t.Assert(app.state.ctxMenuOpen)
+	t.Assert(app.state.themeChoice == .AcornForest)
+	t.Equal(win.MockPresentCount(), 2)
+}

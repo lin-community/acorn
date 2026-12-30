@@ -1,0 +1,170 @@
+//! Native Direct UI (GPUI + GPUI-Kit + macOS Native Crisp) desktop entry point for `acorn`.
+//!
+//! Zero browser, zero Electron, zero C FFI in application code — powered directly by
+//! `acorn@0.2.0`, `gui@0.3.0`, `gui-kit@0.2.0`, `window@0.1.3`, and `dialogs@0.1.8`.
+
+import std.os
+import std.time
+import window
+
+const DEFAULT_WIN_WIDTH: I32 = 1120 as I32
+const DEFAULT_WIN_HEIGHT: I32 = 740 as I32
+
+/// Parsed command-line launch options for `acorn-desktop`.
+pub struct DesktopLaunchArgs {
+	pub archivePath: String = ""
+	pub theme: ThemeChoice = .MacOsLight
+	pub showHelp: Bool = false
+}
+
+/// Parses optional `[archive]` positional argument and `--theme light|dark|forest`.
+pub fun ParseDesktopArgs(args: List[String]) -> DesktopLaunchArgs ! String {
+	var out = DesktopLaunchArgs{}
+	var i: I64 = 1
+	for i < args.Len() {
+		let a = args[i]
+		if a == "-h" || a == "--help" {
+			out.showHelp = true
+			return .Ok(out)
+		}
+		if a == "--theme" {
+			if i + 1 >= args.Len() {
+				return .Err("missing value for --theme (expected light, dark, or forest)")
+			}
+			i += 1
+			out.theme = ThemeChoice.Parse(args[i])
+			i += 1
+			continue
+		}
+		if a.StartsWith("--theme=") {
+			out.theme = ThemeChoice.Parse(a[8..a.Len()])
+			i += 1
+			continue
+		}
+		if a.StartsWith("-") {
+			return .Err("unknown option: " + a)
+		}
+		if out.archivePath.Len() == 0 {
+			out.archivePath = a
+		}
+		i += 1
+	}
+	.Ok(out)
+}
+
+/// Combined state + reusable GPUI renderer driven by `RunSingleFrame`.
+pub struct AcornDesktopApp {
+	pub state: AcornDesktopState
+	pub view: AcornDesktopView
+	pub frameCount: I64 = 0
+}
+
+def AcornDesktopApp {
+	/// Initializes `AcornDesktopApp` at `(width, height)` with optional theme override.
+	pub fun New(width: I32, height: I32, theme: ThemeChoice) -> AcornDesktopApp {
+		var st = AcornDesktopState.New()
+		st.windowWidth = width
+		st.windowHeight = height
+		st.themeChoice = theme
+		let view = AcornDesktopView.New(width, height, st.KitTheme())
+		AcornDesktopApp{ state: st; view: view; frameCount: 0 }
+	}
+}
+
+/// Executes one poll -> update -> GPUI render -> `PresentRgbaU32` frame tick.
+/// Returns `.Ok(true)` while the window stays open, or `.Ok(false)` when close was requested.
+pub fun RunSingleFrame(var win: window.Window, var app: AcornDesktopApp) -> Bool ! String {
+	if win.IsClosed() || app.state.shouldClose {
+		return .Ok(false)
+	}
+	let events = match win.PollEvents() {
+		.Ok(evs) => evs
+		.Err(err) => return .Err("PollEvents failed: " + err.ToString())
+	}
+	var i: I64 = 0
+	for i < events.Len() {
+		_ = app.state.HandleWindowEvent(events[i])
+		i += 1
+	}
+	if app.state.shouldClose {
+		return .Ok(false)
+	}
+	let sz = win.Size()
+	if sz.0 > 0 as I32 && sz.1 > 0 as I32 && (sz.0 != app.state.windowWidth || sz.1 != app.state.windowHeight) {
+		app.state.windowWidth = sz.0
+		app.state.windowHeight = sz.1
+		app.state.listState.viewportHeight = app.state.TableViewportHeight()
+		app.state.listState.ClampScroll()
+		app.state.dirty = true
+	}
+	if app.state.dirty || app.frameCount == 0 {
+		let px = app.view.RenderFramePixels(app.state)
+		match win.PresentRgbaU32(px, app.state.windowWidth, app.state.windowHeight) {
+			.Ok(_) => {}
+			.Err(err) => return .Err("PresentRgbaU32 failed: " + err.ToString())
+		}
+		app.state.dirty = false
+	}
+	app.frameCount += 1
+	.Ok(true)
+}
+
+fun PrintUsage() {
+	Println("acorn-desktop — Native Direct UI (GPUI + macOS Native Crisp) archiver")
+	Println("Usage: acorn-desktop [archive] [--theme light|dark|forest]")
+	Println("Keys:  O=Open  E=Smart Extract  Space=Preview  T=Test+RS  R=Repair  D=Dark  M=Cycle Theme  Esc=Close Overlay")
+}
+
+fun Main() {
+	let launch = match ParseDesktopArgs(os.Args()) {
+		.Ok(v) => v
+		.Err(msg) => {
+			os.WriteStderr("acorn-desktop: " + msg + "\n")
+			os.Exit(2)
+		}
+	}
+	if launch.showHelp {
+		PrintUsage()
+		return
+	}
+
+	let cfg = window.WindowConfig{
+		title: "acorn 橡果"
+		width: DEFAULT_WIN_WIDTH
+		height: DEFAULT_WIN_HEIGHT
+		resizable: true
+		visible: true
+		vsync: true
+		highDpi: true
+	}
+	var win = match window.Window.Open(cfg) {
+		.Ok(w) => w
+		.Err(err) => {
+			os.WriteStderr("acorn-desktop: failed to open native window: " + err.ToString() + "\n")
+			os.Exit(1)
+		}
+	}
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT, launch.theme)
+	if launch.archivePath.Len() > 0 {
+		if let .Err(msg) = app.state.OpenArchivePath(launch.archivePath) {
+			os.WriteStderr("acorn-desktop: open warning: " + msg + "\n")
+		}
+	}
+
+	for !win.IsClosed() && !app.state.shouldClose {
+		match RunSingleFrame(var win, var app) {
+			.Ok(keepRunning) => {
+				if !keepRunning {
+					break
+				}
+			}
+			.Err(msg) => {
+				os.WriteStderr("acorn-desktop: frame error: " + msg + "\n")
+				break
+			}
+		}
+		time.SleepMillis(16)
+	}
+}

@@ -1,0 +1,363 @@
+//! Pure helpers and keyboard/mouse/scroll/drop input handlers for `AcornDesktopState`.
+
+import acorn
+import gui_kit
+import window
+
+pub fun BaseName(path: String) -> String {
+	var end = path.Len()
+	for end > 1 && (path.ByteAt(end - 1) == b'/' || path.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	var i = end - 1
+	for i >= 0 {
+		if path.ByteAt(i) == b'/' || path.ByteAt(i) == b'\\' {
+			return path[i + 1..end]
+		}
+		i -= 1
+	}
+	path[0..end]
+}
+
+pub fun FormatByteSize(n: I64) -> String {
+	if n < 1024 {
+		return "${n} B"
+	}
+	if n < 1_048_576 {
+		let kb = n / 1024
+		let tenths = n % 1024 * 10 / 1024
+		return "${kb}.${tenths} KiB"
+	}
+	let mb = n / 1_048_576
+	let tenths = n % 1_048_576 * 10 / 1_048_576
+	"${mb}.${tenths} MiB"
+}
+
+fun SplitPreviewLines(text: String, maxLines: I64) -> List[String] {
+	let out: List[String] = []
+	var start: I64 = 0
+	var i: I64 = 0
+	for i < text.Len() && out.Len() < maxLines {
+		if text.ByteAt(i) == b'\n' {
+			var end = i
+			if end > start && text.ByteAt(end - 1) == b'\r' {
+				end -= 1
+			}
+			out.Push(text[start..end])
+			start = i + 1
+		}
+		i += 1
+	}
+	if start < text.Len() && out.Len() < maxLines {
+		out.Push(text[start..text.Len()])
+	}
+	out
+}
+
+fun ExtractFolderPrefixes(entries: List[acorn.EntryMeta]) -> List[String] {
+	let seen: Map[String, Bool] = Map.New()
+	let out: List[String] = []
+	var i: I64 = 0
+	for i < entries.Len() {
+		let p = entries[i].path
+		var k: I64 = 0
+		for k < p.Len() {
+			if p.ByteAt(k) == b'/' {
+				let pref = p[0..k + 1]
+				if seen.Get(pref) == .None {
+					seen.Set(pref, true)
+					out.Push(pref)
+				}
+			}
+			k += 1
+		}
+		if entries[i].kind == .Directory {
+			let pref = if p.EndsWith("/") { p } else { p + "/" }
+			if seen.Get(pref) == .None {
+				seen.Set(pref, true)
+				out.Push(pref)
+			}
+		}
+		i += 1
+	}
+	out
+}
+
+fun BuildHealthCells(
+	rmap: acorn.RecoveryBlockMap,
+	report: ?acorn.VerifyReport,
+	healed: Bool,
+) -> List[gui_kit.BlockHealthStatus] {
+	let cells: List[gui_kit.BlockHealthStatus] = []
+	if rmap.present && rmap.states.Len() > 0 {
+		var i: I64 = 0
+		for i < rmap.states.Len() {
+			let st = rmap.states[i]
+			let isParity = i >= rmap.dataBlocks
+			if st != 0 {
+				cells.Push(.Corrupted)
+			} else if healed && !isParity {
+				cells.Push(.Healed)
+			} else if isParity {
+				cells.Push(.Parity)
+			} else {
+				cells.Push(.Healthy)
+			}
+			i += 1
+		}
+		return cells
+	}
+	if let .Some(rep) = report {
+		let n = if rep.chunksVerified > 0 {
+			rep.chunksVerified
+		} else {
+			1
+		}
+		var i: I64 = 0
+		for i < n && i < 64 {
+			cells.Push(if rep.valid { .Healthy } else { .Corrupted })
+			i += 1
+		}
+	}
+	cells
+}
+
+def AcornDesktopState {
+	pub fun SelectNextRow(var self) -> Bool {
+		if self.listState.HandleKey(.Down) {
+			self.selectedRow = self.listState.selectedIndex
+			if self.previewOpen {
+				_ = self.LoadPreviewForRow(self.selectedRow)
+			}
+			self.dirty = true
+			return true
+		}
+		false
+	}
+
+	pub fun SelectPrevRow(var self) -> Bool {
+		if self.listState.HandleKey(.Up) {
+			self.selectedRow = self.listState.selectedIndex
+			if self.previewOpen {
+				_ = self.LoadPreviewForRow(self.selectedRow)
+			}
+			self.dirty = true
+			return true
+		}
+		false
+	}
+
+	pub fun ToggleMultiSelectCurrent(var self) {
+		if self.selectedRow < 0 || self.selectedRow >= self.visibleEntries.Len() {
+			return
+		}
+		let cur = match self.multiSelected.Get(self.selectedRow) {
+			.Some(v) => v
+			.None => false
+		}
+		if cur {
+			self.multiSelected.Set(self.selectedRow, false)
+			if self.multiSelectedCount > 0 {
+				self.multiSelectedCount -= 1
+			}
+		} else {
+			self.multiSelected.Set(self.selectedRow, true)
+			self.multiSelectedCount += 1
+		}
+		self.dirty = true
+	}
+
+	pub fun CycleTheme(var self) {
+		self.themeChoice = self.themeChoice.Next()
+		self.statusText = "Theme: " + self.themeChoice.Name()
+		self.dirty = true
+	}
+
+	pub fun ToggleDarkMode(var self) {
+		self.themeChoice = match self.themeChoice {
+			.MacOsLight => .MacOsDark
+			.MacOsDark => .MacOsLight
+			.AcornForest => .MacOsDark
+		}
+		self.statusText = "Theme: " + self.themeChoice.Name()
+		self.dirty = true
+	}
+
+	fun HandleLeftClick(var self, x: F64, y: F64) {
+		if self.ctxMenuOpen {
+			self.ctxMenuOpen = false
+			self.dirty = true
+			return
+		}
+		if self.healthOpen {
+			self.healthOpen = false
+			self.dirty = true
+			return
+		}
+		if x >= 10.0 && x <= 26.0 && y >= 12.0 && y <= 28.0 {
+			self.shouldClose = true
+			return
+		}
+		if y >= 6.0 && y <= 34.0 && x >= self.windowWidth as F64 - 140.0 {
+			self.CycleTheme()
+			return
+		}
+		if y >= 40.0 && y < 78.0 {
+			if x >= 10.0 && x < 84.0 {
+				_ = self.OpenArchiveDialog()
+			} else if x >= 86.0 && x < 204.0 {
+				_ = self.SmartExtractDialog()
+			} else if x >= 206.0 && x < 292.0 {
+				_ = self.TogglePreviewSelected()
+			} else if x >= 294.0 && x < 428.0 {
+				_ = self.RunVerifyAndHeatmap()
+			} else if x >= 430.0 && x < 516.0 {
+				self.CycleTheme()
+			}
+			return
+		}
+		let tableX = 220.0
+		let tableY = 134.0
+		let previewW = if self.previewOpen { 300.0 } else { 0.0 }
+		let tableW = self.windowWidth as F64 - tableX - previewW
+		let tableH = self.windowHeight as F64 - tableY - 24.0
+		if x >= tableX && x < tableX + tableW && y >= tableY && y < tableY + tableH &&
+				self.visibleEntries.Len() > 0 {
+			let relY = y - tableY + self.listState.scrollOffsetY
+			let row = (relY / self.listState.itemHeight) as I64
+			if row >= 0 && row < self.visibleEntries.Len() {
+				self.selectedRow = row
+				self.listState.SelectAndScrollTo(row)
+				if self.previewOpen {
+					_ = self.LoadPreviewForRow(row)
+				}
+				self.dirty = true
+			}
+		}
+	}
+
+	/// Dispatches a single `window.WindowEvent` and returns `true` when state changed.
+	pub fun HandleWindowEvent(var self, ev: window.WindowEvent) -> Bool {
+		match ev {
+			.CloseRequested => {
+				self.shouldClose = true
+				true
+			}
+			.Resized{ width; height } => {
+				if width > 0 as I32 && height > 0 as I32 {
+					self.windowWidth = width
+					self.windowHeight = height
+					self.listState.viewportHeight = self.TableViewportHeight()
+					self.listState.ClampScroll()
+					self.dirty = true
+					true
+				} else {
+					false
+				}
+			}
+			.FileDrop{ paths } => {
+				self.dragActive = false
+				if paths.Len() > 0 {
+					_ = self.OpenArchivePath(paths[0])
+					true
+				} else {
+					false
+				}
+			}
+			.MouseMove{ x; y } => {
+				self.mouseX = x
+				self.mouseY = y
+				false
+			}
+			.MouseWheel{ deltaX; deltaY } => {
+				_ = deltaX
+				self.listState.ScrollBy(-deltaY * 28.0)
+				self.dirty = true
+				true
+			}
+			.MouseDown{ button; x; y } => {
+				self.mouseX = x
+				self.mouseY = y
+				self.mouseDown = true
+				match button {
+					.Right => {
+						self.ctxMenuOpen = true
+						self.ctxX = x
+						self.ctxY = y
+						self.dirty = true
+						true
+					}
+					.Left => {
+						self.HandleLeftClick(x, y)
+						true
+					}
+					_ => false
+				}
+			}
+			.MouseUp{ button; x; y } => {
+				_ = button
+				self.mouseX = x
+				self.mouseY = y
+				self.mouseDown = false
+				false
+			}
+			.KeyDown{ key; repeat } => {
+				_ = repeat
+				match key {
+					.Escape => {
+						self.ClearOverlays()
+						true
+					}
+					.Down => self.SelectNextRow()
+					.Up => self.SelectPrevRow()
+					.Home => {
+						if self.listState.HandleKey(.Home) {
+							self.selectedRow = self.listState.selectedIndex
+							self.dirty = true
+							true
+						} else {
+							false
+						}
+					}
+					.End => {
+						if self.listState.HandleKey(.End) {
+							self.selectedRow = self.listState.selectedIndex
+							self.dirty = true
+							true
+						} else {
+							false
+						}
+					}
+					.Space => {
+						_ = self.TogglePreviewSelected()
+						true
+					}
+					.T => {
+						_ = self.RunVerifyAndHeatmap()
+						true
+					}
+					.R => {
+						_ = self.RunRepairCurrent()
+						true
+					}
+					.D => {
+						self.ToggleDarkMode()
+						true
+					}
+					.M => {
+						self.CycleTheme()
+						true
+					}
+					.O => self.OpenArchiveDialog()
+					.E => self.SmartExtractDialog()
+					.X => {
+						self.ToggleMultiSelectCurrent()
+						true
+					}
+					_ => false
+				}
+			}
+			_ => false
+		}
+	}
+}

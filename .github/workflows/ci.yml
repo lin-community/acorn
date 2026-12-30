@@ -97,6 +97,14 @@ jobs:
       - name: Test CLI
         run: lin test --no-cache ./cmd/acorn
 
+      - name: Fetch, check & test acorn-desktop (Native Direct UI)
+        working-directory: cmd/acorn-desktop
+        run: |
+          lin fetch .
+          lin fmt --check .
+          lin check --deny-warnings --include-tests .
+          lin test --no-cache .
+
       - name: Race tests (Linux)
         if: runner.os == 'Linux'
         run: lin test --no-cache --race .

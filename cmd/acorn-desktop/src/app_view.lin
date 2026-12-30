@@ -1,0 +1,459 @@
+//! GPUI + GPUI-Kit macOS Native Crisp view builder & zero-churn software framebuffer presenter.
+
+import acorn
+import gui
+import gui_kit
+
+const TITLEBAR_H: F64 = 40.0
+const TOOLBAR_H: F64 = 38.0
+const STATUSBAR_H: F64 = 24.0
+const SIDEBAR_W: F64 = 220.0
+const BREADCRUMB_H: F64 = 28.0
+const PREVIEW_W: F64 = 300.0
+
+/// Reusable GPUI rendering pipeline owning `GpuiWindow`, `SceneSoftwareRenderer`,
+/// `SoftwareSurface`, and a pre-allocated packed RGBA8888 `List[U32]` buffer.
+pub struct AcornDesktopView {
+	pub gpuiWin: gui.GpuiWindow
+	pub renderer: gui.SceneSoftwareRenderer
+	pub surface: gui.SoftwareSurface
+	pub pixels: List[U32]
+	pub fontReport: FontLoadReport
+}
+
+fun BuildBreadcrumbSegments(state: AcornDesktopState) -> List[gui_kit.BreadcrumbSegment] {
+	let segs: List[gui_kit.BreadcrumbSegment] = [
+		gui_kit.BreadcrumbSegment.New(
+			"root",
+			if state.archiveTitle.Len() > 0 {
+				state.archiveTitle
+			} else {
+				"Workspace"
+			},
+		),
+	]
+	var start: I64 = 0
+	var i: I64 = 0
+	for i < state.currentPrefix.Len() {
+		if state.currentPrefix.ByteAt(i) == b'/' {
+			if i > start {
+				segs.Push(gui_kit.BreadcrumbSegment.New(state.currentPrefix[0..i + 1], state.currentPrefix[start..i]))
+			}
+			start = i + 1
+		}
+		i += 1
+	}
+	segs
+}
+
+fun BuildFolderTreeView(state: AcornDesktopState) -> gui_kit.TreeView {
+	let rootLabel = if state.archiveTitle.Len() > 0 {
+		state.archiveTitle
+	} else {
+		"No Archive"
+	}
+	let children: List[gui_kit.KitTreeNode] = []
+	var i: I64 = 0
+	for i < state.folderPrefixes.Len() && i < 8 {
+		let pref = state.folderPrefixes[i]
+		children.Push(gui_kit.KitTreeNode.Folder(pref, pref, false, []))
+		i += 1
+	}
+	var tv = gui_kit.TreeView.New([gui_kit.KitTreeNode.Folder("", rootLabel, true, children)])
+	tv.selectedId = state.currentPrefix
+	tv.rowHeight = 24.0
+	tv
+}
+
+fun BuildSidebarDiv(state: AcornDesktopState, theme: gui_kit.KitTheme) -> gui.Div {
+	let d = theme.design
+	let totalItems = match state.session {
+		.Some(s) => s.entries.Len()
+		.None => 0
+	}
+	let rsCount = match state.session {
+		.Some(s) => s.info.recoveryDataBlocks + s.info.recoveryParityBlocks
+		.None => 0
+	}
+	let sb = gui_kit.Sidebar
+		.New(SIDEBAR_W)
+		.AddSection(gui_kit.SidebarSection.New("ARCHIVE", [
+			gui_kit.SidebarItem.New("all", "All Entries").WithBadge(totalItems),
+			gui_kit.SidebarItem.New("rs", "RS Parity Blocks").WithBadge(rsCount),
+		]))
+		.WithSelected(if state.healthOpen { "rs" } else { "all" })
+
+	var col = gui.Div
+		.New()
+		.Id("acorn-sidebar-wrap")
+		.FlexCol()
+		.W(SIDEBAR_W)
+		.HFull()
+		.Bg(d.sidebarBg)
+		.Clip()
+		.Child(sb.Render(theme).H(124.0))
+
+	if state.folderPrefixes.Len() > 0 {
+		let tree = BuildFolderTreeView(state)
+		let treeWrap = gui.Div
+			.New()
+			.Id("sidebar-tree")
+			.FlexCol()
+			.WFull()
+			.Px(8.0)
+			.Py(4.0)
+			.Gap(4.0)
+			.Child(gui.Div.New().Text("FOLDERS").TextSize(d.typography.sm).TextColor(d.textTertiary))
+			.Child(tree.Render(theme).Bg(d.sidebarBg))
+		col = col.Child(treeWrap)
+	}
+
+	if let .Some(sess) = state.session {
+		let smartHint = match sess.smartPlan.mode {
+			.DirectSingleRoot => "Smart: Direct Root"
+			.CreateSubfolder => "Smart: Subfolder"
+		}
+		var badges = gui.Div
+			.New()
+			.Id("sidebar-badges")
+			.FlexCol()
+			.WFull()
+			.Px(12.0)
+			.Py(8.0)
+			.Gap(6.0)
+			.Child(gui.Div
+				.New()
+				.Text("SECURITY & EXTRACT")
+				.TextSize(d.typography.sm)
+				.TextColor(d.textTertiary))
+			.Child(gui_kit.Badge.New(smartHint, .Accent).Render(theme))
+			.Child(gui_kit.Badge.New("BLAKE3 Verified", .Success).Render(theme))
+		if sess.info.hasRecovery {
+			badges = badges.Child(gui_kit.Badge.New("RS ${sess.info.recoveryPercent}% Healable", .Success).Render(theme))
+		}
+		if sess.info.encrypted {
+			badges = badges.Child(gui_kit.Badge.New("AES-256-GCM", .Warning).Render(theme))
+		}
+		col = col.Child(badges)
+	}
+	col
+}
+
+fun BuildRootChromeDiv(state: AcornDesktopState, theme: gui_kit.KitTheme) -> gui.Div {
+	let d = theme.design
+	let title = if state.archiveTitle.Len() > 0 {
+		"Acorn — " + state.archiveTitle
+	} else {
+		"Acorn"
+	}
+	let themePill = gui_kit.Button
+		.Secondary("tb-theme", state.themeChoice.Name())
+		.WithSize(.Sm)
+		.Render(theme)
+	let titleBar = gui_kit.TitleBar
+		.New(title)
+		.WithSubtitle("Native Direct UI")
+		.WithHeight(TITLEBAR_H)
+		.AddToolbarItem(themePill)
+
+	let hasArchive = state.archivePath.Len() > 0
+	let toolbar = gui_kit.Toolbar
+		.New()
+		.AddLeft(gui_kit.ToolbarButton.New("btn-open", "Open").WithIcon("[O]").Render(theme))
+		.AddLeft(gui_kit.ToolbarButton
+			.New("btn-extract", "Smart Extract")
+			.WithDisabled(!hasArchive)
+			.Render(theme))
+		.AddLeft(gui_kit.ToolbarButton
+			.New("btn-preview", "Preview")
+			.WithActive(state.previewOpen)
+			.WithDisabled(!hasArchive)
+			.Render(theme))
+		.AddLeft(gui_kit.ToolbarButton
+			.New("btn-verify", "Test & RS Heal")
+			.WithActive(state.healthOpen)
+			.WithDisabled(!hasArchive)
+			.Render(theme))
+		.AddRight(gui_kit.ToolbarButton.New("btn-theme", "Theme").Render(theme))
+
+	let crumb = gui_kit.Breadcrumb.New(BuildBreadcrumbSegments(state))
+	var mainPane = gui.Div
+		.New()
+		.Id("main-pane")
+		.FlexCol()
+		.FlexGrow(1.0)
+		.HFull()
+		.Bg(d.canvasBg)
+		.Child(crumb.Render(theme))
+
+	if !hasArchive {
+		let empty = gui_kit.EmptyState.New(
+			"Acorn Native Direct UI",
+			"Open an .acorn, .zip, or .tar.* archive (press O) or drop a file here.",
+		)
+		mainPane = mainPane.Child(empty.Render(theme))
+	}
+
+	let entryCount = state.visibleEntries.Len()
+	let statusBar = gui_kit.StatusBar.New(
+		[
+			gui_kit.StatusSegment.New("Pure-Lin Direct UI · GPUI · 0 Browser").WithTone(.Accent),
+			gui_kit.StatusSegment.New(state.statusText),
+		],
+		[gui_kit.StatusSegment.New("${entryCount} items")],
+	)
+
+	gui.Div
+		.New()
+		.Id("acorn-root")
+		.WFull()
+		.HFull()
+		.FlexCol()
+		.Bg(d.windowBg)
+		.Child(titleBar.Render(theme))
+		.Child(toolbar.Render(theme))
+		.Child(gui.Div
+			.New()
+			.Id("workspace-row")
+			.FlexRow()
+			.FlexGrow(1.0)
+			.WFull()
+			.Child(BuildSidebarDiv(state, theme))
+			.Child(mainPane))
+		.Child(statusBar.Render(theme))
+}
+
+fun FormatCellValue(e: acorn.EntryMeta, c: I64) -> String {
+	if c == 0 {
+		e.path
+	} else if c == 1 {
+		FormatByteSize(e.size)
+	} else if c == 2 {
+		e.kind.ToString()
+	} else if e.blake3Hex.Len() > 10 {
+		e.blake3Hex[0..10]
+	} else {
+		e.blake3Hex
+	}
+}
+
+fun PaintTableOrDropZone(
+	state: AcornDesktopState,
+	theme: gui_kit.KitTheme,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	mainRect: gui.Rect,
+) {
+	if state.archivePath.Len() == 0 {
+		let dropW = if mainRect.width > 420.0 {
+			380.0
+		} else {
+			mainRect.width - 32.0
+		}
+		let dropX = mainRect.x + (mainRect.width - dropW) * 0.5
+		let dropY = mainRect.y + 180.0
+		if dropW > 80.0 && dropY + 110.0 < mainRect.Bottom() {
+			gui_kit.DropZone
+				.New("Drop Archive Here", ".acorn · .zip · .tar.zst · .tar.gz · .tar.lz4 · .tar.br")
+				.WithDragActive(state.dragActive)
+				.Paint(gui.Rect.New(dropX, dropY, dropW, 110.0), theme, var scene, ts)
+		}
+		return
+	}
+	let nameW = if mainRect.width > 540.0 {
+		mainRect.width - 270.0
+	} else {
+		220.0
+	}
+	let cols = [
+		gui_kit.VirtualTableColumn.New("name", "Name", nameW),
+		gui_kit.VirtualTableColumn.New("size", "Size", 95.0).WithAlign(.Right),
+		gui_kit.VirtualTableColumn.New("kind", "Kind", 75.0),
+		gui_kit.VirtualTableColumn.New("hash", "BLAKE3", 90.0),
+	]
+	var vt = gui_kit.VirtualTable
+		.New(cols, state.visibleEntries.Len(), 28.0, mainRect.height - 28.0)
+		.WithMultiSelect(true)
+	vt.listState = state.listState
+	vt.selectedRows = state.multiSelected
+	vt.selectedCount = state.multiSelectedCount
+	let entries = state.visibleEntries
+	_ = vt.Paint(mainRect, theme, var scene, ts, (r: I64, c: I64) => if r >= 0 && r < entries.Len() {
+		FormatCellValue(entries[r], c)
+	} else {
+		""
+	})
+}
+
+fun PaintPreviewDrawer(
+	state: AcornDesktopState,
+	theme: gui_kit.KitTheme,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	drawerRect: gui.Rect,
+) {
+	if !state.previewOpen {
+		return
+	}
+	var title = "Quick Preview"
+	var subtitle = ""
+	let pills: List[gui_kit.PreviewMetaPill] = []
+	if let .Some(prev) = state.previewEntry {
+		title = BaseName(prev.path)
+		subtitle = prev.path
+		pills.Push(gui_kit.PreviewMetaPill.New("MIME", prev.mimeKind, .Accent))
+		pills.Push(gui_kit.PreviewMetaPill.New("Size", FormatByteSize(prev.totalSize), .Neutral))
+	}
+	let drawer = gui_kit.QuickPreviewDrawer
+		.New(title)
+		.WithSubtitle(subtitle)
+		.WithMeta(pills)
+		.WithLines(state.previewLines)
+	drawer.Paint(drawerRect, theme, var scene, ts)
+}
+
+fun PaintOverlays(
+	state: AcornDesktopState,
+	theme: gui_kit.KitTheme,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	vp: gui.Rect,
+) {
+	if state.healthOpen {
+		let body = match state.verifyReport {
+			.Some(rep) => {
+				let vTxt = if rep.valid {
+					"VALID (100% BLAKE3)"
+				} else {
+					"CORRUPTION DETECTED"
+				}
+				"${vTxt} · Entries: ${rep.entriesChecked} · RS: ${state.recoveryBlocks.dataBlocks}D + ${state.recoveryBlocks.parityBlocks}P"
+			}
+			.None => "RS blocks: ${state.recoveryBlocks.dataBlocks} data + ${state.recoveryBlocks.parityBlocks} parity"
+		}
+		let modal = gui_kit.Modal
+			.New("BLAKE3 & Reed-Solomon Block Health", body)
+			.WithSize(500.0, 290.0)
+		let card = modal.Paint(vp, theme, var scene, ts)
+		if state.healthCells.Len() > 0 {
+			let grid = gui_kit.BlockHealthGrid.New(state.healthCells, 20)
+			scene.PushLayer(gui_kit.Z_LAYER_MODAL + 1)
+			let gridRect = gui.Rect.New(card.x + 18.0, card.y + 96.0, card.width - 36.0, card.height - 144.0)
+			_ = grid.Paint(gridRect, theme, var scene)
+			scene.PopLayer()
+		}
+	}
+	if state.ctxMenuOpen {
+		let menu = gui_kit.ContextMenu.New([
+			gui_kit.ContextMenuItem.Action("open", "Open Archive...", "O"),
+			gui_kit.ContextMenuItem.Action("extract", "Smart Extract...", "E"),
+			gui_kit.ContextMenuItem.Action("preview", "Quick Preview", "Space"),
+			gui_kit.ContextMenuItem.Separator(),
+			gui_kit.ContextMenuItem.Action("verify", "Test & RS Heatmap", "T"),
+			gui_kit.ContextMenuItem.Action("repair", "Self-Heal (RS Repair)", "R"),
+			gui_kit.ContextMenuItem.Separator(),
+			gui_kit.ContextMenuItem.Action("theme", "Cycle Theme", "M"),
+		]).WithHovered(state.ctxHovered)
+		_ = menu.Paint(gui.Vec2.New(state.ctxX, state.ctxY), vp, theme, var scene, ts)
+	}
+	if state.toast.active && state.toast.title.Len() > 0 {
+		let toast = gui_kit.Toast.New(state.toast.level, state.toast.title, state.toast.message)
+		_ = toast.Paint(vp, 0, theme, var scene, ts)
+	}
+}
+
+def AcornDesktopView {
+	/// Constructs a reusable desktop renderer pre-loaded with best-effort system fonts.
+	pub fun New(width: I32, height: I32, theme: gui_kit.KitTheme) -> AcornDesktopView {
+		let w = if width > 0 as I32 { width as I64 } else { 1120 }
+		let h = if height > 0 as I32 {
+			height as I64
+		} else {
+			740
+		}
+		let gpuiWin = gui.GpuiWindow.WithTheme(w as F64, h as F64, theme.design)
+		let report = LoadSystemFonts(gpuiWin.TextSystem())
+		let surface = gui.SoftwareSurface.NewFilled(w, h, theme.design.windowBg)
+		let count = w * h
+		let pixels = List[U32].WithCapacity(count)
+		var i: I64 = 0
+		for i < count {
+			pixels.Push(theme.design.windowBg.ToU32())
+			i += 1
+		}
+		AcornDesktopView{
+			gpuiWin: gpuiWin
+			renderer: gui.SceneSoftwareRenderer.New()
+			surface: surface
+			pixels: pixels
+			fontReport: report
+		}
+	}
+
+	/// Builds the full GPUI `Scene` for `state` without allocating a new framebuffer.
+	pub fun BuildScene(self, state: AcornDesktopState) -> gui.Scene {
+		let w = state.windowWidth as F64
+		let h = state.windowHeight as F64
+		let theme = state.KitTheme()
+		self.gpuiWin.SetViewport(w, h)
+		self.gpuiWin.SetTheme(theme.design)
+
+		let inp = gui.GuiInput.New().WithMouse(state.mouseX, state.mouseY, state.mouseDown)
+		self.gpuiWin.BeginFrame(inp)
+		let root = BuildRootChromeDiv(state, theme)
+		var scene = self.gpuiWin.RenderFrame(root)
+		let ts = self.gpuiWin.TextSystem()
+
+		let contentTop = TITLEBAR_H + TOOLBAR_H
+		let contentH = h - contentTop - STATUSBAR_H
+		let previewW = if state.previewOpen { PREVIEW_W } else { 0.0 }
+		let mainW = w - SIDEBAR_W - previewW
+		if mainW > 20.0 && contentH > BREADCRUMB_H + 10.0 {
+			let tableRect = gui.Rect.New(SIDEBAR_W, contentTop + BREADCRUMB_H, mainW, contentH - BREADCRUMB_H)
+			PaintTableOrDropZone(state, theme, var scene, ts, tableRect)
+		}
+		if state.previewOpen && contentH > 10.0 {
+			let drawerRect = gui.Rect.New(w - PREVIEW_W, contentTop, PREVIEW_W, contentH)
+			PaintPreviewDrawer(state, theme, var scene, ts, drawerRect)
+		}
+		PaintOverlays(state, theme, var scene, ts, gui.Rect.New(0.0, 0.0, w, h))
+		scene
+	}
+
+	/// Rasterizes `state` into `self.surface` and copies into the reusable `self.pixels` buffer.
+	pub fun RenderFramePixels(var self, state: AcornDesktopState) -> Slice[U32] {
+		let w = state.windowWidth as I64
+		let h = state.windowHeight as I64
+		let theme = state.KitTheme()
+		if self.surface.Width() != w || self.surface.Height() != h {
+			self.surface.Resize(w, h, theme.design.windowBg)
+		} else {
+			self.surface.Clear(theme.design.windowBg)
+		}
+		let scene = self.BuildScene(state)
+		let ts = self.gpuiWin.TextSystem()
+		self.renderer.RenderScene(scene, .Some(ts), var self.surface)
+
+		let need = w * h
+		if self.pixels.Len() != need {
+			self.pixels = List[U32].WithCapacity(need)
+			var k: I64 = 0
+			for k < need {
+				self.pixels.Push(0u32)
+				k += 1
+			}
+		}
+		var y: I64 = 0
+		var idx: I64 = 0
+		for y < h {
+			var x: I64 = 0
+			for x < w {
+				self.pixels[idx] = self.surface.GetPixelU32(x, y)
+				idx += 1
+				x += 1
+			}
+			y += 1
+		}
+		self.pixels.AsSlice()
+	}
+}

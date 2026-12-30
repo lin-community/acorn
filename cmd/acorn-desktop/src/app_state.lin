@@ -1,0 +1,383 @@
+//! Pure testable application state, archive actions, and input handling for `acorn-desktop`.
+
+import acorn
+import dialogs
+import gui
+import gui_kit
+
+/// Built-in visual theme presets for `acorn-desktop` (defaults to macOS Native Crisp Light).
+pub enum ThemeChoice {
+	MacOsLight
+	MacOsDark
+	AcornForest
+}
+
+def ThemeChoice: Eq {
+	pub fun Eq(self, other: ThemeChoice) -> Bool {
+		self.Name() == other.Name()
+	}
+}
+
+def ThemeChoice {
+	/// Canonical label shown in UI controls and CLI flags.
+	pub fun Name(self) -> String {
+		match self {
+			.MacOsLight => "macOS Light"
+			.MacOsDark => "macOS Dark"
+			.AcornForest => "Acorn Forest"
+		}
+	}
+
+	/// Parses CLI `--theme light|dark|forest` (defaults to `MacOsLight`).
+	pub fun Parse(raw: String) -> ThemeChoice {
+		if raw == "dark" || raw == "macos-dark" {
+			return .MacOsDark
+		}
+		if raw == "forest" || raw == "acorn" || raw == "acorn-forest" {
+			return .AcornForest
+		}
+		.MacOsLight
+	}
+
+	/// Resolves this choice into a `gui_kit.KitTheme`.
+	pub fun ToKitTheme(self) -> gui_kit.KitTheme {
+		match self {
+			.MacOsLight => gui_kit.KitTheme.MacOsLight()
+			.MacOsDark => gui_kit.KitTheme.MacOsDark()
+			.AcornForest => gui_kit.KitTheme.AcornForest(false)
+		}
+	}
+
+	/// Cycles `MacOsLight -> MacOsDark -> AcornForest -> MacOsLight`.
+	pub fun Next(self) -> ThemeChoice {
+		match self {
+			.MacOsLight => .MacOsDark
+			.MacOsDark => .AcornForest
+			.AcornForest => .MacOsLight
+		}
+	}
+}
+
+/// Ephemeral toast notification displayed on `Z_LAYER_TOAST`.
+pub struct DesktopToast {
+	pub active: Bool = false
+	pub level: gui_kit.ToastLevel = .Info
+	pub title: String = ""
+	pub message: String = ""
+}
+
+/// Complete retained desktop state for `acorn-desktop` (zero FFI, directly unit-testable).
+pub struct AcornDesktopState {
+	pub themeChoice: ThemeChoice = .MacOsLight
+	pub windowWidth: I32 = 1120 as I32
+	pub windowHeight: I32 = 740 as I32
+	pub shouldClose: Bool = false
+	pub archivePath: String = ""
+	pub archiveTitle: String = ""
+	pub session: ?acorn.ArchiveSession = .None
+	pub currentPrefix: String = ""
+	pub visibleEntries: List[acorn.EntryMeta] = []
+	pub folderPrefixes: List[String] = []
+	pub listState: gui.UniformListState = gui.UniformListState.New(0, 28.0, 560.0)
+	pub selectedRow: I64 = -1
+	pub multiSelected: Map[I64, Bool]
+	pub multiSelectedCount: I64 = 0
+	pub previewOpen: Bool = false
+	pub previewEntry: ?acorn.PreviewEntryResult = .None
+	pub previewLines: List[String] = []
+	pub healthOpen: Bool = false
+	pub verifyReport: ?acorn.VerifyReport = .None
+	pub recoveryBlocks: acorn.RecoveryBlockMap = acorn.RecoveryBlockMap{}
+	pub healthCells: List[gui_kit.BlockHealthStatus] = []
+	pub ctxMenuOpen: Bool = false
+	pub ctxX: F64 = 0.0
+	pub ctxY: F64 = 0.0
+	pub ctxHovered: I64 = 0
+	pub statusText: String = "Ready — Open or drop an archive (.acorn, .zip, .tar.*)"
+	pub toast: DesktopToast = DesktopToast{}
+	pub mouseX: F64 = -1.0
+	pub mouseY: F64 = -1.0
+	pub mouseDown: Bool = false
+	pub dragActive: Bool = false
+	pub dirty: Bool = true
+}
+
+def AcornDesktopState {
+	/// Creates a fresh desktop state initialized with macOS Native Crisp Light theme.
+	pub fun New() -> AcornDesktopState {
+		AcornDesktopState{ multiSelected: Map.New() }
+	}
+
+	/// Returns the active `gui_kit.KitTheme`.
+	pub fun KitTheme(self) -> gui_kit.KitTheme {
+		self.themeChoice.ToKitTheme()
+	}
+
+	/// Returns the computed virtual table viewport height in logical pixels.
+	pub fun TableViewportHeight(self) -> F64 {
+		let h = self.windowHeight as F64 - 40.0 - 38.0 - 28.0 - 28.0 - 24.0
+		if h < 120.0 { 120.0 } else { h }
+	}
+
+	pub fun SetToast(var self, level: gui_kit.ToastLevel, title: String, msg: String) {
+		self.toast = DesktopToast{
+			active: true
+			level: level
+			title: title
+			message: msg
+		}
+		self.dirty = true
+	}
+
+	pub fun ClearOverlays(var self) {
+		self.ctxMenuOpen = false
+		self.healthOpen = false
+		self.previewOpen = false
+		self.dirty = true
+	}
+
+	fun RebuildVisibleEntries(var self) {
+		let filtered: List[acorn.EntryMeta] = []
+		if let .Some(sess) = self.session {
+			var i: I64 = 0
+			for i < sess.entries.Len() {
+				let e = sess.entries[i]
+				if self.currentPrefix.Len() == 0 || e.path.StartsWith(self.currentPrefix) {
+					filtered.Push(e)
+				}
+				i += 1
+			}
+		}
+		self.visibleEntries = filtered
+		self.listState = gui.UniformListState.New(filtered.Len(), 28.0, self.TableViewportHeight())
+		self.multiSelected = Map.New()
+		self.multiSelectedCount = 0
+		if filtered.Len() > 0 {
+			self.selectedRow = 0
+			self.listState.SelectAndScrollTo(0)
+		} else {
+			self.selectedRow = -1
+		}
+		self.dirty = true
+	}
+
+	/// Opens an archive from disk in a single read via `acorn.OpenArchiveSession`.
+	pub fun OpenArchivePath(var self, path: String) -> Unit ! String {
+		let sess = match acorn.OpenArchiveSession(path, acorn.ExtractOptions.Default()) {
+			.Ok(s) => s
+			.Err(err) => {
+				self.SetToast(.Error, "Open Failed", err.ToString())
+				return .Err(err.ToString())
+			}
+		}
+		self.archivePath = path
+		self.archiveTitle = BaseName(path)
+		self.session = .Some(sess)
+		self.currentPrefix = ""
+		self.folderPrefixes = ExtractFolderPrefixes(sess.entries)
+		self.previewOpen = false
+		self.previewEntry = .None
+		self.previewLines = []
+		self.healthOpen = false
+		self.verifyReport = .None
+		self.recoveryBlocks = acorn.RecoveryBlockMap{}
+		self.healthCells = []
+		self.ctxMenuOpen = false
+		self.RebuildVisibleEntries()
+		self.statusText = "Opened ${self.archiveTitle} (${sess.entries.Len()} entries, ${sess.info.codec.Name()})"
+		self.SetToast(.Success, "Archive Opened", "${self.archiveTitle} · ${sess.entries.Len()} items")
+		.Ok(.())
+	}
+
+	/// Opens a native OS file picker via `dialogs.OpenFile` and loads the chosen archive.
+	pub fun OpenArchiveDialog(var self) -> Bool {
+		let filter = dialogs.FileFilter.New("Archives", ["acorn", "zip", "tar", "gz", "tgz", "zst", "lz4", "br"])
+		let opts = dialogs.OpenFileOptions.New().WithTitle("Open Archive").AddFilter(filter)
+		match dialogs.OpenFile(opts) {
+			.Ok(.Some(path)) => match self.OpenArchivePath(path) {
+				.Ok(_) => true
+				.Err(_) => false
+			}
+			.Ok(.None) => {
+				self.statusText = "Open cancelled"
+				self.dirty = true
+				false
+			}
+			.Err(err) => {
+				self.SetToast(.Warning, "File Dialog Unavailable", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Navigates the main table to `prefix` (empty string returns to archive root).
+	pub fun SetFolderPrefix(var self, prefix: String) {
+		self.currentPrefix = prefix
+		self.RebuildVisibleEntries()
+		self.statusText = if prefix.Len() == 0 {
+			"Viewing archive root"
+		} else {
+			"Folder: " + prefix
+		}
+	}
+
+	/// Executes Bandizip-style Smart Extract into `destDir`.
+	pub fun SmartExtractToDir(var self, destDir: String) -> struct(String, I64) ! String {
+		if self.archivePath.Len() == 0 {
+			return .Err("no archive loaded")
+		}
+		let res = match acorn.ExtractFileSmart(self.archivePath, destDir, acorn.ExtractOptions.Default()) {
+			.Ok(v) => v
+			.Err(err) => {
+				self.SetToast(.Error, "Extract Failed", err.ToString())
+				return .Err(err.ToString())
+			}
+		}
+		let targetDir = res.0
+		let count = res.1
+		self.statusText = "Smart extracted ${count} files -> ${targetDir}"
+		self.SetToast(.Success, "Smart Extract Complete", "${count} files extracted")
+		.Ok(.(targetDir, count))
+	}
+
+	/// Prompts for an output folder via `dialogs.SelectFolder` and runs Smart Extract.
+	pub fun SmartExtractDialog(var self) -> Bool {
+		if self.archivePath.Len() == 0 {
+			self.SetToast(.Info, "No Archive", "Open an archive first")
+			return false
+		}
+		let opts = dialogs.FolderOptions.New().WithTitle("Smart Extract Destination")
+		match dialogs.SelectFolder(opts) {
+			.Ok(.Some(dir)) => match self.SmartExtractToDir(dir) {
+				.Ok(_) => true
+				.Err(_) => false
+			}
+			.Ok(.None) => false
+			.Err(err) => {
+				self.SetToast(.Warning, "Folder Dialog Unavailable", err.ToString())
+				false
+			}
+		}
+	}
+
+	fun LoadPreviewForRow(var self, row: I64) -> Bool {
+		if self.archivePath.Len() == 0 || row < 0 || row >= self.visibleEntries.Len() {
+			return false
+		}
+		let entry = self.visibleEntries[row]
+		if entry.kind != .File {
+			self.previewEntry = .None
+			self.previewLines = ["(Directory entry — select a regular file to preview)"]
+			self.previewOpen = true
+			self.dirty = true
+			return true
+		}
+		match acorn.PreviewArchiveEntry(
+			self.archivePath,
+			entry.path,
+			acorn.ExtractOptions.Default(),
+			acorn.DEFAULT_PREVIEW_MAX_BYTES,
+		) {
+			.Ok(prev) => {
+				self.previewEntry = .Some(prev)
+				if prev.isText {
+					self.previewLines = SplitPreviewLines(prev.textContent, 48)
+				} else if prev.isImage {
+					self.previewLines = ["Image: " + prev.mimeKind, "Size: " + FormatByteSize(prev.totalSize)]
+				} else {
+					self.previewLines = [
+						"Binary payload (" + prev.mimeKind + ")",
+						"Size: " + FormatByteSize(prev.totalSize),
+					]
+				}
+				self.previewOpen = true
+				self.statusText = "Previewing " + entry.path
+				self.dirty = true
+				true
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "Preview Error", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Toggles the O(1) Quick Preview Drawer for the currently selected archive entry.
+	pub fun TogglePreviewSelected(var self) -> Bool {
+		if self.previewOpen {
+			self.previewOpen = false
+			self.dirty = true
+			return false
+		}
+		self.LoadPreviewForRow(self.selectedRow)
+	}
+
+	/// Runs BLAKE3 verification + Reed-Solomon block health inspection and opens the heatmap modal.
+	pub fun RunVerifyAndHeatmap(var self) -> Bool {
+		if self.archivePath.Len() == 0 {
+			self.SetToast(.Info, "No Archive", "Open an archive to verify")
+			return false
+		}
+		let repOpt: ?acorn.VerifyReport = match acorn.VerifyFile(self.archivePath, acorn.ExtractOptions.Default()) {
+			.Ok(r) => .Some(r)
+			.Err(err) => {
+				self.SetToast(.Error, "Verify Failed", err.ToString())
+				.None
+			}
+		}
+		let rmap = match acorn.InspectFileRecoveryBlocks(self.archivePath) {
+			.Ok(m) => m
+			.Err(_) => acorn.RecoveryBlockMap{}
+		}
+		self.verifyReport = repOpt
+		self.recoveryBlocks = rmap
+		self.healthCells = BuildHealthCells(rmap, repOpt, false)
+		self.healthOpen = true
+		self.ctxMenuOpen = false
+		let ok = match repOpt {
+			.Some(r) => r.valid
+			.None => false
+		}
+		if ok {
+			self.statusText = "Verified OK · RS blocks: ${rmap.dataBlocks}D + ${rmap.parityBlocks}P"
+			self.SetToast(
+				.Success,
+				"BLAKE3 & RS Verified",
+				"${rmap.dataBlocks} data + ${rmap.parityBlocks} parity healthy",
+			)
+		} else {
+			self.statusText = "Integrity issue detected · Repairable: ${rmap.repairable}"
+			self.SetToast(.Warning, "Corruption Detected", "Run Repair (R) to self-heal via Reed-Solomon")
+		}
+		ok
+	}
+
+	/// Runs Reed-Solomon self-healing repair on the active archive and updates the heatmap.
+	pub fun RunRepairCurrent(var self) -> Bool {
+		if self.archivePath.Len() == 0 {
+			return false
+		}
+		match acorn.RepairFile(self.archivePath, "") {
+			.Ok(rep) => {
+				let rmap = match acorn.InspectFileRecoveryBlocks(self.archivePath) {
+					.Ok(m) => m
+					.Err(_) => acorn.RecoveryBlockMap{}
+				}
+				self.recoveryBlocks = rmap
+				self.healthCells = BuildHealthCells(rmap, self.verifyReport, rep.repaired)
+				self.healthOpen = true
+				self.statusText = if rep.alreadyHealthy {
+					"Archive already 100% healthy (${rep.totalBlocks} blocks)"
+				} else {
+					"Self-healed ${rep.healedBlocks} blocks via Reed-Solomon"
+				}
+				self.SetToast(.Success, "RS Repair", self.statusText)
+				true
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "Repair Failed", err.ToString())
+				false
+			}
+		}
+	}
+}

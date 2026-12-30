@@ -66,6 +66,20 @@ acorn ui --port 41234 --no-open             # Print authenticated loopback URL w
 
 Protected fail-closed by a 256-bit CSPRNG one-time `#token=<hex>` (scrubbed via `history.replaceState` and sent as `X-Acorn-Token`), strict `Host`/`Origin` validation, `<= 1 MiB` JSON cap, and `ExtractLimits`. Features **macOS Native Crisp Light** default theme (plus `macOS Dark` & `Acorn Forest`), bilingual **中文 / EN**, Folder Tree + Breadcrumbs, multi-select `Extract Selected`, O(1) single-chunk **Quick Preview Drawer** (`Space`, `<= 512 KiB`, text & raster images only), **Bandizip Smart Extract** layout hints, 4-preset New Archive cards, **Reed-Solomon Block Health Heatmap**, and in-app Desktop Right-Click Menu installer.
 
+### Native Direct UI Desktop App (`cmd/acorn-desktop`) — Zero Browser, Zero Electron
+
+For a standalone native OS window rendered directly via **GPUI + GPUI-Kit (`gui@0.3.0`, `gui-kit@0.2.0`, `window@0.1.3`, `dialogs@0.1.8`)** with the **macOS Native Crisp** default theme (keeping root `acorn` 100% `[pure]`):
+
+```bash
+cd cmd/acorn-desktop
+lin fetch .
+lin test --no-cache .                                # Headless MockWindow E2E tests
+lin run . -- ../../release.acorn --theme light       # Open native window (light|dark|forest)
+lin build --opt speed -o acorn-desktop .             # Build standalone native desktop binary
+```
+
+Keyboard shortcuts: `O` (native Open dialog), `E` (Smart Extract folder dialog), `Up`/`Down` (virtualized file list), `Space` (O(1) Quick Preview drawer), `T` (BLAKE3 + Reed-Solomon Block Health Heatmap), `R` (RS self-healing repair), `D` (macOS Light/Dark toggle), `M` (cycle themes), `Right-Click` (context menu), `Esc` (dismiss overlays).
+
 ## Install & Right-Click Context Menus (Zero Root / Zero UAC)
 
 Install `acorn` in user-space and register Bandizip-grade Explorer (embedded `acorn.ico` + HKCU cascades, double-click opens GUI preview) / Finder Quick Actions / Linux & Xinchuang (统信 UOS · 银河麒麟 Kylin · Deepin · KDE · GNOME) right-click menus in one line:
@@ -165,6 +179,7 @@ src/
 ├── format/            # ACRN v1 wire codec, chunked/solid writer, verifier, extractor & RS repairer
 └── compat/            # Auto-detect & safe pack/extract across 7 formats + atomic FS operations
 cmd/acorn/             # Zero-friction CLI + native SIGINT/SIGTERM partial-file cleanup
+cmd/acorn-desktop/     # Standalone Native Direct UI desktop app (GPUI + GPUI-Kit, zero browser)
 ```
 
 ## Lin Forest Universe

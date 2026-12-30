@@ -52,6 +52,20 @@ acorn gui --port 41234 --no-open  # 指定回环端口且仅打印带令牌 URL�
 - **默认拒止本地安全**：严格绑定 `127.0.0.1`，每次启动生成 256-bit CSPRNG 一次性会话令牌（通过 `#token=<hex>` 传入后立即 `history.replaceState` 擦除，请求统一校验 `Host` / `Origin` / 恒定时间 `X-Acorn-Token` 与 `<= 1 MiB` 请求体上限，绝不回显密码）。
 - **Finder + Bandizip 级体验**：左侧文件夹树 + 面包屑导航 + 复选框多选「解压选中」、右侧秒级单块**快速预览抽屉**（`Space` 触发，`<= 512 KiB`，支持 UTF-8 代码/文本与 PNG/JPEG/WEBP/GIF 安全位图，严禁 SVG 脚本注入）、4 套新建压缩预设卡片、**智能解压**防套娃策略提示、**Reed-Solomon 分块健康热力图**（绿/红/蓝自愈可视化）、内置系统右键菜单安装/卸载面板与快捷键（`⌘/Ctrl+O/N/E`、`Space`、`Esc`）。
 
+### 原生 Direct UI 桌面客户端（`cmd/acorn-desktop` — 零浏览器、零 Electron）
+
+除内置 `acorn gui` 外，`cmd/acorn-desktop` 作为独立子包提供基于 **GPUI + GPUI-Kit（`gui@0.3.0`、`gui-kit@0.2.0`、`window@0.1.3`、`dialogs@0.1.8`）** 的原生桌面窗口客户端，默认采用 **macOS Native Crisp** 主题，同时保持根包 `acorn` 100% `[pure]` 零 FFI：
+
+```bash
+cd cmd/acorn-desktop
+lin fetch .
+lin test --no-cache .                                # 无头 MockWindow 端到端渲染与交互测试
+lin run . -- ../../release.acorn --theme light       # 启动原生窗口（支持 light|dark|forest）
+lin build --opt speed -o acorn-desktop .             # 编译独立原生桌面可执行文件
+```
+
+内置快捷键：`O`（系统文件选择器打开归档）、`E`（智能解压到文件夹）、`Up`/`Down`（10 万行虚拟滚动列表选择）、`Space`（O(1) 快速预览抽屉）、`T`（BLAKE3 校验与 Reed-Solomon 分块健康热力图弹窗）、`R`（RS 自愈修复）、`D`（macOS 浅色/暗黑切换）、`M`（轮换主题）、右键（上下文菜单）、`Esc`（关闭浮层）。
+
 ## 一键安装与桌面右键菜单（零 Root / 零管理员提权）
 
 支持 **Windows（`HKCU\Software\Classes`，零 UAC，内嵌纯 Lin 生成 `acorn.ico`，双击 `.acorn` 打开 GUI 预览，支持智能/级联/平铺菜单风格与中英文）**、**macOS（访达快速操作 `~/Library/Services/*.workflow`）** 与 **Linux / 国产信创桌面（统信 UOS / Deepin `dde-file-manager`、银河麒麟 Kylin `peony`、KDE Plasma `dolphin`、GNOME `nautilus` 与 XDG MIME + `acorn.svg` 图标）**，全部纯用户态注册且 100% 可逆卸载：

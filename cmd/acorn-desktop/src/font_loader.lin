@@ -1,0 +1,71 @@
+//! Best-effort cross-platform system TrueType font loader for `gui.TextSystem`.
+//!
+//! Checks standard OS system font directories only (no user home paths) and
+//! silently falls back to `gui.TextSystem`'s built-in crisp 5x7 bitmap font when
+//! no system TrueType file is available (e.g., minimal CI containers).
+
+import gui
+import std.fs
+
+const MAX_SYSTEM_FONT_BYTES: I64 = 33_554_432
+
+/// Diagnostic summary returned by `LoadSystemFonts`.
+pub struct FontLoadReport {
+	pub loadedCount: I64
+	pub loadedPaths: List[String]
+	pub usingFallback: Bool
+}
+
+/// Returns standard platform system TrueType font candidate paths (zero user-home paths).
+pub fun CandidateSystemFontPaths() -> List[String] {
+	[
+		"/System/Library/Fonts/Supplemental/Arial.ttf",
+		"/System/Library/Fonts/Supplemental/Helvetica.ttf",
+		"/System/Library/Fonts/Supplemental/Verdana.ttf",
+		"/System/Library/Fonts/SFNS.ttf",
+		"/System/Library/Fonts/Supplemental/Courier New.ttf",
+		"C:/Windows/Fonts/segoeui.ttf",
+		"C:/Windows/Fonts/arial.ttf",
+		"C:/Windows/Fonts/consola.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+		"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+		"/usr/share/fonts/TTF/DejaVuSans.ttf",
+		"/usr/share/fonts/noto/NotoSans-Regular.ttf",
+		"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+	]
+	// macOS system TrueType fonts
+	// Windows system TrueType fonts
+	// Linux / XDG standard TrueType fonts
+}
+
+/// Attempts to load up to `maxFonts` valid system TrueType fonts into `textSys`.
+/// Falls back silently to the built-in crisp bitmap font when none are found.
+pub fun LoadSystemFontsMax(textSys: gui.TextSystem, maxFonts: I64) -> FontLoadReport {
+	let cap = if maxFonts < 1 { 1 } else { maxFonts }
+	let paths = CandidateSystemFontPaths()
+	let loaded: List[String] = []
+	var i: I64 = 0
+	for i < paths.Len() && loaded.Len() < cap {
+		let p = paths[i]
+		if fs.Exists(p) {
+			if let .Ok(raw) = fs.ReadBytes(p) {
+				if raw.Len() > 0 && raw.Len() <= MAX_SYSTEM_FONT_BYTES {
+					if textSys.AddFontBytes(raw) {
+						loaded.Push(p)
+					}
+				}
+			}
+		}
+		i += 1
+	}
+	FontLoadReport{
+		loadedCount: loaded.Len()
+		loadedPaths: loaded
+		usingFallback: loaded.Len() == 0
+	}
+}
+
+/// Loads the first available system TrueType font into `textSys` with silent bitmap fallback.
+pub fun LoadSystemFonts(textSys: gui.TextSystem) -> FontLoadReport {
+	LoadSystemFontsMax(textSys, 1)
+}
