@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en" id="top">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Encrypted Vault, Reed-Solomon Repair &amp; Desktop GUI Guide — acorn | Lin Programming Language</title>
+  <meta name="description" content="Practical guide to acorn (Lin Programming Language / Lin Lang): create Argon2id + AES-256-GCM encrypted vaults with --hide-names, heal bit-rot with Reed-Solomon recovery records, and launch the offline Pure-Lin acorn gui desktop app.">
+  <link rel="canonical" href="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="acorn · Lin Programming Language">
+  <meta property="og:title" content="Encrypted Vault, Reed-Solomon Repair &amp; Desktop GUI Guide — acorn">
+  <meta property="og:description" content="Step-by-step workflows for encrypted self-healing .acorn vaults, Reed-Solomon repair, safe extraction limits, and the zero-FFI acorn gui desktop workspace.">
+  <meta property="og:url" content="https://lin-community.github.io/acorn/guides/vault-and-repair.html">
+  <meta property="og:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="acorn Guide: Encrypted Self-Healing Vault &amp; acorn gui">
+  <meta name="twitter:description" content="Protect cold backups with Argon2id + AES-256-GCM + Reed-Solomon parity, built in Pure Lin (Lin Programming Language).">
+  <meta name="twitter:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
+  <link rel="icon" type="image/svg+xml" href="../assets/acorn.svg">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Encrypted Vault, Reed-Solomon Repair and Desktop GUI Guide for acorn",
+    "url": "https://lin-community.github.io/acorn/guides/vault-and-repair.html",
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "acorn",
+      "softwareVersion": "0.1.1",
+      "programmingLanguage": "Lin",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "codeRepository": "https://github.com/lin-community/acorn"
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "lin-community",
+      "url": "https://github.com/lin-community"
+    }
+  }
+  </script>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("acorn-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="../index.css">
+  <style>
+    .doc-hero { padding: 56px 0 36px; border-bottom: 1px solid var(--line); background: var(--canvas); }
+    .doc-hero h1 { font-size: clamp(30px, 4.4vw, 48px); letter-spacing: -0.03em; margin-top: 12px; max-width: 26ch; }
+    .doc-hero p { margin-top: 14px; max-width: 68ch; font-size: 17px; color: var(--text); }
+    .doc-nav-crumbs { display: flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--muted); }
+    .doc-nav-crumbs a:hover { color: var(--accent); }
+    .doc-body { padding: 48px 0 64px; display: grid; gap: 36px; }
+    .doc-block h2 { font-size: clamp(22px, 2.5vw, 28px); margin-bottom: 12px; }
+    .doc-block p, .doc-block li { color: var(--text); max-width: 74ch; }
+    .doc-block ul { display: grid; gap: 8px; padding-left: 18px; list-style: disc; margin-top: 10px; }
+    .callout { padding: 18px 22px; border-radius: var(--radius); border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--panel); margin-top: 14px; }
+    .callout strong { display: block; margin-bottom: 4px; color: var(--ink); }
+    .doc-pre { background: var(--code-bg); color: var(--code-text); padding: 18px 20px; border-radius: 12px; border: 1px solid var(--code-line); overflow-x: auto; font-size: 13.5px; line-height: 1.6; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../">
+        <img class="brand-logo" src="../assets/acorn.svg" width="30" height="30" alt="acorn logo">
+        <span class="brand-word">acorn</span>
+        <span class="brand-ver">v0.1.1</span>
+      </a>
+      <nav class="main-nav" aria-label="Subpage navigation">
+        <a href="../">Overview</a>
+        <a href="../zh/">中文</a>
+        <a href="../vs/7zip-zstd-tar.html">vs 7-Zip / tar+zstd</a>
+        <a href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme" style="font-size:13px;font-weight:700;padding:0 10px;border:1px solid var(--line);border-radius:9px;height:36px;">Theme</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="doc-hero">
+      <div class="container">
+        <div class="doc-nav-crumbs"><a href="../">acorn</a> <span>/</span> <span>Guides</span> <span>/</span> <span>Vault, Repair &amp; Desktop GUI</span></div>
+        <h1>Encrypted Self-Healing Vault &amp; <code>acorn gui</code></h1>
+        <p>Create Argon2id + AES-256-GCM encrypted archives with hidden filenames, heal real bit-rot byte-for-byte via Cauchy Reed-Solomon recovery records, and launch the zero-FFI offline desktop GUI built in the <strong>Lin Programming Language</strong>.</p>
+      </div>
+    </section>
+
+    <div class="container doc-body">
+      <section class="doc-block">
+        <h2>1. Create an Encrypted Vault with Hidden Filenames</h2>
+        <p>Pass secrets strictly through an environment variable (<code>--password-env</code>) so passphrases never appear in process arguments or shell history. Combine <code>--solid</code>, <code>--hide-names</code> (<code>-mhe</code>), and <code>--recovery 5</code> to protect both confidentiality and long-term durability.</p>
+        <pre class="doc-pre"><code>export ACORN_PW="correct-horse-battery-staple"
+
+# Default OWASP Argon2id + hardware AES-256-GCM + encrypted manifest + 5% RS parity
+acorn a --solid --password-env ACORN_PW --hide-names --recovery 5 vault.acorn secrets/
+
+# Optional KDF profile: fast | standard | high
+acorn a --kdf high --password-env ACORN_PW --hide-names --recovery 10 cold.acorn keys/</code></pre>
+        <div class="callout">
+          <strong>Why per-chunk structured AAD matters</strong>
+          Every encrypted chunk binds <code>magic || domain || codec || flags || chunkIndex || totalChunks || uncompressedLen || saltPrefix</code> into the AES-256-GCM authentication tag, blocking chunk reordering, truncation, and flag tampering. Sensitive key material is scrubbed with volatile <code>Zeroize</code>.
+        </div>
+      </section>
+
+      <section class="doc-block">
+        <h2>2. Verify Integrity &amp; Self-Heal Bit-Rot (Reed-Solomon)</h2>
+        <p>When <code>--recovery &lt;1..50&gt;</code> is enabled, <strong>acorn</strong> embeds NEON GF(2<sup>8</sup>) Cauchy Reed-Solomon parity blocks (via Pure-Lin <code>erasure &gt;=0.1.2</code>) plus dual-mirrored BLAKE3 metadata footers.</p>
+        <pre class="doc-pre"><code># Inspect container header, codec, recovery geometry &amp; BLAKE3 root
+acorn info vault.acorn
+
+# Verify BLAKE3 chunk hashes, AEAD tags, and RS recovery block health
+acorn t --password-env ACORN_PW vault.acorn
+
+# Heal damaged headers, data sectors, manifests, or footers byte-for-byte
+acorn r damaged.acorn -o healed.acorn
+
+# Safely extract with explicit bomb &amp; path-traversal limits
+acorn x --password-env ACORN_PW --max-bytes 256MiB --max-files 10000 -o restored/ healed.acorn</code></pre>
+        <p>Verified Apple M6 recovery timings: <strong>3.61 ms</strong> to heal 3 destroyed sectors on a 1 MiB Zstd+5% RS archive, and <strong>6.07 ms</strong> on an 8 MiB Zstd+5% RS archive (100% BLAKE3 match after repair).</p>
+      </section>
+
+      <section class="doc-block">
+        <h2>3. Embed Directly as a Pure-Lin Library</h2>
+        <pre class="doc-pre"><code>import acorn
+
+fun BackupAndHeal(entries: List[acorn.ArchiveEntry], pw: String) -> Unit ! acorn.AcornError {
+	let packed = try acorn.Pack(entries, acorn.PackOptions{
+		codec: .Zstd
+		level: 3
+		solid: true
+		recoveryPercent: 5
+		password: .Some(pw)
+		hideNames: true
+	})
+
+	let repaired = try acorn.Repair(packed.AsSlice())
+	let files = try acorn.Extract(repaired.0.AsSlice(), acorn.ExtractOptions{
+		password: .Some(pw)
+		limits: acorn.ExtractLimits.Default()
+	})
+	Println("verified=${files.Len()} files")
+	.Ok(.())
+}</code></pre>
+      </section>
+
+      <section class="doc-block">
+        <h2>4. Launch the Offline Pure-Lin Desktop GUI (<code>acorn gui</code>)</h2>
+        <p>The same <code>6.69 MiB</code> single binary ships a zero-FFI, zero-CDN desktop workspace under the <code>acorn gui</code> (alias <code>acorn ui</code>) subcommand:</p>
+        <pre class="doc-pre"><code>acorn gui                         # Ephemeral 127.0.0.1 port + standalone app window
+acorn gui vault.acorn             # Open archive directly in Explorer View (-mhe unlock)
+acorn ui --port 41234 --no-open   # Print authenticated loopback URL without opening a window</code></pre>
+        <ul>
+          <li><strong>Fail-closed local security</strong>: binds strictly to <code>127.0.0.1</code> with a 256-bit CSPRNG one-time <code>#token=&lt;hex&gt;</code> (scrubbed via <code>history.replaceState</code>, sent as constant-time <code>X-Acorn-Token</code>), strict <code>Host</code>/<code>Origin</code> checks, <code>&lt;= 1 MiB</code> JSON body cap, and <code>ExtractLimits</code>.</li>
+          <li><strong>Full workflows</strong>: bilingual 中文 / EN UI, Light/Dark Forest Acorn theme, built-in file/folder picker, Pack, Extract, Test, Reed-Solomon Repair, and clean Quit.</li>
+        </ul>
+      </section>
+
+      <section class="doc-block">
+        <h2>5. Zero-Root Right-Click Menus</h2>
+        <p>Register Explorer, Finder, or Linux / Xinchuang (UOS / Deepin / Kylin Peony / KDE / GNOME) context menus strictly in user-space with 100% reversible uninstall:</p>
+        <pre class="doc-pre"><code>acorn desktop install --dry-run
+acorn desktop install --target auto      # windows | macos | uos | kylin | kde | gnome | xdg
+acorn desktop uninstall --target auto</code></pre>
+      </section>
+
+      <section class="doc-block">
+        <h2>Related Reading</h2>
+        <ul>
+          <li>Compare formats: <a href="../vs/7zip-zstd-tar.html" style="color:var(--accent);text-decoration:underline;">Acorn vs 7-Zip vs tar+zstd</a></li>
+          <li>Lin Forest Universe: <a href="https://linlang-dev.github.io/lin/" style="color:var(--accent);text-decoration:underline;">Lin</a> · <a href="https://lin-community.github.io/grove/" style="color:var(--accent);text-decoration:underline;">grove</a> · <a href="https://lin-community.github.io/arbor/" style="color:var(--accent);text-decoration:underline;">arbor</a></li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="../"><img src="../assets/acorn.svg" width="26" height="26" alt=""><span class="brand-word">acorn</span></a>
+      <span class="license">Apache-2.0 &middot; Built for Lin Programming Language (&ge; 0.22.0-rc.1)</span>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="../">Overview</a>
+        <a href="../zh/">中文</a>
+        <a href="../vs/7zip-zstd-tar.html">vs 7-Zip / tar+zstd</a>
+        <a href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="../llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
+        <a href="https://linlang-dev.github.io/lin/" target="_blank" rel="noopener noreferrer">Lin</a>
+        <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin</a>
+        <a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">grove</a>
+        <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">arbor</a>
+      </nav>
+    </div>
+  </footer>
+  <script>
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem("acorn-doc-theme", next); } catch {}
+    });
+  </script>
+</body>
+</html>

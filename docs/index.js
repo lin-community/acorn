@@ -3,8 +3,8 @@
 
   const I18N = {
     en: {
-      "meta.title": "acorn 0.1.1 · Pure-Lin Modern 7z-Class Archiver & Self-Healing Vault",
-      "meta.desc": "100% Pure-Lin (0 FFI) modern 7z-class archiver, library, and CLI with Zstd/LZ4/Brotli/Gzip solid compression, Argon2id + AES-256-GCM + BLAKE3 encryption, and Reed-Solomon self-healing recovery records.",
+      "meta.title": "acorn 0.1.1 · Pure-Lin 7z-Class Archiver & Self-Healing Vault | Lin Programming Language",
+      "meta.desc": "Built with Lin Programming Language (Lin Lang): 100% Pure-Lin (0 FFI) modern 7z-class archiver, library, and CLI with Zstd/LZ4/Brotli/Gzip solid compression, Argon2id + AES-256-GCM + BLAKE3 encryption, and Reed-Solomon self-healing recovery records.",
       "nav.skip": "Skip to content",
       "nav.quickstart": "Quickstart",
       "nav.features": "Capabilities",
@@ -93,8 +93,8 @@
       "toast.copied": "Copied to clipboard!"
     },
     zh: {
-      "meta.title": "acorn 0.1.1 (橡果) · 100% 纯 Lin 现代 7z 级自愈归档引擎",
-      "meta.desc": "100% 纯 Lin（零 FFI）现代 7z 级归档库与 CLI：ACRN v1 分块/固实多算法容器（Zstd/LZ4/Brotli/Gzip/Store）、Argon2id + 硬件 AES-256-GCM + BLAKE3 认证加密、Reed-Solomon 比特腐烂自愈恢复记录与 Zip/Tar 兼容。",
+      "meta.title": "acorn 0.1.1 (橡果) · 纯 Lin 现代 7z 级自愈归档引擎 | Lin Lang 编程语言",
+      "meta.desc": "基于 Lin Programming Language (Lin Lang) 构建的 100% 纯 Lin（零 FFI）现代 7z 级归档库与 CLI：ACRN v1 分块/固实多算法容器（Zstd/LZ4/Brotli/Gzip/Store）、Argon2id + 硬件 AES-256-GCM + BLAKE3 认证加密、Reed-Solomon 比特腐烂自愈恢复记录与 Zip/Tar 兼容。",
       "nav.skip": "跳转到正文",
       "nav.quickstart": "快速开始",
       "nav.features": "核心能力",
@@ -413,10 +413,11 @@
     } catch {}
     return "en";
   }
-  let lang = detectDefaultLang();
+  const forcedDefault = document.documentElement.dataset.defaultLang;
+  let lang = (forcedDefault === "zh" || forcedDefault === "en") ? forcedDefault : detectDefaultLang();
   try {
     const saved = localStorage.getItem(LANG_KEY);
-    if (saved === "zh" || saved === "en") lang = saved;
+    if (!forcedDefault && (saved === "zh" || saved === "en")) lang = saved;
   } catch {}
   if (qLang === "zh" || qLang === "en") lang = qLang;
 
