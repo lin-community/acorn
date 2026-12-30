@@ -192,6 +192,10 @@ pub fun PaintDesktopOverlays(
 		PaintSettingsSheet(state, pal, icons, var scene, ts, vp)
 	}
 
+	if state.packModalOpen {
+		PaintPackSheet(state, pal, icons, var scene, ts, vp)
+	}
+
 	if state.ctxMenuOpen {
 		let menu = gui_kit.ContextMenu.New([
 			gui_kit.ContextMenuItem.Action("open", "打开归档…", "O"),

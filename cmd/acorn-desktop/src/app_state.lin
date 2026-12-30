@@ -50,6 +50,7 @@ def AcornDesktopState {
 		self.ctxMenuOpen = false
 		self.healthOpen = false
 		self.settingsOpen = false
+		self.packModalOpen = false
 		self.previewOpen = false
 		self.searchFocused = false
 		self.addressFocused = false

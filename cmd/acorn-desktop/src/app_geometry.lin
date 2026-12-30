@@ -158,28 +158,28 @@ pub fun HeroCardRect(mainRect: gui.Rect) -> gui.Rect {
 
 /// Primary CTA button (`打开归档`, `h=40px`) inside the centered Hero Card.
 pub fun HeroPrimaryBtnRect(card: gui.Rect) -> gui.Rect {
-	let btnW = 152.0
+	let btnW = 174.0
 	let btnH = 40.0
-	let gap = 12.0
+	let gap = 14.0
 	let totalW = btnW * 2.0 + gap
 	let startX = card.x + (card.width - totalW) * 0.5
-	gui.Rect.New(startX, card.y + 186.0, btnW, btnH)
+	gui.Rect.New(startX, card.y + 190.0, btnW, btnH)
 }
 
-/// Secondary CTA button (`新建压缩`, `h=40px`) inside the centered Hero Card.
+/// Secondary CTA button (`压缩文件 / 文件夹`, `h=40px`) inside the centered Hero Card.
 pub fun HeroSecondaryBtnRect(card: gui.Rect) -> gui.Rect {
 	let p = HeroPrimaryBtnRect(card)
-	gui.Rect.New(p.Right() + 12.0, p.y, p.width, p.height)
+	gui.Rect.New(p.Right() + 14.0, p.y, p.width, p.height)
 }
 
-/// Bounding strip for the centered 6 format micro-chips inside the Hero Card.
+/// Bounding strip for the calm supported-formats caption inside the Hero Card.
 pub fun HeroDropStripRect(card: gui.Rect) -> gui.Rect {
 	let w = if card.width - 56.0 > 220.0 {
 		card.width - 56.0
 	} else {
 		card.width - 24.0
 	}
-	gui.Rect.New(card.x + (card.width - w) * 0.5, card.y + 248.0, w, 26.0)
+	gui.Rect.New(card.x + (card.width - w) * 0.5, card.y + 252.0, w, 24.0)
 }
 
 /// Sidebar primary view rows (`0=全部文件`, `1=自愈健康 (RS)`).

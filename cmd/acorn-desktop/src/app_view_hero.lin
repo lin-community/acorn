@@ -398,51 +398,23 @@ pub fun PaintEmptyHeroCard(
 		icons.iconPlus,
 		15.0,
 		pal.textPrimary,
-		"新建压缩",
-		14.0,
+		"压缩文件 / 文件夹",
+		13.0,
 		pal.textPrimary,
-		7.0,
+		6.0,
 	)
 
-	// 4. Six crisp format micro-chips centered in a single neat row (.acorn highlighted in emerald!)
-	let fmts: List[String] = [".acorn", ".zip", ".tar.zst", ".tar.gz", ".tar.lz4", ".tar.br"]
-	let chipWidths: List[F64] = [62.0, 48.0, 68.0, 62.0, 68.0, 62.0]
-	let chipGap = 7.0
-	var totalChipsW = chipGap * 5.0
-	var ci: I64 = 0
-	for ci < chipWidths.Len() {
-		totalChipsW += chipWidths[ci]
-		ci += 1
-	}
-	var cx = card.x + (card.width - totalChipsW) * 0.5
-	let cy = card.y + 248.0
-	let chipH = 24.0
-	ci = 0
-	for ci < fmts.Len() {
-		let cr = gui.Rect.New(cx, cy, chipWidths[ci], chipH)
-		let isAcorn = ci == 0
-		let cBg = if isAcorn {
-			pal.emeraldChipBg
-		} else {
-			pal.pillBg
-		}
-		let cBdr = if isAcorn {
-			pal.emeraldChipBorder
-		} else {
-			pal.pillBorder
-		}
-		let cFg = if isAcorn {
-			pal.emeraldChipText
-		} else {
-			pal.pillText
-		}
-		scene.PaintQuad(cr, cBg, gui.Corners.All(12.0), cBdr, gui.Edges.All(0.5))
-		PaintSingleLineCentered(var scene, ts, cr, fmts[ci], 11.0, cFg)
-		cx += chipWidths[ci] + chipGap
-		ci += 1
-	}
+	// 4. Calm, non-clickable supported-formats caption (zero fake pill buttons!)
+	PaintSingleLineCentered(
+		var scene,
+		ts,
+		gui.Rect.New(card.x + 24.0, card.y + 252.0, card.width - 48.0, 24.0),
+		"支持格式：.acorn · .zip · .tar.zst · .tar.gz · .tar.lz4 · .tar.br",
+		12.0,
+		pal.textTertiary,
+	)
 
-	// 5. Three airy inline feature indicators with tiny emerald/blue dots (zero double-stacked pills!)
+	// 5. Three airy inline feature indicators with tiny emerald/blue dots
 	let feats: List[String] = ["智能防套娃", "AES-256 加密", "RS 比特自愈"]
 	let dotCols: List[gui.Color] = [pal.greenDot, pal.accent, pal.tealDot]
 	let fStyle = gui.TextRunStyle{ fontPx: 12.0; lineHeightFactor: 1.2; color: pal.textSecondary }
@@ -460,7 +432,7 @@ pub fun PaintEmptyHeroCard(
 		fi += 1
 	}
 	var fx = card.x + (card.width - totalFeatW) * 0.5
-	let fy = card.y + 306.0
+	let fy = card.y + 300.0
 	let fh = 22.0
 	fi = 0
 	for fi < feats.Len() {

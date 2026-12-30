@@ -197,6 +197,9 @@ def AcornDesktopState {
 		if trimmed.Len() == 0 {
 			return false
 		}
+		if self.packModalOpen {
+			return self.PastePackSourceFromClipboard(trimmed)
+		}
 		if self.searchFocused && self.archivePath.Len() > 0 {
 			var clean = trimmed
 			if clean.Len() > 64 {

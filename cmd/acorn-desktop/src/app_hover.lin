@@ -15,6 +15,43 @@ def AcornDesktopState {
 			let idx = HitTestContextMenuIndex(ComputeContextMenuRect(state.ctxX, state.ctxY, w, h), x, y)
 			return if idx >= 0 { .CtxItem(idx) } else { .None }
 		}
+		if state.packModalOpen {
+			let card = ComputePackModalRect(w, h)
+			if RectContains(PackModalHeaderCloseRect(card), x, y) ||
+					RectContains(PackModalCancelBtnRect(card), x, y) {
+				return .PackClose
+			}
+			let sBtns = PackModalSourceBtnRects(card)
+			if RectContains(sBtns[0], x, y) {
+				return .PackAddFolder
+			}
+			if RectContains(sBtns[1], x, y) {
+				return .PackAddFiles
+			}
+			if RectContains(sBtns[2], x, y) {
+				return .PackPastePath
+			}
+			if state.packSources.Len() > 0 && RectContains(sBtns[3], x, y) {
+				return .PackClear
+			}
+			let pSegs = PackModalPresetSegRects(card)
+			var pi: I64 = 0
+			for pi < pSegs.Len() {
+				if RectContains(pSegs[pi], x, y) {
+					return .PackPresetSeg(pi)
+				}
+				pi += 1
+			}
+			if state.packSources.Len() > 0 {
+				if RectContains(PackModalRunBtnRect(card), x, y) {
+					return .PackRunNow
+				}
+				if RectContains(PackModalSaveAsBtnRect(card), x, y) {
+					return .PackSaveAs
+				}
+			}
+			return .None
+		}
 		if state.settingsOpen {
 			let card = ComputeSettingsModalRect(w, h)
 			if RectContains(SettingsCloseBtnRect(card), x, y) {

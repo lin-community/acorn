@@ -6,6 +6,53 @@ import std.time
 const DOUBLE_CLICK_WINDOW_NS: I64 = 420_000_000
 
 def AcornDesktopState {
+	fun HandlePackModalClick(var self, x: F64, y: F64, w: F64, h: F64) {
+		let card = ComputePackModalRect(w, h)
+		if RectContains(PackModalHeaderCloseRect(card), x, y) ||
+				RectContains(PackModalCancelBtnRect(card), x, y) || !RectContains(card, x, y) {
+			self.packModalOpen = false
+			self.dirty = true
+			return
+		}
+		let sBtns = PackModalSourceBtnRects(card)
+		if RectContains(sBtns[0], x, y) {
+			_ = self.PickPackFolder()
+			return
+		}
+		if RectContains(sBtns[1], x, y) {
+			_ = self.PickPackFiles()
+			return
+		}
+		if RectContains(sBtns[2], x, y) {
+			self.pendingClipPaste = true
+			return
+		}
+		if RectContains(sBtns[3], x, y) {
+			self.ClearPackSources()
+			return
+		}
+		let pSegs = PackModalPresetSegRects(card)
+		var pi: I64 = 0
+		for pi < pSegs.Len() {
+			if RectContains(pSegs[pi], x, y) {
+				self.SetPackPreset(PackPreset.FromIndex(pi))
+				self.SavePrefs()
+				return
+			}
+			pi += 1
+		}
+		if self.packSources.Len() > 0 {
+			if RectContains(PackModalRunBtnRect(card), x, y) {
+				_ = self.RunPackModalQuick()
+				return
+			}
+			if RectContains(PackModalSaveAsBtnRect(card), x, y) {
+				_ = self.RunPackModalSaveAs()
+				return
+			}
+		}
+	}
+
 	fun HandleSettingsClick(var self, x: F64, y: F64, w: F64, h: F64) {
 		let card = ComputeSettingsModalRect(w, h)
 		if RectContains(SettingsCloseBtnRect(card), x, y) || !RectContains(card, x, y) {
@@ -96,6 +143,12 @@ def AcornDesktopState {
 			if hitIdx >= 0 {
 				self.DispatchContextMenuItem(hitIdx)
 			}
+			return
+		}
+
+		// 1a. In-app New Pack Sheet overlay (N / 新建压缩)
+		if self.packModalOpen {
+			self.HandlePackModalClick(x, y, w, h)
 			return
 		}
 

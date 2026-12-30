@@ -157,7 +157,7 @@ echo "==> Creating sample-demo.acorn (--solid --recovery 10)"
 DEMO_SRC="$WORK_DIR/acorn-demo"
 mkdir -p "$DEMO_SRC/src" "$DEMO_SRC/config" "$DEMO_SRC/notes"
 cat > "$DEMO_SRC/README.md" <<'EOF'
-# Acorn 橡果 0.2.1 — Demo Archive
+# Acorn 橡果 0.2.2 — Demo Archive
 100% Pure-Lin modern 7z-class archiver with:
 - ACRN v1 chunked & `--solid` Zstd/LZ4/Brotli/Gzip/Store containers
 - Auto-Store incompressible media/high-entropy skip
@@ -166,13 +166,13 @@ cat > "$DEMO_SRC/README.md" <<'EOF'
 EOF
 cat > "$DEMO_SRC/src/hello.lin" <<'EOF'
 fun Main() {
-	Println("Hello from Acorn 橡果 0.2.1 (100% Pure-Lin)!")
+	Println("Hello from Acorn 橡果 0.2.2 (100% Pure-Lin)!")
 }
 EOF
 cat > "$DEMO_SRC/config/acorn.json" <<'EOF'
 {
   "name": "acorn",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "codec": "zstd",
   "solid": true,
   "recoveryPercent": 10,

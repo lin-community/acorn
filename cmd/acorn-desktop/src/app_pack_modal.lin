@@ -1,0 +1,217 @@
+//! In-app Bandizip/Keka-style New Pack modal actions for `AcornDesktopState`:
+//! supports picking folders, picking multiple files, drag-and-drop append, clipboard path paste,
+//! synchronized 4-preset format selector, collision-safe Quick-Pack, and Save-As packing.
+
+import acorn
+import dialogs
+import std.fs
+
+def AcornDesktopState {
+	/// Opens the in-app「新建压缩归档」sheet (`packModalOpen`).
+	pub fun OpenPackModal(var self) {
+		self.lastDialogAction = "new_pack"
+		self.ctxMenuOpen = false
+		self.healthOpen = false
+		self.settingsOpen = false
+		self.addressFocused = false
+		self.addressSelectAll = false
+		self.searchFocused = false
+		self.packModalOpen = true
+		self.dirty = true
+	}
+
+	/// Appends non-empty deduplicated source paths to `self.packSources` and returns count added.
+	pub fun AddPackSourcePaths(var self, paths: List[String]) -> I64 {
+		var added: I64 = 0
+		for raw in paths {
+			let clean = SanitizePastedPath(raw)
+			if clean.Len() == 0 {
+				continue
+			}
+			var dup = false
+			for existing in self.packSources {
+				if existing == clean {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				self.packSources.Push(clean)
+				added += 1
+			}
+		}
+		if added > 0 {
+			self.statusText = "已添加 ${added} 项待压缩（共 ${self.packSources.Len()} 项）"
+			self.dirty = true
+		}
+		added
+	}
+
+	/// Clears all queued source paths in the New Pack modal.
+	pub fun ClearPackSources(var self) {
+		if self.packSources.Len() == 0 {
+			return
+		}
+		self.packSources = []
+		self.statusText = "已清空待压缩列表"
+		self.dirty = true
+	}
+
+	/// Opens the native OS folder chooser and appends the selected folder to `packSources`.
+	pub fun PickPackFolder(var self) -> Bool {
+		self.lastDialogAction = "pack_pick_folder"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let opts = dialogs.FolderOptions.New().WithTitle("选择要压缩的文件夹")
+		match dialogs.SelectFolderWithFallback(opts) {
+			.Ok(.Some(dir)) => {
+				let added = self.AddPackSourcePaths([dir])
+				if added > 0 {
+					self.SetToast(.Success, "已添加文件夹", BaseName(dir))
+				}
+				added > 0
+			}
+			.Ok(.None) => {
+				self.dirty = true
+				false
+			}
+			.Err(err) => {
+				self.SetToast(.Warning, "目录选择器暂不可用", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Opens the native OS multi-file chooser and appends selected files to `packSources`.
+	pub fun PickPackFiles(var self) -> Bool {
+		self.lastDialogAction = "pack_pick_files"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let opts = dialogs.OpenFileOptions.New().WithTitle("选择要压缩的文件")
+		match dialogs.OpenFilesWithFallback(opts) {
+			.Ok(paths) => {
+				if paths.Len() == 0 {
+					self.dirty = true
+					return false
+				}
+				let added = self.AddPackSourcePaths(paths)
+				if added > 0 {
+					self.SetToast(.Success, "已添加文件", "共 ${added} 项已加入待压缩列表")
+				}
+				added > 0
+			}
+			.Err(err) => {
+				self.SetToast(.Warning, "文件选择器暂不可用", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Sanitizes a pasted clipboard path, verifies it exists, and appends it to `packSources`.
+	pub fun PastePackSourceFromClipboard(var self, rawClip: String) -> Bool {
+		let clean = SanitizePastedPath(rawClip)
+		if clean.Len() == 0 {
+			return false
+		}
+		if !fs.Exists(clean) {
+			self.SetToast(.Warning, "路径不存在", clean)
+			return false
+		}
+		let added = self.AddPackSourcePaths([clean])
+		if added > 0 {
+			self.SetToast(.Success, "已粘贴待压缩路径", BaseName(clean))
+		} else {
+			self.SetToast(.Info, "路径已在列表中", BaseName(clean))
+		}
+		added > 0
+	}
+
+	/// Quick-packs all queued `packSources` beside the first source using the active `packPreset`.
+	pub fun RunPackModalQuick(var self) -> Bool {
+		if self.packSources.Len() == 0 {
+			self.SetToast(.Info, "待压缩列表为空", "请先选择文件夹、添加文件或拖入窗口")
+			return false
+		}
+		var vaultPw: ?String = .None
+		if self.packPreset == .EncryptedVault && !self.headlessTestMode {
+			let opts = dialogs.InputBoxOptions.New("设置保险箱密码", "请输入 AES-256-GCM 加密密码")
+			match dialogs.PasswordBoxWithFallback(opts) {
+				.Ok(.Some(pw)) => {
+					if pw.Len() == 0 {
+						return false
+					}
+					vaultPw = .Some(pw)
+				}
+				_ => return false
+			}
+		}
+		let fmt = self.packPreset.ArchiveFormat()
+		let packOpts = BuildPresetPackOptions(self.packPreset, vaultPw)
+		let srcs = self.packSources
+		match acorn.QuickPackFile(srcs, fmt, "", packOpts) {
+			.Ok(res) => {
+				self.packModalOpen = false
+				self.packSources = []
+				match self.OpenArchivePathWithPassword(res.0, vaultPw) {
+					.Ok(_) => {
+						let msg = "${BaseName(res.0)} · ${FormatByteSize(res.1)}"
+						self.SetToast(.Success, "压缩完成", msg)
+						SendMacNotification("压缩完成：" + BaseName(res.0), self.headlessTestMode)
+						true
+					}
+					.Err(_) => false
+				}
+			}
+			.Err(err) => {
+				self.SetToast(.Error, "创建压缩失败", err.ToString())
+				false
+			}
+		}
+	}
+
+	/// Prompts for an output archive path matching the active `packPreset` and packs `packSources`.
+	pub fun RunPackModalSaveAs(var self) -> Bool {
+		if self.packSources.Len() == 0 {
+			self.SetToast(.Info, "待压缩列表为空", "请先选择文件夹、添加文件或拖入窗口")
+			return false
+		}
+		self.lastDialogAction = "pack_save_as"
+		if self.headlessTestMode {
+			self.dirty = true
+			return false
+		}
+		let fmt = self.packPreset.ArchiveFormat()
+		let ext = fmt.Extension()
+		let stem = BaseName(self.packSources[0])
+		let defaultName = (if stem.Len() > 0 { stem } else { "archive" }) + ext
+		let saveFilter = dialogs.FileFilter.New("Archives", ["acorn", "zip", "zst"])
+		let saveOpts = dialogs.SaveFileOptions
+			.New()
+			.WithTitle("保存归档")
+			.WithDefaultFileName(defaultName)
+			.AddFilter(saveFilter)
+		match dialogs.SaveFileWithFallback(saveOpts) {
+			.Ok(.Some(outPath)) => {
+				let srcs = self.packSources
+				let ok = self.PackPathsAndOpen(srcs, outPath)
+				if ok {
+					self.packModalOpen = false
+					self.packSources = []
+				}
+				ok
+			}
+			.Ok(.None) => {
+				self.dirty = true
+				false
+			}
+			.Err(err) => {
+				self.SetToast(.Warning, "保存对话框暂不可用", err.ToString())
+				false
+			}
+		}
+	}
+}

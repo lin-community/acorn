@@ -355,6 +355,17 @@ def AcornDesktopState {
 		if cleanPaths.Len() == 0 {
 			return false
 		}
+		if self.packModalOpen {
+			let added = self.AddPackSourcePaths(cleanPaths)
+			if added > 0 {
+				self.SetToast(
+					.Success,
+					"已加入待压缩列表",
+					"新增 ${added} 项（共 ${self.packSources.Len()} 项）",
+				)
+			}
+			return added > 0
+		}
 		var allArchives = true
 		for p in cleanPaths {
 			if !IsSupportedArchivePath(p) {

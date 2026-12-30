@@ -297,6 +297,10 @@ fun TestHeroCardSegmentedThemeQuickStartFoldersContextMenuAndVault(t: ^testing.T
 	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: sec.CenterX(); y: sec.CenterY() })
 	_ = RunSingleFrame(var win, var app)
 	t.Equal(app.state.lastDialogAction, "new_pack")
+	t.Assert(app.state.packModalOpen)
+	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.packModalOpen)
 
 	// 2. Unified Header Segmented Theme Control clicks (深色, 森林, 浅色).
 	let segs = ThemeSegmentRects(w as F64)
@@ -312,12 +316,16 @@ fun TestHeroCardSegmentedThemeQuickStartFoldersContextMenuAndVault(t: ^testing.T
 	_ = RunSingleFrame(var win, var app)
 	t.Assert(app.state.themeChoice == .MacOsLight)
 
-	// 3. Toolbar "新建压缩" button click triggers NewPackDialog.
+	// 3. Toolbar "新建压缩" button click triggers NewPackDialog (opens Pack Sheet).
 	let tbBtns = ToolbarButtonRects()
 	app.state.lastDialogAction = ""
 	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: tbBtns[1].CenterX(); y: tbBtns[1].CenterY() })
 	_ = RunSingleFrame(var win, var app)
 	t.Equal(app.state.lastDialogAction, "new_pack")
+	t.Assert(app.state.packModalOpen)
+	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.packModalOpen)
 
 	// 4. Sidebar Quick Start "打开示例归档" opens a real sample archive.
 	let qs0 = SidebarQuickStartItemRect(0)

@@ -254,3 +254,57 @@ fun TestDockDropModesAndSettingsSheet(t: ^testing.Test) {
 	t.Assert(app.state.archivePath.EndsWith(".acorn"))
 	t.Assert(fs.Exists(app.state.archivePath))
 }
+
+@Test
+fun TestNewPackModalFolderFilesDropAndQuickPack(t: ^testing.Test) {
+	let tmpDir = t.TempDir()
+	let srcDir = tmpDir + "/project-dir"
+	let srcFile = tmpDir + "/notes.md"
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.WriteText(srcDir + "/main.lin", #"pub fun Main() { Println("ok") }\#n"#)
+	_ = fs.WriteText(srcFile, "# release notes\n")
+
+	let w = 1120 as I32
+	let h = 740 as I32
+	var win = OpenTestMockWindow(t, w, h)
+	defer win.Close()
+
+	var app = AcornDesktopApp.New(w, h, .MacOsLight)
+	app.state.headlessTestMode = true
+
+	let parsed = match ParseDesktopArgs(["acorn-desktop", "--pack-sheet"]) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Assert(false, e)
+			return
+		}
+	}
+	t.Assert(parsed.openPackSheet)
+
+	// Open Pack Sheet via Hero secondary CTA ("压缩文件 / 文件夹").
+	let hero = HeroCardRect(MainContentRect(w as F64, h as F64, false))
+	let sec = HeroSecondaryBtnRect(hero)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: sec.CenterX(); y: sec.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(app.state.packModalOpen)
+
+	// Dropping a folder and a file while Pack Sheet is open appends (deduplicated) instead of immediate pack!
+	_ = win.InjectMockEvent(.FileDrop{ paths: [srcDir, srcFile, srcDir] })
+	_ = RunSingleFrame(var win, var app)
+	t.Equal(app.state.packSources.Len(), 2)
+	t.Assert(app.state.packModalOpen)
+	t.Equal(app.state.archivePath, "")
+
+	// Click "通用 .zip" segment inside Pack Sheet & click "立即压缩" -> creates real .zip and opens it!
+	let pCard = ComputePackModalRect(w as F64, h as F64)
+	let zipSeg = PackModalPresetSegRects(pCard)[1]
+	let runBtn = PackModalRunBtnRect(pCard)
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: zipSeg.CenterX(); y: zipSeg.CenterY() })
+	_ = win.InjectMockEvent(.MouseDown{ button: .Left; x: runBtn.CenterX(); y: runBtn.CenterY() })
+	_ = RunSingleFrame(var win, var app)
+	t.Assert(!app.state.packModalOpen)
+	t.Equal(app.state.packSources.Len(), 0)
+	t.Assert(app.state.archivePath.EndsWith(".zip"))
+	t.Assert(fs.Exists(app.state.archivePath))
+	t.Assert(app.state.visibleEntries.Len() >= 2)
+}

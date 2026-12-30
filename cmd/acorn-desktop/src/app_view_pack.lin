@@ -1,0 +1,456 @@
+//! Bandizip/Keka-style Apple Sequoia「新建压缩归档」macOS Sheet (`app_view_pack.lin`):
+//! supports folders, multiple files, drag-and-drop append, clipboard paste, and 4 format presets.
+
+import gui
+import gui_kit
+import std.fs
+
+const PACK_MODAL_W: F64 = 560.0
+const PACK_MODAL_H: F64 = 414.0
+
+/// Centered New Pack sheet rectangle (`560x414`).
+pub fun ComputePackModalRect(winW: F64, winH: F64) -> gui.Rect {
+	let maxW = if winW - 32.0 > 280.0 {
+		winW - 32.0
+	} else {
+		280.0
+	}
+	let maxH = if winH - 32.0 > 260.0 {
+		winH - 32.0
+	} else {
+		260.0
+	}
+	let w = if PACK_MODAL_W < maxW {
+		PACK_MODAL_W
+	} else {
+		maxW
+	}
+	let h = if PACK_MODAL_H < maxH {
+		PACK_MODAL_H
+	} else {
+		maxH
+	}
+	gui.Rect.New((winW - w) * 0.5, (winH - h) * 0.5, w, h)
+}
+
+/// Top-right close pill (`×`) inside the Pack modal header.
+pub fun PackModalHeaderCloseRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 40.0, card.y + 14.0, 24.0, 24.0)
+}
+
+/// Source toolbar buttons: `[0=选择文件夹…, 1=添加文件…, 2=粘贴路径, 3=清空]`.
+pub fun PackModalSourceBtnRects(card: gui.Rect) -> List[gui.Rect] {
+	let y = card.y + 94.0
+	let h = 30.0
+	[
+		gui.Rect.New(card.x + 24.0, y, 122.0, h),
+		gui.Rect.New(card.x + 154.0, y, 110.0, h),
+		gui.Rect.New(card.x + 272.0, y, 96.0, h),
+		gui.Rect.New(card.Right() - 24.0 - 64.0, y, 64.0, h),
+	]
+}
+
+/// Rounded source-items preview container box.
+pub fun PackModalListBoxRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.x + 24.0, card.y + 134.0, card.width - 48.0, 114.0)
+}
+
+/// 4-segment format preset selector rects (`0=自愈 .acorn`, `1=通用 .zip`, `2=极速 .tar.zst`, `3=加密保险箱`).
+pub fun PackModalPresetSegRects(card: gui.Rect) -> List[gui.Rect] {
+	let x0 = card.x + 24.0
+	let y = card.y + 290.0
+	let totalW = card.width - 48.0
+	let segW = (totalW - 6.0) / 4.0
+	[
+		gui.Rect.New(x0 + 3.0, y + 3.0, segW, 24.0),
+		gui.Rect.New(x0 + 3.0 + segW, y + 3.0, segW, 24.0),
+		gui.Rect.New(x0 + 3.0 + segW * 2.0, y + 3.0, segW, 24.0),
+		gui.Rect.New(x0 + 3.0 + segW * 3.0, y + 3.0, segW, 24.0),
+	]
+}
+
+/// Footer `取消` button.
+pub fun PackModalCancelBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 24.0 - 278.0, card.Bottom() - 46.0, 72.0, 32.0)
+}
+
+/// Footer `另存为…` button.
+pub fun PackModalSaveAsBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 24.0 - 196.0, card.Bottom() - 46.0, 86.0, 32.0)
+}
+
+/// Footer primary `立即压缩` button.
+pub fun PackModalRunBtnRect(card: gui.Rect) -> gui.Rect {
+	gui.Rect.New(card.Right() - 24.0 - 100.0, card.Bottom() - 46.0, 100.0, 32.0)
+}
+
+fun PresetDescription(preset: PackPreset) -> String {
+	match preset {
+		.SelfHealAcorn => "Zstd Solid 固实压缩 + 5% Reed-Solomon 比特自愈保护（推荐归档）"
+		.UniversalZip => "标准 .zip 格式，兼容 Windows / macOS / Linux 系统自带解压"
+		.FastTarZst => "高速流式 .tar.zst 归档，适合源码工程与大型日志目录"
+		.EncryptedVault => "AES-256-GCM + Argon2id 加密并隐藏文件名，含 10% 自愈块"
+	}
+}
+
+/// Paints the centered Apple Sequoia「新建压缩归档」sheet (`packModalOpen`).
+pub fun PaintPackSheet(
+	state: AcornDesktopState,
+	pal: AppPalette,
+	icons: IconAtlasCache,
+	var scene: gui.Scene,
+	ts: gui.TextSystem,
+	vp: gui.Rect,
+) {
+	if !state.packModalOpen {
+		return
+	}
+	let card = ComputePackModalRect(vp.width, vp.height)
+	let radii = gui.Corners.All(20.0)
+	scene.PushLayer(gui_kit.Z_LAYER_MODAL)
+	scene.InsertQuad(gui.SceneQuad{ bounds: vp; background: pal.scrim })
+	scene.PaintShadow(card, radii, pal.shadowModal)
+	scene.PaintQuad(card, pal.cardBg, radii, pal.cardBorder, gui.Edges.All(0.5))
+	PaintTopSpecularSheen(var scene, card, 20.0, pal.cardTopHighlight)
+
+	// Header (52px gradient)
+	let hdrRect = gui.Rect.New(card.x, card.y, card.width, 52.0)
+	PaintVerticalGradQuad(
+		var scene,
+		hdrRect,
+		pal.headerGradTop,
+		pal.headerGradBottom,
+		gui.Corners.Top(20.0),
+		pal.headerHairline,
+		gui.Edges.Bottom(0.5),
+	)
+	PaintIconSprite(var scene, icons.iconPlus, gui.Rect.New(card.x + 20.0, card.y + 17.0, 18.0, 18.0), pal.accent)
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 44.0, card.y + 15.0),
+		"新建压缩归档",
+		gui.TextRunStyle{ fontPx: 15.0; lineHeightFactor: 1.2; color: pal.textPrimary },
+	)
+	let hClose = PackModalHeaderCloseRect(card)
+	let hCloseHov = state.hover == .PackClose
+	scene.PaintQuad(
+		hClose,
+		if hCloseHov {
+			pal.btnHoverBg
+		} else {
+			pal.pillBg
+		},
+		gui.Corners.All(12.0),
+		gui.Color.Transparent(),
+		gui.Edges.Zero(),
+	)
+	PaintIconSprite(
+		var scene,
+		icons.iconClose,
+		gui.Rect.New(hClose.x + 7.0, hClose.y + 7.0, 10.0, 10.0),
+		pal.textSecondary,
+	)
+
+	// Section 1: Sources header + count badge
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 24.0, card.y + 68.0),
+		"1. 待压缩文件或文件夹",
+		gui.TextRunStyle{ fontPx: 13.0; lineHeightFactor: 1.2; color: pal.textPrimary },
+	)
+	let countTxt = "已选 ${state.packSources.Len()} 项"
+	let badgeR = gui.Rect.New(card.Right() - 24.0 - 76.0, card.y + 66.0, 76.0, 22.0)
+	scene.PaintQuad(
+		badgeR,
+		if state.packSources.Len() > 0 {
+			pal.accentPillBg
+		} else {
+			pal.pillBg
+		},
+		gui.Corners.All(11.0),
+		if state.packSources.Len() > 0 {
+			pal.accentPillBorder
+		} else {
+			pal.pillBorder
+		},
+		gui.Edges.All(0.5),
+	)
+	PaintSingleLineCentered(var scene, ts, badgeR, countTxt, 11.0, if state.packSources.Len() > 0 {
+		pal.accentPillText
+	} else {
+		pal.pillText
+	})
+
+	// Source action buttons
+	let sBtns = PackModalSourceBtnRects(card)
+	let btnLabels: List[String] = [
+		"选择文件夹…", "添加文件…", "粘贴路径", "清空",
+	]
+	let btnHovs: List[Bool] = [
+		state.hover == .PackAddFolder, state.hover == .PackAddFiles, state.hover == .PackPastePath,
+		state.hover == .PackClear,
+	]
+	let btnDis: List[Bool] = [false, false, false, state.packSources.Len() == 0]
+	var bi: I64 = 0
+	for bi < sBtns.Len() {
+		let br = sBtns[bi]
+		let dis = btnDis[bi]
+		let hov = !dis && btnHovs[bi]
+		let brRadii = gui.Corners.All(9.0)
+		if dis {
+			scene.PaintQuad(br, pal.btnDisabledBg, brRadii, pal.headerHairline, gui.Edges.All(0.5))
+		} else {
+			PaintContactEdge(var scene, br, brRadii, pal.shadowBtn.color)
+			PaintVerticalGradQuad(
+				var scene,
+				br,
+				if hov {
+					pal.btnHoverGradTop
+				} else {
+					pal.btnGradTop
+				},
+				if hov {
+					pal.btnHoverGradBottom
+				} else {
+					pal.btnGradBottom
+				},
+				brRadii,
+				pal.btnBorder,
+				gui.Edges.All(0.5),
+			)
+		}
+		let fg = if dis {
+			pal.textDisabled
+		} else {
+			pal.textPrimary
+		}
+		if bi == 0 {
+			PaintIconLabelCentered(
+				var scene,
+				ts,
+				br,
+				icons.iconFolder,
+				14.0,
+				pal.folderIcon,
+				btnLabels[bi],
+				12.0,
+				fg,
+				5.0,
+			)
+		} else if bi == 1 {
+			PaintIconLabelCentered(var scene, ts, br, icons.iconFile, 13.0, fg, btnLabels[bi], 12.0, fg, 5.0)
+		} else {
+			PaintSingleLineCentered(var scene, ts, br, btnLabels[bi], 12.0, fg)
+		}
+		bi += 1
+	}
+
+	// Source preview box (12px rounded container)
+	let boxR = PackModalListBoxRect(card)
+	let boxBdr = if state.dragActive {
+		pal.accent
+	} else {
+		pal.cardBorder
+	}
+	let boxBdrW = if state.dragActive { 1.5 } else { 0.5 }
+	scene.PaintQuad(boxR, pal.codeBg, gui.Corners.All(12.0), boxBdr, gui.Edges.All(boxBdrW))
+	scene.PushClip(boxR)
+	if state.packSources.Len() == 0 {
+		PaintSingleLineCentered(
+			var scene,
+			ts,
+			gui.Rect.New(boxR.x + 12.0, boxR.y + 30.0, boxR.width - 24.0, 24.0),
+			"点击「选择文件夹…」或「添加文件…」",
+			13.0,
+			pal.textSecondary,
+		)
+		PaintSingleLineCentered(
+			var scene,
+			ts,
+			gui.Rect.New(boxR.x + 12.0, boxR.y + 56.0, boxR.width - 24.0, 22.0),
+			"也可直接将文件夹或文件拖入本窗口，或按 ⌘V 粘贴路径",
+			12.0,
+			pal.textTertiary,
+		)
+	} else {
+		var maxShow = state.packSources.Len()
+		if maxShow > 4 {
+			maxShow = 4
+		}
+		var si: I64 = 0
+		for si < maxShow {
+			let p = state.packSources[si]
+			let ry = boxR.y + 8.0 + si as F64 * 25.0
+			let isDir = fs.IsDir(p)
+			PaintIconSprite(
+				var scene,
+				if isDir {
+					icons.iconFolder
+				} else {
+					icons.iconFile
+				},
+				gui.Rect.New(boxR.x + 12.0, ry + 5.0, 14.0, 14.0),
+				if isDir { pal.folderIcon } else { pal.fileIcon },
+			)
+			let nameTxt = BaseName(p)
+			let nameW = boxR.width - 44.0
+			_ = ts.PaintTextToScene(var scene, gui.Vec2.New(boxR.x + 32.0, ry + 3.0), nameTxt, gui.TextRunStyle{
+				fontPx: 12.0
+				lineHeightFactor: 1.2
+				color: pal.textPrimary
+				wrapWidthPx: 160.0
+				maxLines: 1
+				ellipsis: true
+			})
+			_ = ts.PaintTextToScene(var scene, gui.Vec2.New(boxR.x + 196.0, ry + 3.5), p, gui.TextRunStyle{
+				fontPx: 11.0
+				lineHeightFactor: 1.2
+				color: pal.textTertiary
+				wrapWidthPx: if nameW - 168.0 > 60.0 {
+					nameW - 168.0
+				} else {
+					60.0
+				}
+				maxLines: 1
+				ellipsis: true
+			})
+			si += 1
+		}
+		if state.packSources.Len() > 4 {
+			_ = ts.PaintTextToScene(
+				var scene,
+				gui.Vec2.New(boxR.x + 32.0, boxR.Bottom() - 20.0),
+				"… 以及其余 ${state.packSources.Len() - 4} 项",
+				gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary },
+			)
+		}
+	}
+	scene.PopClip()
+
+	// Divider
+	scene.InsertQuad(gui.SceneQuad{
+		bounds: gui.Rect.New(card.x + 24.0, card.y + 258.0, card.width - 48.0, 0.5)
+		background: pal.headerHairline
+	})
+
+	// Section 2: Format preset selector
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 24.0, card.y + 266.0),
+		"2. 归档格式与保护",
+		gui.TextRunStyle{ fontPx: 13.0; lineHeightFactor: 1.2; color: pal.textPrimary },
+	)
+	let pSegs = PackModalPresetSegRects(card)
+	let pLabels: List[String] = [
+		"自愈 .acorn", "通用 .zip", "极速 .tar.zst", "加密保险箱",
+	]
+	let pTrack = gui.Rect.New(card.x + 24.0, card.y + 290.0, card.width - 48.0, 30.0)
+	scene.PaintQuad(pTrack, pal.segTrackBg, gui.Corners.All(9.0), pal.headerHairline, gui.Edges.All(0.5))
+	var pi: I64 = 0
+	for pi < pSegs.Len() {
+		let sr = pSegs[pi]
+		let isAct = pi == state.packPreset.Index()
+		let isHov = !isAct && state.hover == .PackPresetSeg(pi)
+		if isAct {
+			PaintContactEdge(var scene, sr, gui.Corners.All(7.0), pal.shadowBtn.color)
+			scene.PaintQuad(sr, pal.segActiveBg, gui.Corners.All(7.0), pal.segActiveBorder, gui.Edges.All(0.5))
+		} else if isHov {
+			scene.PaintQuad(sr, pal.segHoverBg, gui.Corners.All(7.0), gui.Color.Transparent(), gui.Edges.Zero())
+		}
+		PaintSingleLineCentered(var scene, ts, sr, pLabels[pi], 12.0, if isAct {
+			pal.textPrimary
+		} else {
+			pal.textSecondary
+		})
+		pi += 1
+	}
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 24.0, card.y + 328.0),
+		PresetDescription(state.packPreset),
+		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary },
+	)
+
+	// Footer hint & action buttons
+	_ = ts.PaintTextToScene(
+		var scene,
+		gui.Vec2.New(card.x + 24.0, card.Bottom() - 37.0),
+		"默认保存到源路径同级目录",
+		gui.TextRunStyle{ fontPx: 11.0; lineHeightFactor: 1.2; color: pal.textTertiary },
+	)
+	let hasSrc = state.packSources.Len() > 0
+	let canR = PackModalCancelBtnRect(card)
+	let saveR = PackModalSaveAsBtnRect(card)
+	let runR = PackModalRunBtnRect(card)
+	let fRadii = gui.Corners.All(9.0)
+
+	PaintContactEdge(var scene, canR, fRadii, pal.shadowBtn.color)
+	PaintVerticalGradQuad(
+		var scene,
+		canR,
+		if state.hover == .PackClose {
+			pal.btnHoverGradTop
+		} else {
+			pal.btnGradTop
+		},
+		if state.hover == .PackClose {
+			pal.btnHoverGradBottom
+		} else {
+			pal.btnGradBottom
+		},
+		fRadii,
+		pal.btnBorder,
+		gui.Edges.All(0.5),
+	)
+	PaintSingleLineCentered(var scene, ts, canR, "取消", 12.0, pal.textPrimary)
+
+	if hasSrc {
+		PaintContactEdge(var scene, saveR, fRadii, pal.shadowBtn.color)
+		PaintVerticalGradQuad(
+			var scene,
+			saveR,
+			if state.hover == .PackSaveAs {
+				pal.btnHoverGradTop
+			} else {
+				pal.btnGradTop
+			},
+			if state.hover == .PackSaveAs {
+				pal.btnHoverGradBottom
+			} else {
+				pal.btnGradBottom
+			},
+			fRadii,
+			pal.btnBorder,
+			gui.Edges.All(0.5),
+		)
+		PaintSingleLineCentered(var scene, ts, saveR, "另存为…", 12.0, pal.textPrimary)
+
+		scene.PaintShadow(runR, fRadii, pal.shadowAccent)
+		PaintVerticalGradQuad(
+			var scene,
+			runR,
+			if state.hover == .PackRunNow {
+				pal.accentHoverGradTop
+			} else {
+				pal.accentGradTop
+			},
+			if state.hover == .PackRunNow {
+				pal.accentHoverGradBottom
+			} else {
+				pal.accentGradBottom
+			},
+			fRadii,
+			gui.Color.Transparent(),
+			gui.Edges.Zero(),
+		)
+		PaintTopSpecularSheen(var scene, runR, 8.0, pal.ctaTopHighlight)
+		PaintSingleLineCentered(var scene, ts, runR, "立即压缩", 12.0, pal.accentText)
+	} else {
+		scene.PaintQuad(saveR, pal.btnDisabledBg, fRadii, pal.headerHairline, gui.Edges.All(0.5))
+		PaintSingleLineCentered(var scene, ts, saveR, "另存为…", 12.0, pal.textDisabled)
+		scene.PaintQuad(runR, pal.btnDisabledBg, fRadii, pal.headerHairline, gui.Edges.All(0.5))
+		PaintSingleLineCentered(var scene, ts, runR, "立即压缩", 12.0, pal.textDisabled)
+	}
+
+	scene.PopLayer()
+}

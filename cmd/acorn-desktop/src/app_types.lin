@@ -57,6 +57,14 @@ pub enum HoverZone {
 	SettingsDropArch(I64)
 	SettingsDropPack(I64)
 	SettingsClose
+	PackAddFolder
+	PackAddFiles
+	PackPastePath
+	PackClear
+	PackPresetSeg(I64)
+	PackRunNow
+	PackSaveAs
+	PackClose
 	CtxItem(I64)
 }
 
@@ -181,6 +189,38 @@ def HoverZone: Eq {
 			}
 			.SettingsClose => match other {
 				.SettingsClose => true
+				_ => false
+			}
+			.PackAddFolder => match other {
+				.PackAddFolder => true
+				_ => false
+			}
+			.PackAddFiles => match other {
+				.PackAddFiles => true
+				_ => false
+			}
+			.PackPastePath => match other {
+				.PackPastePath => true
+				_ => false
+			}
+			.PackClear => match other {
+				.PackClear => true
+				_ => false
+			}
+			.PackPresetSeg(a) => match other {
+				.PackPresetSeg(b) => a == b
+				_ => false
+			}
+			.PackRunNow => match other {
+				.PackRunNow => true
+				_ => false
+			}
+			.PackSaveAs => match other {
+				.PackSaveAs => true
+				_ => false
+			}
+			.PackClose => match other {
+				.PackClose => true
 				_ => false
 			}
 			.CtxItem(a) => match other {
@@ -308,6 +348,8 @@ pub struct AcornDesktopState {
 	pub menuStyle: acorn.DesktopMenuStyle = .Smart
 	pub menuLang: acorn.DesktopLang = .Zh
 	pub settingsOpen: Bool = false
+	pub packModalOpen: Bool = false
+	pub packSources: List[String] = []
 	pub integration: IntegrationStatusInfo = IntegrationStatusInfo{}
 	pub windowWidth: I32 = 1120 as I32
 	pub windowHeight: I32 = 740 as I32
