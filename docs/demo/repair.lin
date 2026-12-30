@@ -1,0 +1,63 @@
+//! Browser demo for the Acorn site. The fixed sample contains the Acorn logo.
+//! From docs/assets: acorn a --codec store --recovery 10 ../demo/logo.acorn acorn.svg
+//! From the repo: lin build --target wasm32-none --opt size docs/demo/repair.lin -o docs/demo/repair.wasm
+import acorn.recovery
+
+@Embed("logo.acorn")
+const SAMPLE: Slice[U8]
+
+// Bits 0..19 select the data shards to damage. Always start from a fresh copy.
+// Positive results count repaired shards. A successful round trip also has to
+// reproduce the protected payload and the recovery record byte for byte.
+// The demo never modifies the footer.
+@Export("repair")
+pub fun Repair(mask: I32) -> I32 {
+	let span = match recovery.LocateRecoverySection(SAMPLE, 0, 0) {
+		.Ok(s) => s
+		.Err(_) => return -1
+	}
+	let meta = match recovery.ParseRecoverySection(SAMPLE[span.0..span.0 + span.1]) {
+		.Ok(s) => s.0
+		.Err(_) => return -1
+	}
+	if meta.dataShards != 20 || meta.parityShards != 2 {
+		return -1
+	}
+
+	let damaged = List[U8].WithCapacity(SAMPLE.Len())
+	damaged.AppendSlice(SAMPLE)
+	var i: I64 = 0
+	for i < meta.dataShards {
+		if ((mask as I64) & (1i64 << i)) != 0 {
+			let offset = i * meta.shardLen
+			if offset >= meta.protectedLen {
+				return -1
+			}
+			damaged.Set(offset, damaged[offset] ^ 0xFFu8)
+		}
+		i += 1
+	}
+
+	let restored = match recovery.RepairArchivePayload(damaged.AsSlice(), 0, 0) {
+		.Ok(r) => r
+		.Err(_) => return -2
+	}
+	if restored.protectedPayload.Len() != span.0 || restored.recoverySection.Len() != span.1 {
+		return -3
+	}
+	i = 0
+	for i < span.0 {
+		if restored.protectedPayload[i] != SAMPLE[i] {
+			return -3
+		}
+		i += 1
+	}
+	i = 0
+	for i < span.1 {
+		if restored.recoverySection[i] != SAMPLE[span.0 + i] {
+			return -3
+		}
+		i += 1
+	}
+	restored.healedBlocks as I32
+}

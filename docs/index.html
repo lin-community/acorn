@@ -1,30 +1,30 @@
 <!doctype html>
-<html lang="en" id="top">
+<html id="top" lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>acorn 0.1.1 · Pure-Lin 7z-Class Archiver &amp; Self-Healing Vault | Lin Programming Language</title>
-  <meta name="description" content="Built with Lin Programming Language (Lin Lang): 100% Pure-Lin (0 FFI) modern 7z-class archiver, library, and CLI with ACRN v1 chunked &amp; solid Zstd/LZ4/Brotli/Gzip compression, Argon2id + hardware AES-256-GCM + BLAKE3 encryption, Reed-Solomon self-healing recovery records, and Zip/Tar compatibility.">
+  <title>Acorn · File compression and recovery in Lin</title>
+  <meta name="description" content="Pack files, encrypt filenames and repair damaged .acorn archives. Try the recovery engine in your browser or use the CLI, desktop app and pure Lin library.">
   <link rel="canonical" href="https://lin-community.github.io/acorn/">
   <link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/">
   <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/acorn/zh/">
   <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/">
-  <link rel="alternate" type="text/plain" title="LLMs.txt" href="llms.txt">
+  <link rel="alternate" type="text/plain" title="llms.txt" href="llms.txt">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="acorn · Lin Programming Language">
-  <meta property="og:title" content="acorn 0.1.1 · Pure-Lin 7z-Class Archiver &amp; Self-Healing Vault">
-  <meta property="og:description" content="100% Pure-Lin (0 FFI) archiver built in Lin Lang: Zstd/LZ4/Brotli/Gzip solid compression, Argon2id + AES-256-GCM + BLAKE3, and Reed-Solomon bit-rot recovery in a 6.69 MiB single binary.">
+  <meta property="og:site_name" content="Acorn">
+  <meta property="og:title" content="Acorn · File compression and recovery in Lin">
+  <meta property="og:description" content="Pack files, encrypt filenames and repair damaged .acorn archives. Try the recovery engine in your browser or use the CLI, desktop app and pure Lin library.">
   <meta property="og:url" content="https://lin-community.github.io/acorn/">
   <meta property="og:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="acorn v0.1.1 — Pure-Lin 7z-Class Archiver and Self-Healing Vault built with Lin Programming Language">
+  <meta property="og:image:alt" content="Acorn, a file archiver written in Lin">
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="zh_CN">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="acorn 0.1.1 · Pure-Lin 7z-Class Archiver &amp; Self-Healing Vault">
-  <meta name="twitter:description" content="Built in Lin Programming Language (Lin Lang): 6.69 MiB zero-FFI binary with Zstd --solid, AES-256-GCM + Argon2id, and Reed-Solomon self-healing.">
+  <meta name="twitter:title" content="Acorn · File compression and recovery in Lin">
+  <meta name="twitter:description" content="Pack files, encrypt filenames and repair damaged .acorn archives. Try the recovery engine in your browser or use the CLI, desktop app and pure Lin library.">
   <meta name="twitter:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
   <link rel="icon" type="image/svg+xml" href="assets/acorn.svg">
   <script type="application/ld+json">
@@ -32,465 +32,396 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "acorn",
-    "alternateName": "acorn (橡果)",
+    "alternateName": "Acorn (橡果)",
     "applicationCategory": "UtilitiesApplication",
-    "operatingSystem": "macOS, Linux, Windows, WASI",
+    "operatingSystem": "macOS, Linux, Windows",
     "softwareVersion": "0.1.1",
-    "programmingLanguage": "Lin",
     "license": "https://www.apache.org/licenses/LICENSE-2.0",
-    "url": "https://lin-community.github.io/acorn/",
     "codeRepository": "https://github.com/lin-community/acorn",
-    "description": "100% Pure-Lin (0 FFI) modern 7z-class archiver, library, and CLI built with the Lin Programming Language: ACRN v1 chunked/solid multi-codec container, Argon2id + hardware AES-256-GCM + BLAKE3 encryption, and Reed-Solomon self-healing recovery records.",
-    "isPartOf": {
-      "@type": "SoftwareSourceCode",
-      "name": "Lin Forest Universe",
-      "url": "https://github.com/linlang-dev/lin"
-    }
+    "programmingLanguage": "Lin",
+    "inLanguage": "en",
+    "url": "https://lin-community.github.io/acorn/",
+    "description": "Pack files, encrypt filenames and repair damaged .acorn archives. Try the recovery engine in your browser or use the CLI, desktop app and pure Lin library."
   }
   </script>
-  <script>
-    (() => {
-      const root = document.documentElement;
-      const params = new URLSearchParams(location.search);
-      const qTheme = params.get("theme");
-      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-      try {
-        const saved = localStorage.getItem("acorn-doc-theme");
-        if (saved === "light" || saved === "dark") theme = saved;
-      } catch {}
-      if (qTheme === "light" || qTheme === "dark") theme = qTheme;
-      root.dataset.theme = theme;
-    })();
-  </script>
+  <script src="preferences.js"></script>
+  <link rel="preload" href="assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="index.css">
+  <script type="module" src="index.js"></script>
 </head>
 <body>
-  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
-    <symbol id="i-tick" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
-    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
-    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
-    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
-    <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
-    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
-    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7Z"/></symbol>
-    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 9 4v5q0 6-9 10-9-4-9-10V7Zm-4 9 3 3 5-6"/></symbol>
-    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
-    <symbol id="i-heal" viewBox="0 0 24 24"><path d="M12 22c5.5 0 10-4.5 10-10S17.5 2 12 2 2 6.5 2 12s4.5 10 10 10ZM9 12h6m-3-3v6"/></symbol>
-    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></symbol>
-    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7"/></symbol>
-    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6"/></symbol>
-    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
-    <symbol id="i-external" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
-    <symbol id="i-arrowup" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
-  </svg>
-
-  <a class="skip" href="#features" data-i18n="nav.skip">Skip to content</a>
-
+  <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="#quickstart">
-        <img class="brand-logo" src="assets/acorn.svg" width="30" height="30" alt="">
-        <span class="brand-word">acorn</span>
-        <span class="brand-ver">v0.1.1</span>
-      </a>
-      <nav class="main-nav" id="mainNav" aria-label="Primary">
-        <a href="#quickstart" data-i18n="nav.quickstart">Quickstart</a>
-        <a href="#features" data-i18n="nav.features">Capabilities</a>
-        <a href="#builder" data-i18n="nav.builder">Builder</a>
-        <a href="#benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
-        <a href="#architecture" data-i18n="nav.architecture">Format &amp; Layers</a>
-        <a href="#cli" data-i18n="nav.cli">CLI &amp; Universe</a>
+    <div class="wrap header-inner">
+      <a class="brand" href="#top"><img src="assets/acorn.svg" alt="" width="36" height="36">acorn</a>
+      <nav id="mainNav" aria-label="Primary navigation">
+        <a href="#quickstart">Get started</a>
+        <a href="#builder">Builder</a>
+        <a href="#benchmarks">Performance</a>
+        <a href="#architecture">Format</a>
+        <a href="guides/vault-and-repair/">Guide</a>
       </nav>
       <div class="header-actions">
-        <button class="lang-btn" id="langBtn" type="button" aria-label="Switch language">
-          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
-          <span id="langLabel">中文</span>
-        </button>
-        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme">
-          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
-          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
-        </button>
-        <a class="icon-btn github-btn" href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/>
-          </svg>
-        </a>
-        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="mainNav">
-          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-menu"></use></svg>
-          <svg class="icon icon-close" aria-hidden="true"><use href="#i-close"></use></svg>
-        </button>
+        <a class="lang-link" id="langLink" href="zh/?lang=zh" hreflang="zh-CN" aria-label="简体中文"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-lang"></use></svg><span>中文</span></a>
+        <button class="plain" id="themeBtn" type="button" aria-label="Toggle theme"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-sun"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-moon"></use></svg></button>
+        <a class="github" href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-github"></use></svg><span>GitHub</span></a>
+        <button type="button" id="menuBtn" class="plain" aria-label="Toggle navigation" aria-expanded="false" aria-controls="mainNav"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-menu"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-close"></use></svg></button>
       </div>
     </div>
   </header>
-
-  <main>
-    <!-- HERO -->
-    <section id="quickstart" class="hero">
-      <div class="hero-backdrop" aria-hidden="true">
-        <div class="hero-grid"></div>
-        <div class="hero-glow"></div>
-        <div class="hero-glow-2"></div>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="heroTitle">
+      <div class="intro">
+        <a class="release" href="https://github.com/lin-community/acorn/tree/0.1.1" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tag"></use></svg>Acorn 0.1.1<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-right"></use></svg></a>
+        <h1 id="heroTitle">Compress files.<br><em>Repair archives.</em></h1>
+        <p>Acorn is a file archiver written in pure Lin. Encrypt files and filenames, and add recovery records to rebuild damaged blocks.</p>
+        <div class="actions">
+          <a class="btn primary" href="#quickstart">Get started<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow"></use></svg></a>
+          <button type="button" class="install copy" aria-label="Copy install command"><span aria-hidden="true">$</span><code>lin install lin-community/acorn</code><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button>
+        </div>
+        <div class="byline"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-monitor"></use></svg><span>Windows</span><span>macOS</span><span>Linux</span></div>
       </div>
-
-      <div class="container hero-inner">
-        <div class="hero-copy">
-          <div class="badge-row">
-            <span class="pill pill-release">
-              <span class="pulse-dot" aria-hidden="true"></span>
-              <span data-i18n="hero.release">v0.1.1 &middot; 100% Pure-Lin (0 FFI)</span>
-            </span>
-            <span class="pill" data-i18n="hero.badge">Lin &ge; 0.22.0-rc.1 &middot; Apache-2.0</span>
+      <figure id="recoveryDemo" aria-label="Interactive recovery demo">
+        <svg id="archiveStack" viewBox="0 0 560 380" role="group" aria-label="Select blocks to simulate damage. Use the arrow keys to move."></svg>
+        <figcaption class="demo-bar">
+          <a class="sample" href="demo/logo.acorn" download title="Download the undamaged sample" aria-label="Download logo.acorn"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-archive"></use></svg></a>
+          <div role="status" aria-live="polite">
+            <strong id="demoTitle">logo.acorn</strong>
+            <span id="demoHint">20 data blocks, 2 parity blocks</span>
           </div>
+          <button class="btn repair" id="repair" type="button"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wrench"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bolt"></use></svg><span>Repair</span></button>
+          <button class="plain" id="resetDemo" type="button" title="Reset demo" aria-label="Reset demo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-reset"></use></svg></button>
+        </figcaption>
+        <noscript><p>Enable JavaScript to try the interactive repair demo or read the <a class="text-link" href="guides/vault-and-repair/">encryption and repair guide</a></p></noscript>
+      </figure>
+    </section>
 
-          <h1 data-i18n="hero.title">Self-healing archives, armored in Pure Lin.</h1>
+    <nav id="features" class="formats" aria-label="Choose a format to build a command">
+      <div class="wrap">
+        <span>Supported formats</span>
+        <a href="#builder" data-format="acorn" title="Configure .acorn"><svg aria-hidden="true" class="file-icon" viewBox="0 0 24 28"><path d="M5 1h9l7 7v16q0 3-3 3H5q-3 0-3-3V4q0-3 3-3Z"/><path d="M14 1v6q0 1 1 1h6"/><path d="M8 2v2h3V2Zm0 6v2h3V8Zm0 6v2h3v-2Zm3-9v2h3V5Zm0 6v2h3v-2ZM8 17h5v5H8Z" fill="currentColor" stroke="none"/></svg>.acorn</a>
+        <a href="#builder" data-format="zip" title="Configure .zip"><svg aria-hidden="true" class="file-icon" viewBox="0 0 24 28"><path d="M5 1h9l7 7v16q0 3-3 3H5q-3 0-3-3V4q0-3 3-3Z"/><path d="M14 1v6q0 1 1 1h6"/><path d="M8 2v2h3V2Zm0 6v2h3V8Zm0 6v2h3v-2Zm3-9v2h3V5Zm0 6v2h3v-2ZM8 17h5v5H8Z" fill="currentColor" stroke="none"/></svg>.zip</a>
+        <a href="#builder" data-format="tar" title="Configure .tar"><svg aria-hidden="true" class="file-icon" viewBox="0 0 24 28"><path d="M5 1h9l7 7v16q0 3-3 3H5q-3 0-3-3V4q0-3 3-3Z"/><path d="M14 1v6q0 1 1 1h6"/><path d="M8 2v2h3V2Zm0 6v2h3V8Zm0 6v2h3v-2Zm3-9v2h3V5Zm0 6v2h3v-2ZM8 17h5v5H8Z" fill="currentColor" stroke="none"/></svg>.tar</a>
+        <a href="#builder" data-format="tar.gz" title="Configure .tar.gz"><svg aria-hidden="true" class="file-icon" viewBox="0 0 24 28"><path d="M5 1h9l7 7v16q0 3-3 3H5q-3 0-3-3V4q0-3 3-3Z"/><path d="M14 1v6q0 1 1 1h6"/><path d="M8 2v2h3V2Zm0 6v2h3V8Zm0 6v2h3v-2Zm3-9v2h3V5Zm0 6v2h3v-2ZM8 17h5v5H8Z" fill="currentColor" stroke="none"/></svg>.tar.gz</a>
+        <a href="#builder" data-format="tar.zst" title="Configure .tar.zst"><svg aria-hidden="true" class="file-icon" viewBox="0 0 24 28"><path d="M5 1h9l7 7v16q0 3-3 3H5q-3 0-3-3V4q0-3 3-3Z"/><path d="M14 1v6q0 1 1 1h6"/><path d="M8 2v2h3V2Zm0 6v2h3V8Zm0 6v2h3v-2Zm3-9v2h3V5Zm0 6v2h3v-2ZM8 17h5v5H8Z" fill="currentColor" stroke="none"/></svg>.tar.zst</a>
+        <a href="#builder" data-format="tar.lz4" title="Configure .tar.lz4"><svg aria-hidden="true" class="file-icon" viewBox="0 0 24 28"><path d="M5 1h9l7 7v16q0 3-3 3H5q-3 0-3-3V4q0-3 3-3Z"/><path d="M14 1v6q0 1 1 1h6"/><path d="M8 2v2h3V2Zm0 6v2h3V8Zm0 6v2h3v-2Zm3-9v2h3V5Zm0 6v2h3v-2ZM8 17h5v5H8Z" fill="currentColor" stroke="none"/></svg>.tar.lz4</a>
+        <a href="#builder" data-format="tar.br" title="Configure .tar.br"><svg aria-hidden="true" class="file-icon" viewBox="0 0 24 28"><path d="M5 1h9l7 7v16q0 3-3 3H5q-3 0-3-3V4q0-3 3-3Z"/><path d="M14 1v6q0 1 1 1h6"/><path d="M8 2v2h3V2Zm0 6v2h3V8Zm0 6v2h3v-2Zm3-9v2h3V5Zm0 6v2h3v-2ZM8 17h5v5H8Z" fill="currentColor" stroke="none"/></svg>.tar.br</a>
+      </div>
+    </nav>
 
-          <p class="hero-lead" data-i18n="hero.lead">
-            The 4th flagship in the Lin Forest Universe: a zero-FFI, 7z-class archiver, library, and CLI combining Zstd/LZ4/Brotli/Gzip solid compression, Argon2id + hardware AES-256-GCM + BLAKE3 encryption, and Reed-Solomon bit-rot recovery in one 6.69 MiB binary.
-          </p>
-
-          <div class="hero-actions">
-            <a class="btn primary" href="#builder">
-              <span data-i18n="hero.ctaPrimary">Configure Command</span>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg>
-            </a>
-            <button class="cmd-chip" type="button" data-copy="acorn a --solid --recovery 5 app.acorn src/">
-              <span class="prompt">$</span>
-              <code>acorn a --solid --recovery 5 app.acorn src/</code>
-              <span class="cmd-copy-state" aria-hidden="true">
-                <svg class="icon icon-copy"><use href="#i-copy"></use></svg>
-                <svg class="icon icon-tick"><use href="#i-tick"></use></svg>
-              </span>
-            </button>
+    <section id="quickstart" class="section wrap" aria-labelledby="startTitle">
+      <div class="heading">
+        <h2 id="startTitle">Get started with Acorn</h2>
+        <a class="text-link" href="https://linlang-dev.github.io/lin/" target="_blank" rel="noopener noreferrer">Install Lin ≥ 0.22.0-rc.1<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+      </div>
+      <div class="start-layout">
+        <div role="tablist" class="steps" aria-label="How to use Acorn" aria-orientation="vertical">
+          <button id="step-cli" type="button" role="tab" aria-selected="true" aria-controls="start-cli"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-terminal"></use></svg>Command line<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-right"></use></svg></button>
+          <button id="step-gui" type="button" role="tab" aria-selected="false" aria-controls="start-gui"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-monitor"></use></svg>Desktop app<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-right"></use></svg></button>
+          <button id="step-lib" type="button" role="tab" aria-selected="false" aria-controls="start-lib"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-code"></use></svg>Lin library<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-right"></use></svg></button>
+          <button id="step-menu" type="button" role="tab" aria-selected="false" aria-controls="start-menu"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-mouse"></use></svg>Context menus<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-right"></use></svg></button>
+        </div>
+        <div class="step-content">
+          <div role="tabpanel" id="start-cli" aria-labelledby="step-cli">
+            <p>Install the CLI with Lin, then run the following commands in a project with a <code>src/</code> folder.</p>
+            <div class="snippet"><pre><code data-code="sh">lin install lin-community/acorn</code></pre><button class="copy" type="button" aria-label="Copy lin install lin-community/acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+            <div class="snippet"><pre><code data-code="sh">acorn a --solid --recovery 5 bundle.acorn src/
+acorn t bundle.acorn
+acorn x bundle.acorn -o extracted/</code></pre><button class="copy" type="button" aria-label="Copy acorn a --solid --recovery 5 bundle.acorn src/" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+            <p class="note">These commands compress the files together, add 5% recovery records, verify the archive and extract it into <code>extracted/</code>.</p>
           </div>
+          <div role="tabpanel" id="start-gui" aria-labelledby="step-gui" hidden>
+            <p>The desktop interface is part of the CLI. Select files, inspect the archive, verify contents and repair damaged blocks without typing any more commands.</p>
+            <div class="snippet"><pre><code data-code="sh">lin install lin-community/acorn
+acorn gui</code></pre><button class="copy" type="button" aria-label="Copy lin install lin-community/acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+            <p>Open an existing archive directly.</p>
+            <div class="snippet"><pre><code data-code="sh">acorn gui bundle.acorn</code></pre><button class="copy" type="button" aria-label="Copy acorn gui bundle.acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+            <p class="note">The interface runs on <code>127.0.0.1</code>. Use <code>acorn gui --no-open</code> to print a private local URL.</p>
+          </div>
+          <div role="tabpanel" id="start-lib" aria-labelledby="step-lib" hidden>
+            <p>Add Acorn to a Lin project. Save the example as <code>example.lin</code> next to <code>lin.toml</code>.</p>
+            <div class="snippet"><pre><code data-code="sh">lin add lin-community/acorn</code></pre><button class="copy" type="button" aria-label="Copy lin add lin-community/acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+            <div class="code-window">
+          <div class="window-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-code"></use></svg><span>example.lin</span><button class="copy" type="button" aria-label="Copy example.lin" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+          <pre tabindex="0"><code data-code="lin">import acorn
 
-          <div class="kpi-strip" aria-label="Verified same-machine metrics">
-            <div class="kpi-pill">
-              <strong class="kpi-num kpi-amber">6.69 MiB</strong>
-              <span class="kpi-label" data-i18n="kpi.bin">Zero-FFI Single Binary</span>
+fun Main() -&gt; I64 {
+    match RoundTrip() {
+        .Ok(count) =&gt; Println(count)
+        .Err(err) =&gt; {
+            Println(err.ToString())
+            return 1
+        }
+    }
+    0
+}
+
+fun RoundTrip() -&gt; I64 ! acorn.AcornError {
+    let files = [acorn.ArchiveEntry.Text(&quot;hello.txt&quot;, &quot;Hello!&quot;)]
+    let data = try acorn.Pack(files, acorn.PackOptions{
+        recoveryPercent: 5
+    })
+    let restored = try acorn.Extract(
+        data.AsSlice(), acorn.ExtractOptions.Default(),
+    )
+    .Ok(restored.Len())
+}</code></pre>
+        </div>
+            <div class="snippet"><pre><code data-code="sh">lin run example.lin</code></pre><button class="copy" type="button" aria-label="Copy lin run example.lin" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+            <p class="note">The example packs one file in memory, extracts it and prints <code>1</code>.</p>
+          </div>
+          <div role="tabpanel" id="start-menu" aria-labelledby="step-menu" hidden>
+            <div class="menu-row" id="desktopInstall">
+              <label for="desktopTarget">Desktop environment</label>
+              <select id="desktopTarget"><option value="auto">Auto-detect</option><option value="windows">Windows</option><option value="macos">macOS</option><option value="uos">UOS / Deepin</option><option value="kylin">Kylin / Peony</option><option value="kde">KDE</option><option value="gnome">GNOME</option><option value="xdg">XDG</option></select>
             </div>
-            <div class="kpi-pill">
-              <strong class="kpi-num kpi-emerald">1.74 ms</strong>
-              <span class="kpi-label" data-i18n="kpi.cold">Cold Start (Median)</span>
-            </div>
-            <div class="kpi-pill">
-              <strong class="kpi-num kpi-teal">512 MiB/s</strong>
-              <span class="kpi-label" data-i18n="kpi.lz4">LZ4 Unpack (8 MiB CLI)</span>
-            </div>
-            <div class="kpi-pill">
-              <strong class="kpi-num kpi-gold">3.61 ms</strong>
-              <span class="kpi-label" data-i18n="kpi.heal">3-Block RS Self-Heal</span>
-            </div>
+            <p class="note">With Acorn installed, preview changes before adding file manager actions for the current user.</p>
+            <div id="desktopCommands"></div>
+            <div class="row-links"><a class="text-link" href="https://github.com/lin-community/acorn/blob/main/scripts/install.ps1" target="_blank" rel="noopener noreferrer">install.ps1<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a><a class="text-link" href="https://github.com/lin-community/acorn/blob/main/scripts/install.sh" target="_blank" rel="noopener noreferrer">install.sh<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a></div>
           </div>
         </div>
+      </div>
+      <details class="drawer" id="cli">
+        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-terminal"></use></svg>Command reference<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron"></use></svg></summary>
+        <div class="reference">
+          <div><span>List files</span><div class="snippet"><pre><code data-code="sh">acorn l bundle.acorn</code></pre><button class="copy" type="button" aria-label="Copy acorn l bundle.acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div></div>
+          <div><span>Archive information</span><div class="snippet"><pre><code data-code="sh">acorn info bundle.acorn</code></pre><button class="copy" type="button" aria-label="Copy acorn info bundle.acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div></div>
+          <div><span>Test integrity</span><div class="snippet"><pre><code data-code="sh">acorn t bundle.acorn</code></pre><button class="copy" type="button" aria-label="Copy acorn t bundle.acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div></div>
+          <div><span>Repair to a new file</span><div class="snippet"><pre><code data-code="sh">acorn r bundle.acorn -o repaired.acorn</code></pre><button class="copy" type="button" aria-label="Copy acorn r bundle.acorn -o repaired.acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div></div>
+          <div><span>Limit extracted bytes</span><div class="snippet"><pre><code data-code="sh">acorn x --max-bytes 64MiB bundle.acorn -o extracted/</code></pre><button class="copy" type="button" aria-label="Copy acorn x --max-bytes 64MiB bundle.acorn -o extracted/" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div></div>
+          <div><span>Desktop interface</span><div class="snippet"><pre><code data-code="sh">acorn gui bundle.acorn</code></pre><button class="copy" type="button" aria-label="Copy acorn gui bundle.acorn" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div></div>
+        </div>
+      </details>
+    </section>
 
-        <div class="hero-preview">
-          <div class="code-window">
-            <div class="window-head">
-              <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
-              <div class="window-tabs" role="tablist" aria-label="Quickstart examples">
-                <button type="button" class="win-tab active" role="tab" aria-selected="true" data-hero-tab="cli">
-                  <svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>
-                  <span data-i18n="hero.tabCli">CLI</span>
-                </button>
-                <button type="button" class="win-tab" role="tab" aria-selected="false" data-hero-tab="api">
-                  <svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>
-                  <span data-i18n="hero.tabApi">Lin API</span>
-                </button>
-                <button type="button" class="win-tab" role="tab" aria-selected="false" data-hero-tab="heal">
-                  <svg class="icon" aria-hidden="true"><use href="#i-heal"></use></svg>
-                  <span data-i18n="hero.tabHeal">Self-Heal</span>
-                </button>
+    <section id="builder" class="section tinted" aria-labelledby="builderTitle">
+      <div class="wrap">
+        <div class="heading">
+          <h2 id="builderTitle">Build a command</h2>
+          <button type="reset" form="config" class="text-btn"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-reset"></use></svg>Reset</button>
+        </div>
+        <div class="builder-layout">
+          <form id="config">
+            <fieldset>
+              <legend>Archive format</legend>
+              <div class="choices">
+                <label><input type="radio" name="format" value="acorn" checked><span>.acorn</span></label>
+                <label><input type="radio" name="format" value="zip"><span>.zip</span></label>
+                <label><input type="radio" name="format" value="tar"><span>.tar</span></label>
+                <label><input type="radio" name="format" value="tar.gz"><span>.tar.gz</span></label>
+                <label><input type="radio" name="format" value="tar.zst"><span>.tar.zst</span></label>
+                <label><input type="radio" name="format" value="tar.lz4"><span>.tar.lz4</span></label>
+                <label><input type="radio" name="format" value="tar.br"><span>.tar.br</span></label>
               </div>
-              <button class="copy-btn" id="heroCopyBtn" type="button">
-                <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
-                <span data-i18n="common.copy">Copy</span>
-              </button>
+            </fieldset>
+            <fieldset>
+              <legend>Compression</legend>
+              <div class="choices" id="codecs"></div>
+            </fieldset>
+            <label class="range" id="levelField">
+              <span>Compression level</span>
+              <input id="level" name="level" type="range" min="1" max="9" value="3">
+              <output for="level" id="levelValue">3</output>
+            </label>
+            <fieldset id="recoveryField">
+              <legend>Recovery records</legend>
+              <div class="choices">
+                <label><input type="radio" name="recovery" value="0"><span>Off</span></label>
+                <label><input type="radio" name="recovery" value="5" checked><span>5%</span></label>
+                <label><input type="radio" name="recovery" value="10"><span>10%</span></label>
+                <label><input type="radio" name="recovery" value="20"><span>20%</span></label>
+                <label><input type="radio" name="recovery" value="50"><span>50%</span></label>
+              </div>
+              <p id="parityHint" class="note"></p>
+            </fieldset>
+            <p id="compatNote" class="note" hidden>Select .acorn to enable encryption, solid compression and recovery records.</p>
+            <div class="switches">
+              <label class="switch"><input type="checkbox" name="solid" checked><span><b>Solid compression</b><small>Compress similar files together.</small></span></label>
+              <label class="switch"><input type="checkbox" name="encrypt"><span><b>Encrypt contents</b><small>Read the password from ACORN_PW.</small></span></label>
+              <label class="switch"><input type="checkbox" name="hide"><span><b>Hide filenames</b><small>Encrypt the file list too.</small></span></label>
+              <label class="switch"><input type="checkbox" name="limit"><span><b>Limit extraction</b><small>Cap output at 64 MiB.</small></span></label>
             </div>
-            <pre class="code-body" id="heroCode" tabindex="0"><code></code></pre>
-            <div class="window-foot">
-              <span class="foot-tag" id="heroFootTag"></span>
-              <span class="foot-hint" id="heroFootHint"></span>
+          </form>
+          <div class="output">
+            <div class="code-window config-window">
+              <div class="window-title">
+                <div role="tablist" class="code-tabs" aria-label="Output">
+                  <button id="cliTab" type="button" role="tab" aria-controls="cliOutput" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-terminal"></use></svg>Commands</button>
+                  <button id="libTab" type="button" role="tab" aria-controls="apiOutput" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-code"></use></svg>Lin API</button>
+                </div>
+              </div>
+              <div id="cliOutput" role="tabpanel" aria-labelledby="cliTab">
+                <div class="op" id="op-create">
+                  <span>Create</span>
+                  <div class="snippet"><pre><code></code></pre><button class="copy" type="button" aria-label="Copy Create" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+                </div>
+                <div class="op" id="op-verify">
+                  <span>Verify</span>
+                  <div class="snippet"><pre><code></code></pre><button class="copy" type="button" aria-label="Copy Verify" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+                </div>
+                <div class="op" id="op-extract">
+                  <span>Extract</span>
+                  <div class="snippet"><pre><code></code></pre><button class="copy" type="button" aria-label="Copy Extract" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+                </div>
+                <div class="op" id="op-repair">
+                  <span>Repair a copy if damaged</span>
+                  <div class="snippet"><pre><code></code></pre><button class="copy" type="button" aria-label="Copy Repair a copy if damaged" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+                </div>
+              </div>
+              <div id="apiOutput" role="tabpanel" aria-labelledby="libTab" hidden>
+                <div class="window-title"><span>archive.lin</span><button class="copy" type="button" aria-label="Copy archive.lin" title="Copy"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-tick"></use></svg></button></div>
+                <pre tabindex="0"><code></code></pre>
+              </div>
             </div>
+            <p id="configNote" class="note"></p>
+            <p id="passwordNote" class="note" hidden>Set <code>ACORN_PW</code> in your environment first. The app reads the password locally. <a href="guides/vault-and-repair/#password">See guide</a></p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- FEATURES -->
-    <section id="features" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div>
-            <span class="eyebrow" data-i18n="features.eyebrow">01 / ABSORB VS REFUSE</span>
-            <h2 data-i18n="features.title">Modern archival DNA. Zero legacy footguns.</h2>
-            <p class="section-sub" data-i18n="features.sub">Absorbing 7z solid compression, WinRAR Reed-Solomon repair, and ouch CLI ergonomics while refusing CRC32-only integrity, legacy KDFs, Zip-Slip, and decompression bombs.</p>
-          </div>
-        </div>
-
-        <div class="feature-grid">
-          <article class="feature-card" data-accent="emerald">
-            <div class="icon-badge"><svg class="icon"><use href="#i-bolt"></use></svg></div>
-            <h3 data-i18n="hl.1.title">5 Pure-Lin Codecs + Solid Mode</h3>
-            <p data-i18n="hl.1.desc">Pluggable Zstd, LZ4, Brotli, Gzip, and Store with M:N Lin fiber chunk parallelism and 7z-style --solid extension sorting (27.76&times; ratio on source trees, 6&times; smaller than tar.gz).</p>
-          </article>
-          <article class="feature-card" data-accent="amber">
-            <div class="icon-badge"><svg class="icon"><use href="#i-lock"></use></svg></div>
-            <h3 data-i18n="hl.2.title">Argon2id + Hardware AES-256-GCM</h3>
-            <p data-i18n="hl.2.desc">Fail-closed OS CSPRNG salt &amp; nonce, per-chunk structured AAD blocking reordering &amp; truncation, --hide-names encrypted manifest (-mhe), BLAKE3 tree digests, and volatile Zeroize.</p>
-          </article>
-          <article class="feature-card" data-accent="gold">
-            <div class="icon-badge"><svg class="icon"><use href="#i-heal"></use></svg></div>
-            <h3 data-i18n="hl.3.title">Reed-Solomon Bit-Rot Self-Healing</h3>
-            <p data-i18n="hl.3.desc">Built on NEON GF(2&sup8;) Cauchy RS (erasure): embed 1&ndash;50% parity + mirrored metadata footer so acorn repair automatically heals corrupted headers, data sectors, and footers in milliseconds.</p>
-          </article>
-          <article class="feature-card" data-accent="teal">
-            <div class="icon-badge"><svg class="icon"><use href="#i-shield"></use></svg></div>
-            <h3 data-i18n="hl.4.title">Fail-Closed Security &amp; 7 Formats</h3>
-            <p data-i18n="hl.4.desc">Auto-detects .acorn, .zip, .tar, .tar.gz, .tar.zst, .tar.lz4, and .tar.br while rejecting Zip-Slip, Windows drive/UNC/reserved names, symlink pivots, and decompression bombs.</p>
-          </article>
+    <section id="benchmarks" class="section wrap" aria-labelledby="benchTitle">
+      <div class="heading"><h2 id="benchTitle">Performance</h2>
+        <div class="tabs" role="tablist" aria-label="Benchmark">
+          <button type="button" id="metric-pack" role="tab" aria-selected="true" aria-controls="plot-pack">Pack</button>
+          <button type="button" id="metric-unpack" role="tab" aria-selected="false" aria-controls="plot-unpack">Extract</button>
+          <button type="button" id="metric-bulk" role="tab" aria-selected="false" aria-controls="plot-bulk">8 MiB corpus</button>
         </div>
       </div>
-    </section>
-
-    <!-- INTERACTIVE COMMAND & RECOVERY-RECORD BUILDER -->
-    <section id="builder" class="section alternate">
-      <div class="container">
-        <div class="section-head">
-          <div>
-            <span class="eyebrow" data-i18n="builder.eyebrow">02 / INTERACTIVE BUILDER</span>
-            <h2 data-i18n="builder.title">Command &amp; Recovery-Record Configurator</h2>
-            <p class="section-sub" data-i18n="builder.sub">Tune format, codec, solid packing, AES-256-GCM encryption, and Reed-Solomon parity to preview exact block resilience, CLI workflows, and Lin PackOptions code.</p>
-          </div>
-          <button class="btn ghost" id="resetBuilderBtn" type="button" data-i18n="builder.reset">Reset Defaults</button>
+      <div class="bench-grid">
+        <div class="bench-summary">
+          <h3>Throughput in MiB/s</h3>
+          <p>CLI timings on an Apple M6 with 12 cores and 32 GiB RAM, macOS arm64. Medians of five runs with Lin 0.22.0-rc.1 and <code>--opt speed</code>.</p>
+          <div class="legend"><span>Acorn</span><span>Other tools</span></div>
+          <a class="text-link" href="https://github.com/lin-community/acorn/blob/0.1.1/README.md" target="_blank" rel="noopener noreferrer">Benchmark notes<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
         </div>
-
-        <div class="builder-grid">
-          <div class="builder-controls panel">
-            <div class="control-group">
-              <div class="control-label" data-i18n="builder.format">1. Archive Format</div>
-              <div class="chip-row" id="formatChips" role="radiogroup" aria-label="Archive format"></div>
-            </div>
-
-            <div class="control-group" id="codecGroup">
-              <div class="control-label">
-                <span data-i18n="builder.codec">2. Codec &amp; Compression Level</span>
-                <span class="control-val" id="levelVal">Level 3</span>
-              </div>
-              <div class="chip-row" id="codecChips" role="radiogroup" aria-label="Compression codec"></div>
-              <input class="range-input" id="levelSlider" type="range" min="1" max="9" value="3" aria-label="Compression level">
-            </div>
-
-            <div class="control-group" id="recoveryGroup">
-              <div class="control-label">
-                <span data-i18n="builder.recovery">3. Reed-Solomon Recovery Record</span>
-                <span class="control-val" id="recoveryVal">5% (heals 4 blocks)</span>
-              </div>
-              <div class="chip-row" id="recoveryChips" role="radiogroup" aria-label="Recovery percentage"></div>
-              <div class="stripe-visual" id="stripeVisual" aria-label="Reed-Solomon data and parity stripe visualization"></div>
-              <p class="stripe-caption" id="stripeCaption"></p>
-            </div>
-
-            <div class="control-group">
-              <div class="control-label" data-i18n="builder.security">4. Mode, Vault &amp; Limits</div>
-              <div class="toggle-grid">
-                <label class="toggle-card">
-                  <input type="checkbox" id="optSolid" checked>
-                  <span><strong data-i18n="opt.solid.title">--solid</strong><small data-i18n="opt.solid.desc">Cross-file LZ77 dictionary</small></span>
-                </label>
-                <label class="toggle-card">
-                  <input type="checkbox" id="optEncrypt" checked>
-                  <span><strong data-i18n="opt.enc.title">AES-256-GCM</strong><small data-i18n="opt.enc.desc">Argon2id + --password-env</small></span>
-                </label>
-                <label class="toggle-card">
-                  <input type="checkbox" id="optHideNames" checked>
-                  <span><strong data-i18n="opt.hide.title">--hide-names</strong><small data-i18n="opt.hide.desc">Encrypted file-list (-mhe)</small></span>
-                </label>
-                <label class="toggle-card">
-                  <input type="checkbox" id="optStrict">
-                  <span><strong data-i18n="opt.strict.title">Strict Budget</strong><small data-i18n="opt.strict.desc">--max-bytes 64MiB cap</small></span>
-                </label>
-              </div>
-            </div>
+        <div class="plots">
+          <div id="plot-pack" role="tabpanel" aria-labelledby="metric-pack">
+            <div class="bar"><span>LZ4</span><span class="track"><i style="--width:100.0%"></i></span><b>174.1</b></div>
+            <div class="bar"><span>Zstd · solid</span><span class="track"><i style="--width:52.2%"></i></span><b>90.9</b></div>
+            <div class="bar baseline"><span>Python zstd</span><span class="track"><i style="--width:51.3%"></i></span><b>89.3</b></div>
+            <div class="bar"><span>Brotli L4</span><span class="track"><i style="--width:49.6%"></i></span><b>86.4</b></div>
+            <div class="bar"><span>Gzip L6</span><span class="track"><i style="--width:39.4%"></i></span><b>68.6</b></div>
+            <div class="bar baseline"><span>System gzip -6</span><span class="track"><i style="--width:31.2%"></i></span><b>54.4</b></div>
+            <div class="bar"><span>Zstd L3</span><span class="track"><i style="--width:22.1%"></i></span><b>38.5</b></div>
+            <div class="bar baseline"><span>System tar -czf</span><span class="track"><i style="--width:21.9%"></i></span><b>38.2</b></div>
+            <p class="note">1 MiB of source files. Solid Zstd and tar use the same 16-file tree.</p>
           </div>
-
-          <div class="builder-output">
-            <div class="code-window compact">
-              <div class="window-head">
-                <span class="win-title" data-i18n="builder.cliOut">Generated CLI Workflow</span>
-                <button class="copy-btn" id="copyBuilderCli" type="button">
-                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                  <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
-                  <span data-i18n="common.copy">Copy</span>
-                </button>
-              </div>
-              <pre class="code-body" id="builderCliCode" tabindex="0"><code></code></pre>
-            </div>
-
-            <div class="code-window compact">
-              <div class="window-head">
-                <span class="win-title" data-i18n="builder.apiOut">Equivalent Lin Library Call</span>
-                <button class="copy-btn" id="copyBuilderApi" type="button">
-                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                  <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
-                  <span data-i18n="common.copy">Copy</span>
-                </button>
-              </div>
-              <pre class="code-body" id="builderApiCode" tabindex="0"><code></code></pre>
-            </div>
+          <div id="plot-unpack" role="tabpanel" aria-labelledby="metric-unpack" hidden>
+            <div class="bar"><span>LZ4</span><span class="track"><i style="--width:100.0%"></i></span><b>255.2</b></div>
+            <div class="bar baseline"><span>System gzip -dc</span><span class="track"><i style="--width:82.0%"></i></span><b>209.2</b></div>
+            <div class="bar"><span>Brotli L4</span><span class="track"><i style="--width:75.7%"></i></span><b>193.1</b></div>
+            <div class="bar"><span>Gzip L6</span><span class="track"><i style="--width:73.0%"></i></span><b>186.3</b></div>
+            <div class="bar"><span>Zstd · solid</span><span class="track"><i style="--width:61.6%"></i></span><b>157.2</b></div>
+            <div class="bar baseline"><span>Python zstd</span><span class="track"><i style="--width:35.6%"></i></span><b>90.8</b></div>
+            <div class="bar baseline"><span>System tar -xzf</span><span class="track"><i style="--width:33.1%"></i></span><b>84.4</b></div>
+            <p class="note">1 MiB of source files. Solid Zstd and tar use the same 16-file tree.</p>
+          </div>
+          <div id="plot-bulk" role="tabpanel" aria-labelledby="metric-bulk" hidden>
+            <div class="bar"><span>LZ4 · extract</span><span class="track"><i style="--width:100.0%"></i></span><b>511.9</b></div>
+            <div class="bar"><span>Store · extract</span><span class="track"><i style="--width:82.7%"></i></span><b>423.5</b></div>
+            <div class="bar"><span>LZ4 + AES-GCM · extract</span><span class="track"><i style="--width:80.2%"></i></span><b>410.6</b></div>
+            <div class="bar"><span>LZ4 · pack</span><span class="track"><i style="--width:78.2%"></i></span><b>400.2</b></div>
+            <div class="bar"><span>Store + AES-GCM · extract</span><span class="track"><i style="--width:63.5%"></i></span><b>325.0</b></div>
+            <div class="bar"><span>LZ4 + AES-GCM · pack</span><span class="track"><i style="--width:63.1%"></i></span><b>322.9</b></div>
+            <div class="bar"><span>Zstd L3 · extract</span><span class="track"><i style="--width:41.1%"></i></span><b>210.6</b></div>
+            <p class="note">8 MiB of source files. Encrypted runs use the fast KDF profile.</p>
           </div>
         </div>
       </div>
-    </section>
-
-    <!-- BENCHMARKS -->
-    <section id="benchmarks" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div>
-            <span class="eyebrow" data-i18n="bench.eyebrow">03 / HONEST SAME-MACHINE BENCHMARKS</span>
-            <h2 data-i18n="bench.title">Measured throughput, compression ratio &amp; repair speed</h2>
-            <p class="section-sub" data-i18n="bench.sub">Apple M6 (12 cores, 32 GiB RAM, macOS 27.3 arm64), Lin 0.22.0-rc.1 --opt speed, exact 1 MiB &amp; 8 MiB mixed source-code corpus, median of 5 runs.</p>
-          </div>
-          <div class="seg-control" role="tablist" aria-label="Benchmark view">
-            <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-bench="pack" data-i18n="bench.tab.pack">1 MiB Pack</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-bench="unpack" data-i18n="bench.tab.unpack">1 MiB Unpack</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-bench="bulk" data-i18n="bench.tab.bulk">8 MiB + AES-GCM</button>
-          </div>
-        </div>
-
-        <div class="panel bench-chart-panel">
-          <div class="bench-chart-head">
-            <h3 id="benchChartTitle"></h3>
-            <span class="bench-chart-hint" id="benchChartHint"></span>
-          </div>
-          <div class="bar-list" id="benchBars"></div>
-        </div>
-
-        <div class="table-wrap panel" tabindex="0">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th scope="col" data-i18n="bench.col.tool">Tool / Mode</th>
-                <th scope="col" data-i18n="bench.col.size">Archive Size</th>
-                <th scope="col" data-i18n="bench.col.ratio">Ratio</th>
-                <th scope="col" data-i18n="bench.col.pack">Pack (CLI)</th>
-                <th scope="col" data-i18n="bench.col.unpack">Unpack (CLI)</th>
-                <th scope="col" data-i18n="bench.col.notes">Verified Highlight</th>
-              </tr>
-            </thead>
-            <tbody id="benchRows"></tbody>
+      <details class="drawer">
+        <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chart"></use></svg>Archive size, ratio and timings<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron"></use></svg></summary>
+        <p class="note">1 MiB input unless marked. The RS rows show recovery time. AES-GCM uses the standard profile. Results depend on the input.</p>
+        <div class="table-wrap" role="region" aria-label="Full results" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Tool and mode</th><th scope="col">Archive</th><th scope="col">Ratio</th><th scope="col">Pack</th><th scope="col">Extract or repair</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Acorn Zstd · solid</th><td>37.8 KiB</td><td>27.76×</td><td>11.00 ms</td><td>6.36 ms</td></tr>
+              <tr><th scope="row">Acorn LZ4</th><td>393.3 KiB</td><td>2.67×</td><td>5.74 ms</td><td>3.92 ms</td></tr>
+              <tr><th scope="row">Acorn Brotli L4</th><td>156.3 KiB</td><td>6.71×</td><td>11.58 ms</td><td>5.18 ms</td></tr>
+              <tr><th scope="row">Acorn Gzip L6</th><td>241.3 KiB</td><td>4.35×</td><td>14.59 ms</td><td>5.37 ms</td></tr>
+              <tr><th scope="row">Acorn Zstd L3 · RS 5%</th><td>150.9 KiB</td><td>6.95×</td><td>27.14 ms</td><td>3.61 ms repair</td></tr>
+              <tr><th scope="row">Acorn Zstd L3 · RS 5% · 8 MiB</th><td>1.11 MiB</td><td>7.20×</td><td>132.30 ms</td><td>6.07 ms repair</td></tr>
+              <tr><th scope="row">Acorn Zstd · AES-GCM</th><td>138.4 KiB</td><td>7.58×</td><td>178.97 ms</td><td>160.24 ms</td></tr>
+              <tr><th scope="row">gzip -6</th><td>230.6 KiB</td><td>4.55×</td><td>18.37 ms</td><td>4.78 ms</td></tr>
+              <tr><th scope="row">tar -czf</th><td>227.2 KiB</td><td>4.61×</td><td>26.16 ms</td><td>11.84 ms</td></tr>
+              <tr><th scope="row">Python compression.zstd L3</th><td>35.6 KiB</td><td>29.47×</td><td>11.20 ms</td><td>11.01 ms</td></tr>
+            </tbody>
           </table>
         </div>
-        <p class="bench-footnote" data-i18n="bench.footnote"></p>
-      </div>
+      </details>
     </section>
 
-    <!-- FORMAT & ARCHITECTURE -->
-    <section id="architecture" class="section alternate">
-      <div class="container">
-        <div class="section-head">
-          <div>
-            <span class="eyebrow" data-i18n="arch.eyebrow">04 / ACRN V1 FORMAT &amp; LAYERS</span>
-            <h2 data-i18n="arch.title">Binary layout &amp; acyclic Pure-Lin architecture</h2>
-            <p class="section-sub" data-i18n="arch.sub">Every byte from Header through Manifest is covered by a 256-bit BLAKE3 root, optional AES-256-GCM per-chunk AAD, and optional Cauchy Reed-Solomon parity with mirrored metadata.</p>
-          </div>
-          <span class="pill" data-i18n="arch.badge">0 FFI &middot; WASI &amp; Native 0w</span>
+    <section class="section tinted" id="architecture" aria-labelledby="formatTitle">
+      <div class="wrap">
+        <div class="heading">
+          <h2 id="formatTitle">Inside an .acorn file</h2>
+          <a class="text-link" href="https://github.com/lin-community/acorn/blob/main/src/format/spec.lin" target="_blank" rel="noopener noreferrer">ACRN v1<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
         </div>
-
-        <div class="wire-strip panel" id="wireStrip" aria-label="ACRN v1 binary layout"></div>
-
-        <ol class="layer-grid" id="layerGrid"></ol>
+        <div class="layout-tabs" role="tablist" aria-label="ACRN format">
+          <button type="button" role="tab" aria-controls="area-0" aria-selected="false" id="part-0"><span>Header</span><small>64 B</small></button>
+          <button type="button" role="tab" aria-controls="area-1" aria-selected="false" id="part-1"><span>Data</span><small>PAYLOAD</small></button>
+          <button type="button" role="tab" aria-controls="area-2" aria-selected="false" id="part-2"><span>Manifest</span><small>INDEX</small></button>
+          <button type="button" role="tab" aria-controls="area-3" aria-selected="true" id="part-3"><span>Recovery</span><small>Optional</small></button>
+          <button type="button" role="tab" aria-controls="area-4" aria-selected="false" id="part-4"><span>Footer</span><small>80 B</small></button>
+        </div>
+        <div class="part" id="area-0" role="tabpanel" aria-labelledby="part-0" hidden>
+          <p>The header identifies ACRN v1 and stores the codec and flags. Encrypted archives also store salt and Argon2id parameters.</p>
+          <a class="text-link" href="https://github.com/lin-community/acorn/blob/main/src/format/spec.lin" target="_blank" rel="noopener noreferrer">format/spec.lin<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+        </div>
+        <div class="part" id="area-1" role="tabpanel" aria-labelledby="part-1" hidden>
+          <p>Files can be compressed in independent chunks or grouped into solid blocks. Optional AES-256-GCM protects each encrypted chunk.</p>
+          <a class="text-link" href="https://github.com/lin-community/acorn/blob/main/src/format/writer.lin" target="_blank" rel="noopener noreferrer">format/writer.lin<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+        </div>
+        <div class="part" id="area-2" role="tabpanel" aria-labelledby="part-2" hidden>
+          <p>Paths, file sizes and BLAKE3 digests map the files to their chunks. Use <code>--hide-names</code> with encryption to protect this list.</p>
+          <a class="text-link" href="https://github.com/lin-community/acorn/blob/main/src/format/reader.lin" target="_blank" rel="noopener noreferrer">format/reader.lin<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+        </div>
+        <div class="part" id="area-3" role="tabpanel" aria-labelledby="part-3">
+          <p>Reed–Solomon parity covers the header, payload and manifest. Repair requires enough intact shards and a readable copy of the recovery metadata.</p>
+          <a class="text-link" href="https://github.com/lin-community/acorn/blob/main/src/recovery/recovery.lin" target="_blank" rel="noopener noreferrer">recovery/recovery.lin<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+        </div>
+        <div class="part" id="area-4" role="tabpanel" aria-labelledby="part-4" hidden>
+          <p>Offsets locate the manifest and the recovery section. A BLAKE3 digest checks the protected data.</p>
+          <a class="text-link" href="https://github.com/lin-community/acorn/blob/main/src/format/spec.lin" target="_blank" rel="noopener noreferrer">format/spec.lin<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+        </div>
+        <details class="drawer">
+          <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-layers"></use></svg>Explore the Lin modules<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron"></use></svg></summary>
+          <div class="module-list">
+            <a href="https://github.com/lin-community/acorn/tree/main/src/core" target="_blank" rel="noopener noreferrer"><code>acorn.core</code><span>Entry types, options and reports</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/security" target="_blank" rel="noopener noreferrer"><code>acorn.security</code><span>Path and extraction limits</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/codec" target="_blank" rel="noopener noreferrer"><code>acorn.codec</code><span>Zstd, LZ4, Brotli, Gzip, Store</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/crypto" target="_blank" rel="noopener noreferrer"><code>acorn.crypto</code><span>Key derivation and encryption</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/recovery" target="_blank" rel="noopener noreferrer"><code>acorn.recovery</code><span>Parity and reconstruction</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/parallel" target="_blank" rel="noopener noreferrer"><code>acorn.parallel</code><span>Concurrent chunk processing</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/format" target="_blank" rel="noopener noreferrer"><code>acorn.format</code><span>ACRN v1 reader and writer</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/compat" target="_blank" rel="noopener noreferrer"><code>acorn.compat</code><span>ZIP and tar support</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+            <a href="https://github.com/lin-community/acorn/tree/main/src/desktop" target="_blank" rel="noopener noreferrer"><code>acorn.desktop</code><span>File manager integration</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-external"></use></svg></a>
+          </div>
+        </details>
       </div>
     </section>
-
-    <!-- CLI & FOREST UNIVERSE -->
-    <section id="cli" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div>
-            <span class="eyebrow" data-i18n="cli.eyebrow">05 / CLI &amp; LIN FOREST UNIVERSE</span>
-            <h2 data-i18n="cli.title">Zero-friction CLI &amp; ecosystem companions</h2>
-            <p class="section-sub" data-i18n="cli.sub">Install via Lin, embed directly as a pure library, or pair acorn with Lin, grove, and arbor.</p>
-          </div>
-          <a class="inline-link" href="llms.txt" target="_blank" rel="noopener noreferrer">
-            <span>llms.txt</span>
-            <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-          </a>
-        </div>
-
-        <div class="cli-grid" id="cliGrid"></div>
-
-        <div class="desktop-panel panel" id="desktopInstall">
-          <div class="desktop-head">
-            <div>
-              <span class="eyebrow" data-i18n="desk.eyebrow">DESKTOP INTEGRATION &middot; ZERO ROOT</span>
-              <h3 data-i18n="desk.title">Install &amp; Right-Click Menu (Windows / macOS / Linux &middot; UOS &middot; Kylin)</h3>
-              <p class="desktop-sub" data-i18n="desk.sub">One user-space command registers file associations and native context menus (Compress, Extract, Verify, Repair) with 100% reversible uninstall and zero UAC/sudo.</p>
-            </div>
-            <div class="seg-control" id="desktopTabs" role="tablist" aria-label="Desktop OS target">
-              <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-desk="windows">Windows</button>
-              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="macos">macOS</button>
-              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="uos" data-i18n="desk.tab.uos">UOS / Deepin</button>
-              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="kylin" data-i18n="desk.tab.kylin">Kylin (Peony)</button>
-              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-desk="linux">KDE / GNOME</button>
-            </div>
-          </div>
-          <div class="code-window compact">
-            <div class="window-head">
-              <span class="win-title" id="deskScopeBadge">HKCU\Software\Classes (Zero UAC)</span>
-              <button class="copy-btn" id="copyDeskBtn" type="button">
-                <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
-                <span data-i18n="common.copy">Copy</span>
-              </button>
-            </div>
-            <pre class="code-body" id="deskCode" tabindex="0"><code></code></pre>
-            <div class="window-foot">
-              <span class="foot-tag" id="deskMenusTag"></span>
-              <span class="foot-hint" id="deskUninstallHint"></span>
-            </div>
-          </div>
-        </div>
-
-        <div class="universe-panel panel">
-          <div class="universe-head">
-            <span class="eyebrow" data-i18n="uni.eyebrow">LIN FOREST UNIVERSE</span>
-            <h3 data-i18n="uni.title">Four flagships, one Pure-Lin foundation</h3>
-          </div>
-          <div class="universe-grid" id="universeGrid"></div>
-        </div>
-      </div>
+    <section class="wrap more" aria-label="Guides">
+      <a href="guides/vault-and-repair/"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-book"></use></svg><span><strong>Encryption and repair guide</strong><small>Create, verify and recover an archive.</small></span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow"></use></svg></a>
+      <a href="vs/7zip-zstd-tar/"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-sliders"></use></svg><span><strong>Acorn, 7-Zip or tar?</strong><small>Compare formats and command equivalents.</small></span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrow"></use></svg></a>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="container footer-inner">
-      <a class="brand" href="#top">
-        <img src="assets/acorn.svg" width="26" height="26" alt="">
-        <span class="brand-word">acorn</span>
-      </a>
-      <span class="license" data-i18n="footer.copy">Apache-2.0 &middot; Built for Lin &ge; 0.22.0-rc.1</span>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="zh/">中文</a>
-        <a href="vs/7zip-zstd-tar/">vs 7-Zip / tar+zstd</a>
-        <a href="guides/vault-and-repair/">Vault &amp; Repair Guide</a>
-        <a href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
-        <a href="https://linlang-dev.github.io/lin/" target="_blank" rel="noopener noreferrer">Lin</a>
-        <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin</a>
-        <a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">grove</a>
-        <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">arbor</a>
-        <a href="https://linlang-dev.github.io/packages/" target="_blank" rel="noopener noreferrer" data-i18n="footer.packages">Packages</a>
+    <div class="wrap footer-inner">
+      <a class="brand" href="#top"><img src="assets/acorn.svg" alt="" width="36" height="36">acorn</a>
+      <nav aria-label="Project links">
+        <a href="https://github.com/lin-community/acorn/blob/main/README.md">README</a>
+        <a href="llms.txt">llms.txt</a>
+        <a href="https://linlang-dev.github.io/lin/">Lin</a>
+        <a href="https://lin-community.github.io/grove/">Grove</a>
+        <a href="https://lin-community.github.io/arbor/">Arbor</a>
+        <a href="https://linlang-dev.github.io/packages/">Packages</a>
+        <a href="https://github.com/lin-community/acorn/blob/main/LICENSE">Apache-2.0</a>
       </nav>
-      <a class="icon-btn" href="#top" aria-label="Back to top">
-        <svg class="icon" aria-hidden="true"><use href="#i-arrowup"></use></svg>
-      </a>
+      <a class="plain" href="#top" aria-label="Back to top"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-arrowup"></use></svg></a>
     </div>
   </footer>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="index.js"></script>
+  <div id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

@@ -19,11 +19,33 @@
   </url>
   <url>
     <loc>https://lin-community.github.io/acorn/vs/7zip-zstd-tar/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/vs/7zip-zstd-tar/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/acorn/zh/vs/7zip-zstd-tar/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/vs/7zip-zstd-tar/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/acorn/zh/vs/7zip-zstd-tar/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/vs/7zip-zstd-tar/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/acorn/zh/vs/7zip-zstd-tar/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/vs/7zip-zstd-tar/" />
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://lin-community.github.io/acorn/guides/vault-and-repair/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/guides/vault-and-repair/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/acorn/zh/guides/vault-and-repair/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/guides/vault-and-repair/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/acorn/zh/guides/vault-and-repair/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/guides/vault-and-repair/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/acorn/zh/guides/vault-and-repair/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/guides/vault-and-repair/" />
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>

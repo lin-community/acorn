@@ -1,0 +1,151 @@
+<!doctype html>
+<html id="top" lang="zh-CN" data-article="vs/7zip-zstd-tar/">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Acorn、7-Zip 与 tar · Acorn</title>
+  <meta name="description" content="了解 .acorn、.7z、ZIP 和 tar 的使用场景、命令与实测数据，选择合适的归档格式。">
+  <link rel="canonical" href="https://lin-community.github.io/acorn/zh/vs/7zip-zstd-tar/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/acorn/vs/7zip-zstd-tar/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/acorn/zh/vs/7zip-zstd-tar/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/acorn/vs/7zip-zstd-tar/">
+  <link rel="alternate" type="text/plain" title="llms.txt" href="../../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Acorn">
+  <meta property="og:title" content="Acorn、7-Zip 与 tar">
+  <meta property="og:description" content="了解 .acorn、.7z、ZIP 和 tar 的使用场景、命令与实测数据，选择合适的归档格式。">
+  <meta property="og:url" content="https://lin-community.github.io/acorn/zh/vs/7zip-zstd-tar/">
+  <meta property="og:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Acorn 橡果，纯 Lin 编写的文件归档工具">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Acorn、7-Zip 与 tar">
+  <meta name="twitter:description" content="了解 .acorn、.7z、ZIP 和 tar 的使用场景、命令与实测数据，选择合适的归档格式。">
+  <meta name="twitter:image" content="https://lin-community.github.io/acorn/assets/og-card.png">
+  <link rel="icon" type="image/svg+xml" href="../../../assets/acorn.svg">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Acorn、7-Zip 与 tar",
+    "author": {
+      "@type": "Organization",
+      "name": "Lin Community",
+      "url": "https://github.com/lin-community"
+    },
+    "image": "https://lin-community.github.io/acorn/assets/og-card.png",
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "Acorn",
+      "softwareVersion": "0.1.1"
+    },
+    "inLanguage": "zh-CN",
+    "url": "https://lin-community.github.io/acorn/zh/vs/7zip-zstd-tar/",
+    "description": "了解 .acorn、.7z、ZIP 和 tar 的使用场景、命令与实测数据，选择合适的归档格式。"
+  }
+  </script>
+  <script src="../../../preferences.js"></script>
+  <link rel="preload" href="../../../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../../../index.css">
+  <script type="module" src="../../../index.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../../"><img src="../../../assets/acorn.svg" alt="" width="36" height="36">acorn</a>
+      <nav id="mainNav" aria-label="主导航">
+        <a href="../../#quickstart">快速开始</a>
+        <a href="../../#builder">命令生成器</a>
+        <a href="../../#benchmarks">性能基准</a>
+        <a href="../../#architecture">归档格式</a>
+        <a href="../../guides/vault-and-repair/">使用指南</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-link" id="langLink" href="../../../vs/7zip-zstd-tar/?lang=en" hreflang="en" aria-label="English"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-lang"></use></svg><span>EN</span></a>
+        <button class="plain" id="themeBtn" type="button" aria-label="切换明暗主题"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-sun"></use></svg><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-moon"></use></svg></button>
+        <a class="github" href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-github"></use></svg><span>GitHub</span></a>
+        <button type="button" id="menuBtn" class="plain" aria-label="展开或收起导航" aria-expanded="false" aria-controls="mainNav"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-menu"></use></svg><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-close"></use></svg></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap article-layout" id="main">
+    <article class="article">
+      <a class="text-link" href="../../"><svg class="icon back" aria-hidden="true"><use href="../../../assets/icons.svg#i-arrow"></use></svg>Acorn</a>
+      <h1>Acorn、7-Zip 与 tar</h1>
+      <p class="lead">先看接收方能用什么工具解压。交换文件可以选 ZIP 或 tar。需要内置修复能力时，选择 .acorn。</p>
+      <section id="formats">
+        <h2>选择格式</h2>
+        <div class="table-wrap" role="region" tabindex="0" aria-label="归档格式">
+          <table>
+            <thead><tr><th scope="col">格式</th><th scope="col">适用场景</th><th scope="col">创建工具</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>.acorn</code></th><td>接收方使用 Acorn，需要恢复记录或隐藏文件名。</td><td data-label="创建工具">Acorn</td></tr>
+              <tr><th scope="row"><code>.zip</code></th><td>用常见的 ZIP 工具交换文件。Acorn 支持 Deflate 和 Store。</td><td data-label="创建工具">Acorn</td></tr>
+              <tr><th scope="row"><code>.tar.gz</code></th><td>交付用 gzip 压缩的 tar 归档，也可使用 .tgz 扩展名。</td><td data-label="创建工具">Acorn</td></tr>
+              <tr><th scope="row"><code>.tar.zst</code></th><td>现有流程已经能读取使用 Zstd 压缩的 tar 归档。</td><td data-label="创建工具">Acorn</td></tr>
+              <tr><th scope="row"><code>.7z</code></th><td>接收方明确要求 7z 文件。Acorn 无法读写此格式。</td><td data-label="创建工具">7-Zip</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Acorn 还支持未压缩的 <code>.tar</code>，以及 <code>.tar.lz4</code>、<code>.tar.br</code>。压缩方式应与接收方的解压工具匹配。</p>
+      </section>
+      <section id="commands">
+        <h2>打包同一个目录</h2>
+        <p>下面的命令都打包 <code>src/</code> 目录，Acorn 按输出文件的扩展名选择归档格式。</p>
+        <h3>ZIP</h3>
+        <div class="snippet"><pre><code data-code="sh">acorn a release.zip src/</code></pre><button class="copy" type="button" aria-label="复制 acorn a release.zip src/" title="复制"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-tick"></use></svg></button></div>
+        <h3>tar + gzip</h3>
+        <p>如果已有命令是 <code>tar -czf release.tar.gz src/</code>，可以继续使用相同扩展名。</p>
+        <div class="snippet"><pre><code data-code="sh">acorn a release.tar.gz src/</code></pre><button class="copy" type="button" aria-label="复制 acorn a release.tar.gz src/" title="复制"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-tick"></use></svg></button></div>
+        <h3>tar + Zstd</h3>
+        <div class="snippet"><pre><code data-code="sh">acorn a release.tar.zst src/</code></pre><button class="copy" type="button" aria-label="复制 acorn a release.tar.zst src/" title="复制"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-tick"></use></svg></button></div>
+        <h3>带恢复记录的 Acorn 归档</h3>
+        <div class="snippet"><pre><code data-code="sh">acorn a --solid --recovery 5 release.acorn src/
+acorn t release.acorn</code></pre><button class="copy" type="button" aria-label="复制 acorn a --solid --recovery 5 release.acorn src/" title="复制"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-tick"></use></svg></button></div>
+        <p><code>--solid</code> 将相似文件合并压缩。在 Acorn 中，固实压缩、恢复记录、内容加密和隐藏文件名仅适用于 <code>.acorn</code>。</p>
+      </section>
+      <section id="sevenzip">
+        <h2>与 7-Zip 交换文件</h2>
+        <p>对于已有的 <code>.7z</code> 文件，先用 7-Zip 解压，再用 Acorn 打包解出的目录。直接改扩展名无法转换格式。</p>
+        <p>创建加密的 <code>.acorn</code> 时，<code>--hide-names</code> 和 7-Zip 的 <code>-mhe=on</code> 都可用来隐藏文件名。两种格式并不互通。完整示例见<a href="../../guides/vault-and-repair/">加密与修复指南</a>。</p>
+      </section>
+      <section id="performance">
+        <h2>实测数据的范围</h2>
+        <p>Acorn 0.1.1 使用 16 个源码文件测试，总大小为 1 MiB。在这组输入上，固实 Zstd 用 11.00 ms 生成 37.8 KiB 的 <code>.acorn</code> 归档，系统 <code>tar -czf</code> 用 26.16 ms 生成 227.2 KiB 的归档。</p>
+        <p>两组测试使用的压缩算法不同。该组数据未包含 7-Zip 或 tar + Zstd。解压时间、硬件和更大输入的结果见<a href="../../#benchmarks">性能基准</a>。</p>
+        <a class="text-link" href="https://github.com/lin-community/acorn/blob/0.1.1/README.zh-CN.md" target="_blank" rel="noopener noreferrer">原始测试记录<svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-external"></use></svg></a>
+      </section>
+      <div class="next"><a href="../../#builder">生成归档命令</a><a href="../../guides/vault-and-repair/">加密与修复指南</a></div>
+    </article>
+    <nav class="article-nav" aria-label="本页目录">
+      <strong>本页目录</strong>
+      <a href="#formats">选择格式</a>
+      <a href="#commands">打包同一个目录</a>
+      <a href="#sevenzip">与 7-Zip 交换文件</a>
+      <a href="#performance">实测数据的范围</a>
+    </nav>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <a class="brand" href="../../"><img src="../../../assets/acorn.svg" alt="" width="36" height="36">acorn</a>
+      <nav aria-label="项目链接">
+        <a href="https://github.com/lin-community/acorn/blob/main/README.zh-CN.md">README</a>
+        <a href="../../../llms.txt">llms.txt</a>
+        <a href="https://linlang-dev.github.io/lin/">Lin</a>
+        <a href="https://lin-community.github.io/grove/">Grove</a>
+        <a href="https://lin-community.github.io/arbor/">Arbor</a>
+        <a href="https://linlang-dev.github.io/packages/">包索引</a>
+        <a href="https://github.com/lin-community/acorn/blob/main/LICENSE">Apache-2.0</a>
+      </nav>
+      <a class="plain" href="#top" aria-label="回到顶部"><svg class="icon" aria-hidden="true"><use href="../../../assets/icons.svg#i-arrowup"></use></svg></a>
+    </div>
+  </footer>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
