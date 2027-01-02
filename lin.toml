@@ -1,6 +1,6 @@
 [package]
 name = "acorn"
-version = "0.2.4"
+version = "0.2.5"
 lin = ">=0.22.0"
 entry = "src"
 description = "100% Pure-Lin modern 7z-class archiver, library, and CLI: ACRN v1 chunked/solid multi-codec (Zstd/LZ4/Brotli/Gzip/Store) container, hardware AES-256-GCM + Argon2id + BLAKE3 authenticated encryption, Reed-Solomon self-healing recovery records, multi-core fiber parallelism, and Zip/Tar compatibility."

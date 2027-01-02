@@ -5,18 +5,18 @@ version = 1
 name = "ansi"
 git = "https://github.com/lin-community/ansi.git"
 requested = "version:^0.1.6"
-rev = "1161371d365bcd8ddc1c3aeffd948c8e40264795"
+rev = "b1989bebbf9f1559360e4bc929a327433791ce51"
 pkg = "lin-community/ansi"
-version = "0.1.6"
+version = "0.1.7"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "argon2"
 git = "https://github.com/lin-community/argon2.git"
 requested = "version:>=0.1.4"
-rev = "467e2036ea7266c1e938f2419513d472f0df833e"
+rev = "b39ebd86d0fb42034e47adecf1515cb0192f96dc"
 pkg = "lin-community/argon2"
-version = "0.1.8"
+version = "0.1.9"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -50,9 +50,9 @@ registry = "https://linlang-dev.github.io/packages"
 name = "console"
 git = "https://github.com/lin-community/console.git"
 requested = "version:>=0.1.0"
-rev = "d78e01b553cbc4b926d87231299b325933d19360"
+rev = "4e33ad64f97c113fe608a24d349cb01e06a22644"
 pkg = "lin-community/console"
-version = "0.1.0"
+version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["ansi", "progress", "prompt", "stdio", "table"]
 
@@ -97,18 +97,18 @@ registry = "https://linlang-dev.github.io/packages"
 name = "prompt"
 git = "https://github.com/lin-community/prompt.git"
 requested = "version:^0.1.11"
-rev = "dcc09243b2a3134a148480a70c50f9a0fefc2ebe"
+rev = "05d4a0fa2c610676325716be34c61c82be1eec2b"
 pkg = "lin-community/prompt"
-version = "0.1.11"
+version = "0.1.12"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "stdio"
 git = "https://github.com/lin-community/stdio.git"
 requested = "version:>=0.1.0"
-rev = "eb9d4851e88c60dec339c06b0d5fb357887e703f"
+rev = "66055fdcce43100a0c2b36ea197e56b54202249b"
 pkg = "lin-community/stdio"
-version = "0.1.0"
+version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]

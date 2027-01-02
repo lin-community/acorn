@@ -1,0 +1,160 @@
+//! S-grade negative & fault-injection regression tests:
+//! corrupt ACRN headers/footers/chunks, tampered encrypted `--hide-names` vaults,
+//! wrong passwords, truncated streams, unrecoverable RS damage, and Zip/Tar malformed inputs.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestCorruptHeaderFooterTruncatedAcornFailClosed(t: ^testing.Test) {
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.Text("a.txt", "acorn s-grade fault test payload A"),
+		ArchiveEntry.Text("dir/b.txt", "acorn s-grade fault test payload B"),
+	]
+	let packed = match Pack(entries, PackOptions{ codec: .Zstd; level: 3; chunkSize: 4096 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("pack failed: " + e.ToString())
+			return
+		}
+	}
+
+	// 1. Truncated archives at every boundary must fail closed.
+	let truncLens: List[I64] = [0, 1, 5, 16, 40, 79, packed.Len() - 1]
+	for n in truncLens {
+		if n < packed.Len() {
+			match Extract(packed.AsSlice()[0..n], ExtractOptions.Default()) {
+				.Ok(_) => t.Fail("truncated archive len=" + n.ToString() + " must fail")
+				.Err(_) => {}
+			}
+		}
+	}
+
+	// 2. Corrupt header magic and footer magic must fail closed.
+	let badHdr = List[U8].WithCapacity(packed.Len())
+	badHdr.AppendSlice(packed.AsSlice())
+	badHdr.Set(0, badHdr[0] ^ 0xFFu8)
+	match Extract(badHdr.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("corrupt header magic must fail")
+		.Err(_) => {}
+	}
+
+	let badFtr = List[U8].WithCapacity(packed.Len())
+	badFtr.AppendSlice(packed.AsSlice())
+	badFtr.Set(badFtr.Len() - 1, badFtr[badFtr.Len() - 1] ^ 0xFFu8)
+	match Extract(badFtr.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("corrupt footer must fail")
+		.Err(_) => {}
+	}
+
+	// 3. Single-bit flip inside chunk payload must trigger BLAKE3 integrity failure.
+	let badBody = List[U8].WithCapacity(packed.Len())
+	badBody.AppendSlice(packed.AsSlice())
+	let mid = packed.Len() / 2
+	badBody.Set(mid, badBody[mid] ^ 0x01u8)
+	match Verify(badBody.AsSlice(), ExtractOptions.Default()) {
+		.Ok(rep) => t.Assert(!rep.valid, "corrupt chunk payload must report valid=false")
+		.Err(_) => {}
+	}
+	match Extract(badBody.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("corrupt chunk payload must fail Extract")
+		.Err(_) => {}
+	}
+}
+
+@Test
+fun TestEncryptedHideNamesVaultNegativeAndTamper(t: ^testing.Test) {
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry.Text("secrets/key.pem", "SUPER-SECRET-VAULT-DATA-0123456789"),
+		ArchiveEntry.Text("secrets/meta.json", #"{"env":"prod"}\#n"#),
+	]
+	let packed = match Pack(entries, PackOptions{
+		codec: .Zstd
+		level: 3
+		password: .Some("correct-horse-pw")
+		hideNames: true
+		kdf: KdfParams.Fast()
+	}) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("encrypted pack failed: " + e.ToString())
+			return
+		}
+	}
+
+	// Missing password must fail closed for both List and Extract.
+	match List(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("hide-names List without password must fail")
+		.Err(_) => {}
+	}
+	match Extract(packed.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("encrypted Extract without password must fail")
+		.Err(_) => {}
+	}
+
+	// Wrong password must fail closed with authentication error.
+	match Extract(packed.AsSlice(), ExtractOptions{ password: .Some("wrong-horse-pw") }) {
+		.Ok(_) => t.Fail("wrong password must fail")
+		.Err(_) => {}
+	}
+
+	// 1-bit tamper in encrypted payload must fail AEAD verification even with correct password.
+	let tampered = List[U8].WithCapacity(packed.Len())
+	tampered.AppendSlice(packed.AsSlice())
+	let flipPos = packed.Len() / 2
+	tampered.Set(flipPos, tampered[flipPos] ^ 0x04u8)
+	match Extract(tampered.AsSlice(), ExtractOptions{ password: .Some("correct-horse-pw") }) {
+		.Ok(_) => t.Fail("tampered encrypted archive must fail AEAD auth")
+		.Err(_) => {}
+	}
+}
+
+@Test
+fun TestRecoveryUnrecoverableAndCompatMalformed(t: ^testing.Test) {
+	let payload = List[U8].WithCapacity(24_576)
+	var i: I64 = 0
+	for i < 24_576 {
+		payload.Push((i * 37 + 11 & 0xFF) as U8)
+		i += 1
+	}
+	let entries: List[ArchiveEntry] = [ArchiveEntry.File("data/chunk.bin", payload)]
+	let packed = match Pack(entries, PackOptions{ codec: .Lz4; chunkSize: 8_192; recoveryPercent: 5 }) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("pack with recovery failed: " + e.ToString())
+			return
+		}
+	}
+
+	// Destroy >50% of archive bytes: Repair must fail closed instead of returning silent garbage.
+	let wrecked = List[U8].WithCapacity(packed.Len())
+	wrecked.AppendSlice(packed.AsSlice())
+	i = 0
+	let half = wrecked.Len() / 2
+	for i < half {
+		wrecked.Set(i, wrecked[i] ^ 0xAAu8)
+		i += 1
+	}
+	match Repair(wrecked.AsSlice()) {
+		.Ok(_) => t.Fail("catastrophically wrecked archive must not pretend to repair")
+		.Err(_) => {}
+	}
+
+	// Malformed Zip and Tar headers fail closed cleanly.
+	let badZip: List[U8] = [0x50u8, 0x4Bu8, 0x03u8, 0x04u8, 0xFFu8, 0xFFu8, 0x00u8]
+	match Extract(badZip.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("truncated zip header must fail")
+		.Err(_) => {}
+	}
+	let badTar = List[U8].WithCapacity(512)
+	i = 0
+	for i < 512 {
+		badTar.Push(0x41u8)
+		i += 1
+	}
+	match Extract(badTar.AsSlice(), ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("corrupt tar header must fail")
+		.Err(_) => {}
+	}
+}
