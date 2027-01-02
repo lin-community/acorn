@@ -23,9 +23,9 @@ registry = "https://linlang-dev.github.io/packages"
 name = "blake3"
 git = "https://github.com/lin-community/blake3.git"
 requested = "version:>=0.1.3"
-rev = "1d0f4f70f2e038039af54abe7515442067c6c5af"
+rev = "ed4b439c8b39598cb290b0a1d0a480f61879ab05"
 pkg = "lin-community/blake3"
-version = "0.1.7"
+version = "0.1.8"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
