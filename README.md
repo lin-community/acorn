@@ -2,7 +2,7 @@
 
 [中文文档](README.zh-CN.md) · [Official Website](https://lin-community.github.io/acorn/) · [`llms.txt`](llms.txt)
 
-**100% Pure-Lin (`0` FFI!) modern 7z-class archiver, library, and CLI** — the 4th flagship in the **Lin Forest Universe** (`Lin` → `grove` → `arbor` → `acorn`), built on `Lin >= 0.22.0-rc.2`.
+**100% Pure-Lin (`0` FFI!) modern 7z-class archiver, library, and CLI** — the 4th flagship in the **Lin Forest Universe** (`Lin` → `grove` → `arbor` → `acorn`), built on `Lin >= 0.22.0` (`v0.2.4` CLI powered by `stdio` & `console` with automatic `NO_COLOR`/non-TTY adaptation and headless `console.Memory` tests).
 
 ## Philosophy: Absorb vs Refuse
 
@@ -105,7 +105,7 @@ Add `acorn` in `lin.toml`:
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.2.0" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.2.4" }
 ```
 
 Pack, verify, self-heal, and extract in pure Lin:

@@ -1,29 +1,36 @@
 //! CLI usage formatting, byte formatting, and `acorn desktop` subcommand runner.
 
 import acorn
-import std.os
+import console
+import std.io
+import stdio
+
+fun PrintUsageTo[R, W, E](var con: console.Console[R, W, E]) where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
+	_ = con.Heading("acorn " + acorn.VERSION + " (橡果) — 100% Pure-Lin modern 7z-class archiver")
+	_ = con.Println("")
+	_ = con.Println("Usage:")
+	_ = con.Println("  acorn a|pack       [opts] <archive> <paths...>      Pack files/dirs (.acorn/.zip/.tar.*)")
+	_ = con.Println("  acorn quick-pack   [--format F] [-o dir] <paths...> Bandizip-style collision-safe quick pack")
+	_ = con.Println("  acorn x|extract    [opts] <archive> [-o <dir>]      Extract (--smart, --into-folder, --only P)")
+	_ = con.Println("  acorn l|list       [opts] <archive>                 List archive contents & BLAKE3 digests")
+	_ = con.Println("  acorn t|test       [opts] <archive>                 Verify BLAKE3/AEAD & RS recovery health")
+	_ = con.Println("  acorn r|repair     <archive> [-o <repaired>]        Self-heal bit-rot via Reed-Solomon")
+	_ = con.Println("  acorn info         [opts] <archive>                 Inspect header, flags & BLAKE3 root")
+	_ = con.Println("  acorn bench        [-j N]                           Run engine performance microbenchmarks")
+	_ = con.Println("  acorn desktop      install|uninstall|status [opts]  Manage user-space right-click menus")
+	_ = con.Println("  acorn gui|ui       [--pack|--vault|--extract|--test|--repair] [paths...]")
+	_ = con.Println("  acorn --version                                     Print version")
+	_ = con.Println("")
+	_ = con.Println("Options: -c/--codec, -l/--level, --solid, --no-auto-store, --recovery N, --password-env VAR,")
+	_ = con.Println("  --hide-names, --kdf standard|high|fast, -j/--threads N, --max-bytes S, --max-files N,")
+	_ = con.Println("  --max-ratio N, -o/--output P, -f/--force, --smart, --into-folder, --only P,")
+	_ = con.Println("  --format acorn|zip|tar.zst, --dry-run, --target auto|windows|macos|uos|kylin|kde|gnome|xdg,")
+	_ = con.Println("  --lang auto|zh|en, --menu-style smart|cascaded|flat, --port N, --no-open")
+}
 
 fun PrintUsage() {
-	Println("acorn " + acorn.VERSION + " (橡果) — 100% Pure-Lin modern 7z-class archiver")
-	Println("")
-	Println("Usage:")
-	Println("  acorn a|pack       [opts] <archive> <paths...>      Pack files/dirs (.acorn/.zip/.tar.*)")
-	Println("  acorn quick-pack   [--format F] [-o dir] <paths...> Bandizip-style collision-safe quick pack")
-	Println("  acorn x|extract    [opts] <archive> [-o <dir>]      Extract (--smart, --into-folder, --only P)")
-	Println("  acorn l|list       [opts] <archive>                 List archive contents & BLAKE3 digests")
-	Println("  acorn t|test       [opts] <archive>                 Verify BLAKE3/AEAD & RS recovery health")
-	Println("  acorn r|repair     <archive> [-o <repaired>]        Self-heal bit-rot via Reed-Solomon")
-	Println("  acorn info         [opts] <archive>                 Inspect header, flags & BLAKE3 root")
-	Println("  acorn bench        [-j N]                           Run engine performance microbenchmarks")
-	Println("  acorn desktop      install|uninstall|status [opts]  Manage user-space right-click menus")
-	Println("  acorn gui|ui       [--pack|--vault|--extract|--test|--repair] [paths...]")
-	Println("  acorn --version                                     Print version")
-	Println("")
-	Println("Options: -c/--codec, -l/--level, --solid, --no-auto-store, --recovery N, --password-env VAR,")
-	Println("  --hide-names, --kdf standard|high|fast, -j/--threads N, --max-bytes S, --max-files N,")
-	Println("  --max-ratio N, -o/--output P, -f/--force, --smart, --into-folder, --only P,")
-	Println("  --format acorn|zip|tar.zst, --dry-run, --target auto|windows|macos|uos|kylin|kde|gnome|xdg,")
-	Println("  --lang auto|zh|en, --menu-style smart|cascaded|flat, --port N, --no-open")
+	var con = console.Default()
+	PrintUsageTo(var con)
 }
 
 fun FormatBytes(n: I64) -> String {
@@ -45,34 +52,37 @@ fun FormatBytes(n: I64) -> String {
 	"${n} B"
 }
 
-fun RunDesktop(cfg: CliConfig) -> I64 {
+fun RunDesktopWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn desktop: expected `install`, `uninstall`, or `status` (optional --dry-run --target ...)\n")
+		_ = con.Fail("acorn desktop: expected `install`, `uninstall`, or `status` (optional --dry-run --target ...)")
 		return 2
 	}
 	let action = cfg.positionals[0]
 	if action != "install" && action != "uninstall" && action != "status" {
-		os.WriteStderr("acorn desktop: unknown subcommand '" + action + "' (expected install, uninstall, or status)\n")
+		_ = con.Fail("acorn desktop: unknown subcommand '" + action + "' (expected install, uninstall, or status)")
 		return 2
 	}
 	let target = match acorn.DesktopTarget.Parse(cfg.desktopTarget) {
 		.Ok(t) => t
 		.Err(e) => {
-			os.WriteStderr(e.ToString() + "\n")
+			_ = con.Fail(e.ToString())
 			return 2
 		}
 	}
 	let lang = match acorn.DesktopLang.Parse(cfg.desktopLang) {
 		.Ok(l) => l
 		.Err(e) => {
-			os.WriteStderr(e.ToString() + "\n")
+			_ = con.Fail(e.ToString())
 			return 2
 		}
 	}
 	let style = match acorn.DesktopMenuStyle.Parse(cfg.desktopMenuStyle) {
 		.Ok(s) => s
 		.Err(e) => {
-			os.WriteStderr(e.ToString() + "\n")
+			_ = con.Fail(e.ToString())
 			return 2
 		}
 	}
@@ -87,7 +97,7 @@ fun RunDesktop(cfg: CliConfig) -> I64 {
 		let st = match acorn.CheckDesktopStatus(opts) {
 			.Ok(s) => s
 			.Err(e) => {
-				os.WriteStderr(e.ToString() + "\n")
+				_ = con.Fail(e.ToString())
 				return 1
 			}
 		}
@@ -96,11 +106,11 @@ fun RunDesktop(cfg: CliConfig) -> I64 {
 		} else {
 			"not-installed"
 		}
-		Println("acorn desktop status (target=" + st.target.Name() + ", " + stateTxt +
+		_ = con.Info("acorn desktop status (target=" + st.target.Name() + ", " + stateTxt +
 			", ${st.presentCount}/${st.totalCount} files)")
-		Println("  bin: " + st.binPath)
+		_ = con.Printlnf("  bin: {}", [stdio.FmtArg.Str(st.binPath)])
 		for p in st.paths {
-			Println("  " + p)
+			_ = con.Printlnf("  {}", [stdio.FmtArg.Str(p)])
 		}
 		return 0
 	}
@@ -112,17 +122,22 @@ fun RunDesktop(cfg: CliConfig) -> I64 {
 	let rep = match repRes {
 		.Ok(r) => r
 		.Err(e) => {
-			os.WriteStderr(e.ToString() + "\n")
+			_ = con.Fail(e.ToString())
 			return 1
 		}
 	}
 	let modeTag = if rep.dryRun { "[dry-run] " } else { "" }
-	Println(modeTag + "acorn desktop " + rep.action + " (target=" + rep.target.Name() + ", ${rep.paths.Len()} paths)")
+	_ = con.Success(modeTag + "acorn desktop " + rep.action + " (target=" + rep.target.Name() + ", ${rep.paths.Len()} paths)")
 	for p in rep.paths {
-		Println("  " + p)
+		_ = con.Printlnf("  {}", [stdio.FmtArg.Str(p)])
 	}
 	for c in rep.commands {
-		Println("  hook: " + c)
+		_ = con.Printlnf("  hook: {}", [stdio.FmtArg.Str(c)])
 	}
 	0
+}
+
+fun RunDesktop(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunDesktopWithConsole(cfg, var con)
 }

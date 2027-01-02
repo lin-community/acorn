@@ -1,0 +1,152 @@
+//! Headless `console.Memory` CLI tests for `cmd/acorn` verifying `NO_COLOR`/non-TTY output,
+//! stderr error separation, full archive lifecycle output, and `--race` concurrency.
+
+@file:When(BuildTarget.IS_TEST)
+
+import acorn
+import console
+import std.fs
+import std.testing
+
+fun HasAnsiEscape(s: String) -> Bool {
+	s.Contains("\x1B[")
+}
+
+@Test
+fun TestCliConsoleHelpVersionAndErrorSeparation(t: ^testing.Test) {
+	var conVer = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "--version"], var conVer), 0)
+	t.Equal(t.AssertOk(conVer.Stdout()), "acorn " + acorn.VERSION + "\n")
+	t.Equal(t.AssertOk(conVer.Stderr()), "")
+
+	var conHelp = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "--help"], var conHelp), 0)
+	let helpOut = t.AssertOk(conHelp.Stdout())
+	t.Assert(helpOut.Contains("acorn " + acorn.VERSION))
+	t.Assert(helpOut.Contains("Usage:"))
+	t.Equal(t.AssertOk(conHelp.Stderr()), "")
+	t.Assert(!HasAnsiEscape(helpOut))
+
+	var conColor = console.Memory("").WithColor(true)
+	t.Equal(RunCliWithConsole(["acorn", "--help"], var conColor), 0)
+	t.Assert(HasAnsiEscape(t.AssertOk(conColor.Stdout())))
+
+	var conBad = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "pack", "--unknown-flag"], var conBad), 2)
+	t.Equal(t.AssertOk(conBad.Stdout()), "")
+	let badErr = t.AssertOk(conBad.Stderr())
+	t.Assert(badErr.Contains("acorn:"))
+	t.Assert(!HasAnsiEscape(badErr))
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS)
+@Test
+fun TestCliConsoleHeadlessPackInfoListCorruptRepairExtract(t: ^testing.Test) {
+	let root = t.TempDir()
+	let srcDir = root + "/src"
+	let archPath = root + "/bundle.acorn"
+	let outDir = root + "/restored"
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.WriteText(srcDir + "/hello.txt", "acorn headless console test payload\n")
+
+	var conPack = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "pack", "--recovery", "10", archPath, srcDir], var conPack), 0)
+	let packOut = t.AssertOk(conPack.Stdout())
+	t.Assert(packOut.Contains("packed " + archPath))
+	t.Equal(t.AssertOk(conPack.Stderr()), "")
+	t.Assert(!HasAnsiEscape(packOut))
+
+	var conInfo = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "info", archPath], var conInfo), 0)
+	let infoOut = t.AssertOk(conInfo.Stdout())
+	t.Assert(infoOut.Contains("Archive: " + archPath))
+	t.Assert(infoOut.Contains("BLAKE3 Root:"))
+	t.Assert(!HasAnsiEscape(infoOut))
+
+	var conList = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "list", archPath], var conList), 0)
+	let listOut = t.AssertOk(conList.Stdout())
+	t.Assert(listOut.Contains("hello.txt"))
+	t.Assert(!HasAnsiEscape(listOut))
+
+	// Corrupt a byte and ensure `acorn test` writes FAIL to stderr (not stdout).
+	let raw = t.AssertOk(fs.ReadBytes(archPath))
+	raw.Set(75, raw[75] ^ 0xFFu8)
+	_ = fs.WriteBytes(archPath, raw.AsSlice())
+
+	var conFail = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "test", archPath], var conFail), 1)
+	t.Equal(t.AssertOk(conFail.Stdout()), "")
+	let failErr = t.AssertOk(conFail.Stderr())
+	t.Assert(failErr.Contains("FAIL " + archPath))
+	t.Assert(!HasAnsiEscape(failErr))
+
+	var conRepair = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "repair", archPath], var conRepair), 0)
+	t.Assert(t.AssertOk(conRepair.Stdout()).Contains("REPAIRED " + archPath))
+	t.Equal(t.AssertOk(conRepair.Stderr()), "")
+
+	var conOk = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "test", archPath], var conOk), 0)
+	t.Assert(t.AssertOk(conOk.Stdout()).Contains("OK " + archPath))
+
+	var conExt = console.Memory("")
+	t.Equal(RunCliWithConsole(["acorn", "extract", "-o", outDir, archPath], var conExt), 0)
+	t.Assert(t.AssertOk(conExt.Stdout()).Contains("extracted "))
+	t.Equal(t.AssertOk(fs.ReadText(outDir + "/src/hello.txt")), "acorn headless console test payload\n")
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS)
+@Test
+fun TestCliConsoleDesktopDryRunAndConcurrentMemory(t: ^testing.Test) {
+	let home = t.TempDir()
+	var conDesk = console.Memory("")
+	t.Equal(
+		RunCliWithConsole(["acorn", "desktop", "install", "--dry-run", "--target", "uos", "-o", home], var conDesk),
+		0,
+	)
+	let deskOut = t.AssertOk(conDesk.Stdout())
+	t.Assert(deskOut.Contains("[dry-run] acorn desktop install"))
+	t.Equal(t.AssertOk(conDesk.Stderr()), "")
+	t.Assert(!HasAnsiEscape(deskOut))
+
+	let handles: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		let h = spawn {
+			var ok = true
+			var i: I64 = 0
+			for i < 16 {
+				var con = console.Memory("")
+				let rc = if (wid + i) % 2 == 0 {
+					RunCliWithConsole(["acorn", "--version"], var con)
+				} else {
+					RunCliWithConsole(["acorn", "--help"], var con)
+				}
+				if rc != 0 {
+					ok = false
+				}
+				match con.Stdout() {
+					.Ok(s) => {
+						if s.Len() == 0 || HasAnsiEscape(s) {
+							ok = false
+						}
+					}
+					.Err(_) => {
+						ok = false
+					}
+				}
+				i += 1
+			}
+			ok
+		}
+		handles.Push(h)
+		w += 1
+	}
+	var j: I64 = 0
+	for j < handles.Len() {
+		t.Assert(handles[j].Join())
+		j += 1
+	}
+}

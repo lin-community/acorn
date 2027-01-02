@@ -361,18 +361,21 @@ pub fun ExportHeadlessSnapshot(launch: DesktopLaunchArgs) -> Unit ! String {
 		app.state.SetToast(.Success, "压缩完成", sub)
 	}
 	if launch.benchFrames > 0 {
-		var fpaths = ""
+		let fpSb = StringBuilder.WithCapacity(128)
 		var fi: I64 = 0
 		for fi < app.view.fontReport.loadedPaths.Len() {
 			if fi > 0 {
-				fpaths = fpaths + ", "
+				fpSb.Append(", ")
 			}
-			fpaths = fpaths + app.view.fontReport.loadedPaths[fi]
+			fpSb.Append(app.view.fontReport.loadedPaths[fi])
 			if fi < app.view.fontReport.loadedFamilies.Len() && app.view.fontReport.loadedFamilies[fi].Len() > 0 {
-				fpaths = fpaths + " (" + app.view.fontReport.loadedFamilies[fi] + ")"
+				fpSb.Append(" (")
+				fpSb.Append(app.view.fontReport.loadedFamilies[fi])
+				fpSb.Append(")")
 			}
 			fi += 1
 		}
+		let fpaths = fpSb.Build()
 		Println("loaded_fonts=${app.view.fontReport.loadedCount} [${fpaths}]")
 		// Warm up glyph atlas before measuring steady-state frame time.
 		_ = app.view.RenderFramePixels(app.state)

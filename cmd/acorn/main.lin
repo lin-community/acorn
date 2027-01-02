@@ -1,4 +1,4 @@
-//! `acorn` (橡果) — 100% Pure-Lin modern 7z-class archiver CLI.
+//! `acorn` (橡果) — 100% Pure-Lin modern 7z-class archiver CLI powered by `stdio` & `console`.
 //!
 //! Subcommands:
 //!   acorn a|pack    <archive> <inputs...>  Pack files/dirs (.acorn/.zip/.tar/.tar.{gz,zst,lz4,br})
@@ -10,8 +10,11 @@
 //!   acorn --version                        Print acorn version
 
 import acorn
+import console
 import std.fs
+import std.io
 import std.os
+import stdio
 
 fun BuildExtractOpts(cfg: CliConfig) -> acorn.ExtractOptions ! String {
 	let pw = try ResolvePasswordFromEnv(cfg.passwordEnv)
@@ -33,12 +36,15 @@ fun BuildExtractOpts(cfg: CliConfig) -> acorn.ExtractOptions ! String {
 	})
 }
 
-fun RunPack(cfg: CliConfig) -> I64 {
+fun RunPackWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	var outPath = cfg.output
 	let inputs: List[String] = []
 	if outPath.Len() == 0 {
 		if cfg.positionals.Len() < 2 {
-			os.WriteStderr("acorn pack: expected <archive> <paths...> (or -o <archive> <paths...>)\n")
+			_ = con.Fail("acorn pack: expected <archive> <paths...> (or -o <archive> <paths...>)")
 			return 2
 		}
 		outPath = cfg.positionals[0]
@@ -49,7 +55,7 @@ fun RunPack(cfg: CliConfig) -> I64 {
 		}
 	} else {
 		if cfg.positionals.Len() < 1 {
-			os.WriteStderr("acorn pack: at least one input path is required\n")
+			_ = con.Fail("acorn pack: at least one input path is required")
 			return 2
 		}
 		for p in cfg.positionals {
@@ -60,14 +66,14 @@ fun RunPack(cfg: CliConfig) -> I64 {
 	let pw = match ResolvePasswordFromEnv(cfg.passwordEnv) {
 		.Ok(v) => v
 		.Err(msg) => {
-			os.WriteStderr("acorn pack: " + msg + "\n")
+			_ = con.Fail("acorn pack: " + msg)
 			return 2
 		}
 	}
 	let kdf = match ResolveKdfParams(cfg.kdfProfile) {
 		.Ok(v) => v
 		.Err(msg) => {
-			os.WriteStderr("acorn pack: " + msg + "\n")
+			_ = con.Fail("acorn pack: " + msg)
 			return 2
 		}
 	}
@@ -89,7 +95,7 @@ fun RunPack(cfg: CliConfig) -> I64 {
 	let entries = match acorn.CollectEntriesFromPaths(inputs) {
 		.Ok(e) => e
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			return 1
 		}
 	}
@@ -100,14 +106,14 @@ fun RunPack(cfg: CliConfig) -> I64 {
 	let encoded = match acorn.PackFormat(fmt, entries, opts) {
 		.Ok(b) => b
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			return 1
 		}
 	}
 	match acorn.WriteBytesAtomic(outPath, encoded.AsSlice(), tmpPath) {
 		.Ok(_) => {}
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			return 1
 		}
 	}
@@ -117,35 +123,38 @@ fun RunPack(cfg: CliConfig) -> I64 {
 	for e in entries {
 		rawTotal += e.data.Len()
 	}
-	Println("packed " + outPath + " (" + fmt.Name() + ", " + cfg.codec.Name() +
+	_ = con.Success("packed " + outPath + " (" + fmt.Name() + ", " + cfg.codec.Name() +
 		", ${entries.Len()} entries, " + FormatBytes(rawTotal) + " -> " +
 		FormatBytes(encoded.Len()) + ")")
 	0
 }
 
-fun RunQuickPack(cfg: CliConfig) -> I64 {
+fun RunQuickPackWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn quick-pack: at least one input path is required\n")
+		_ = con.Fail("acorn quick-pack: at least one input path is required")
 		return 2
 	}
 	let fmt = match acorn.ParseQuickPackFormat(cfg.format) {
 		.Ok(f) => f
 		.Err(e) => {
-			os.WriteStderr("acorn quick-pack: " + e.ToString() + "\n")
+			_ = con.Fail("acorn quick-pack: " + e.ToString())
 			return 2
 		}
 	}
 	let pw = match ResolvePasswordFromEnv(cfg.passwordEnv) {
 		.Ok(v) => v
 		.Err(msg) => {
-			os.WriteStderr("acorn quick-pack: " + msg + "\n")
+			_ = con.Fail("acorn quick-pack: " + msg)
 			return 2
 		}
 	}
 	let kdf = match ResolveKdfParams(cfg.kdfProfile) {
 		.Ok(v) => v
 		.Err(msg) => {
-			os.WriteStderr("acorn quick-pack: " + msg + "\n")
+			_ = con.Fail("acorn quick-pack: " + msg)
 			return 2
 		}
 	}
@@ -162,19 +171,22 @@ fun RunQuickPack(cfg: CliConfig) -> I64 {
 	}
 	match acorn.QuickPackFile(cfg.positionals, fmt, cfg.output, opts) {
 		.Ok(res) => {
-			Println("quick-packed " + res.0 + " (" + fmt.Name() + ", " + FormatBytes(res.1) + ")")
+			_ = con.Success("quick-packed " + res.0 + " (" + fmt.Name() + ", " + FormatBytes(res.1) + ")")
 			0
 		}
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			1
 		}
 	}
 }
 
-fun RunExtract(cfg: CliConfig) -> I64 {
+fun RunExtractWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn extract: expected <archive> [-o <dir>]\n")
+		_ = con.Fail("acorn extract: expected <archive> [-o <dir>]")
 		return 2
 	}
 	let archivePath = cfg.positionals[0]
@@ -188,7 +200,7 @@ fun RunExtract(cfg: CliConfig) -> I64 {
 	let opts = match BuildExtractOpts(cfg) {
 		.Ok(o) => o
 		.Err(msg) => {
-			os.WriteStderr("acorn extract: " + msg + "\n")
+			_ = con.Fail("acorn extract: " + msg)
 			return 2
 		}
 	}
@@ -196,11 +208,11 @@ fun RunExtract(cfg: CliConfig) -> I64 {
 		let target = if destDir.Len() > 0 { destDir } else { "." }
 		match acorn.ExtractSelectedToDir(archivePath, cfg.onlyPaths, target, opts) {
 			.Ok(count) => {
-				Println("extracted ${count} selected files from " + archivePath + " -> " + target)
+				_ = con.Success("extracted ${count} selected files from " + archivePath + " -> " + target)
 				return 0
 			}
 			.Err(err) => {
-				os.WriteStderr(err.ToString() + "\n")
+				_ = con.Fail(err.ToString())
 				return 1
 			}
 		}
@@ -208,11 +220,11 @@ fun RunExtract(cfg: CliConfig) -> I64 {
 	if cfg.smart {
 		match acorn.ExtractFileSmart(archivePath, destDir, opts) {
 			.Ok(res) => {
-				Println("smart-extracted ${res.1} files from " + archivePath + " -> " + res.0 + " (" + res.2.mode.Name() + ")")
+				_ = con.Success("smart-extracted ${res.1} files from " + archivePath + " -> " + res.0 + " (" + res.2.mode.Name() + ")")
 				return 0
 			}
 			.Err(err) => {
-				os.WriteStderr(err.ToString() + "\n")
+				_ = con.Fail(err.ToString())
 				return 1
 			}
 		}
@@ -220,11 +232,11 @@ fun RunExtract(cfg: CliConfig) -> I64 {
 	if cfg.intoFolder {
 		match acorn.ExtractFileIntoFolder(archivePath, destDir, opts) {
 			.Ok(res) => {
-				Println("extracted ${res.1} files from " + archivePath + " -> " + res.0)
+				_ = con.Success("extracted ${res.1} files from " + archivePath + " -> " + res.0)
 				return 0
 			}
 			.Err(err) => {
-				os.WriteStderr(err.ToString() + "\n")
+				_ = con.Fail(err.ToString())
 				return 1
 			}
 		}
@@ -232,32 +244,35 @@ fun RunExtract(cfg: CliConfig) -> I64 {
 	let target = if destDir.Len() > 0 { destDir } else { "." }
 	match acorn.ExtractFileToDir(archivePath, target, opts) {
 		.Ok(count) => {
-			Println("extracted ${count} files from " + archivePath + " -> " + target)
+			_ = con.Success("extracted ${count} files from " + archivePath + " -> " + target)
 			0
 		}
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			1
 		}
 	}
 }
 
-fun RunList(cfg: CliConfig) -> I64 {
+fun RunListWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn list: expected <archive>\n")
+		_ = con.Fail("acorn list: expected <archive>")
 		return 2
 	}
 	let opts = match BuildExtractOpts(cfg) {
 		.Ok(o) => o
 		.Err(msg) => {
-			os.WriteStderr("acorn list: " + msg + "\n")
+			_ = con.Fail("acorn list: " + msg)
 			return 2
 		}
 	}
 	let items = match acorn.ListFile(cfg.positionals[0], opts) {
 		.Ok(v) => v
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			return 1
 		}
 	}
@@ -267,44 +282,55 @@ fun RunList(cfg: CliConfig) -> I64 {
 		} else {
 			"-"
 		}
-		Println(m.kind.ToString() + "\t" + FormatBytes(m.size) + "\t" + hashShort + "\t" + m.path)
+		_ = con.Printlnf("{}\t{}\t{}\t{}", [
+			stdio.FmtArg.Str(m.kind.ToString()),
+			stdio.FmtArg.Str(FormatBytes(m.size)),
+			stdio.FmtArg.Str(hashShort),
+			stdio.FmtArg.Str(m.path),
+		])
 	}
 	0
 }
 
-fun RunTest(cfg: CliConfig) -> I64 {
+fun RunTestWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn test: expected <archive>\n")
+		_ = con.Fail("acorn test: expected <archive>")
 		return 2
 	}
 	let opts = match BuildExtractOpts(cfg) {
 		.Ok(o) => o
 		.Err(msg) => {
-			os.WriteStderr("acorn test: " + msg + "\n")
+			_ = con.Fail("acorn test: " + msg)
 			return 2
 		}
 	}
 	let rep = match acorn.VerifyFile(cfg.positionals[0], opts) {
 		.Ok(r) => r
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			return 1
 		}
 	}
 	if rep.valid {
-		Println("OK " + cfg.positionals[0] + " (" + rep.format.Name() +
+		_ = con.Success("OK " + cfg.positionals[0] + " (" + rep.format.Name() +
 			", ${rep.entriesChecked} entries, ${rep.chunksVerified} chunks, " +
 			FormatBytes(rep.totalUncompressed) + ")")
 		return 0
 	}
-	os.WriteStderr("FAIL " + cfg.positionals[0] + ": " + rep.detail +
-		" (corrupted data=${rep.corruptedDataBlocks}, parity=${rep.corruptedParityBlocks}, repairable=${rep.repairable})\n")
+	_ = con.Fail("FAIL " + cfg.positionals[0] + ": " + rep.detail +
+		" (corrupted data=${rep.corruptedDataBlocks}, parity=${rep.corruptedParityBlocks}, repairable=${rep.repairable})")
 	1
 }
 
-fun RunRepair(cfg: CliConfig) -> I64 {
+fun RunRepairWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn repair: expected <archive> [-o <output>]\n")
+		_ = con.Fail("acorn repair: expected <archive> [-o <output>]")
 		return 2
 	}
 	let archivePath = cfg.positionals[0]
@@ -316,7 +342,7 @@ fun RunRepair(cfg: CliConfig) -> I64 {
 	let data = match fs.ReadBytes(archivePath) {
 		.Ok(b) => b
 		.Err(err) => {
-			os.WriteStderr("acorn repair: failed to read archive: " + err.ToString() + "\n")
+			_ = con.Fail("acorn repair: failed to read archive: " + err.ToString())
 			return 1
 		}
 	}
@@ -327,7 +353,7 @@ fun RunRepair(cfg: CliConfig) -> I64 {
 	let res = match acorn.RepairAcorn(data.AsSlice()) {
 		.Ok(r) => r
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			return 1
 		}
 	}
@@ -337,81 +363,131 @@ fun RunRepair(cfg: CliConfig) -> I64 {
 		match acorn.WriteBytesAtomic(destPath, healedBytes.AsSlice(), tmpPath) {
 			.Ok(_) => {}
 			.Err(err) => {
-				os.WriteStderr(err.ToString() + "\n")
+				_ = con.Fail(err.ToString())
 				return 1
 			}
 		}
 	}
 	guard.Disarm()
 	if rep.alreadyHealthy {
-		Println("HEALTHY " + archivePath + " (0 corrupted blocks, root=" + rep.rootBlake3Hex[0..16] + "...)")
+		_ = con.Success("HEALTHY " + archivePath + " (0 corrupted blocks, root=" + rep.rootBlake3Hex[0..16] + "...)")
 	} else {
-		Println("REPAIRED " + destPath +
+		_ = con.Success("REPAIRED " + destPath +
 			" (healed ${rep.healedBlocks}/${rep.totalBlocks} blocks: data=${rep.corruptedDataBlocks}, parity=${rep.corruptedParityBlocks}, root=" +
 			rep.rootBlake3Hex[0..16] + "...)")
 	}
 	0
 }
 
-fun RunInfo(cfg: CliConfig) -> I64 {
+fun RunInfoWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
 	if cfg.positionals.Len() < 1 {
-		os.WriteStderr("acorn info: expected <archive>\n")
+		_ = con.Fail("acorn info: expected <archive>")
 		return 2
 	}
 	let opts = match BuildExtractOpts(cfg) {
 		.Ok(o) => o
 		.Err(msg) => {
-			os.WriteStderr("acorn info: " + msg + "\n")
+			_ = con.Fail("acorn info: " + msg)
 			return 2
 		}
 	}
 	let info = match acorn.InspectFile(cfg.positionals[0], opts) {
 		.Ok(v) => v
 		.Err(err) => {
-			os.WriteStderr(err.ToString() + "\n")
+			_ = con.Fail(err.ToString())
 			return 1
 		}
 	}
-	Println("Archive:      " + cfg.positionals[0])
-	Println("Format:       " + info.format.Name() + " v${info.versionMajor}.${info.versionMinor}")
-	Println("Codec:        " + info.codec.Name())
-	Println("Mode:         " + (if info.solid { "solid" } else { "chunked" }))
-	Println("Encrypted:    ${info.encrypted} (hideNames=${info.hideNames})")
-	Println("Recovery:     ${info.hasRecovery} (${info.recoveryPercent}%, ${info.recoveryDataBlocks} data + ${info.recoveryParityBlocks} parity blocks)")
-	Println("Entries:      ${info.fileCount} (${info.chunkCount} chunks)")
-	Println("Size:         " + FormatBytes(info.totalUncompressed) + " -> " + FormatBytes(info.archiveSize))
-	Println("BLAKE3 Root:  " + info.rootBlake3Hex)
+	_ = con.KeyValue("Archive", cfg.positionals[0])
+	_ = con.KeyValue("Format", info.format.Name() + " v${info.versionMajor}.${info.versionMinor}")
+	_ = con.KeyValue("Codec", info.codec.Name())
+	_ = con.KeyValue("Mode", if info.solid { "solid" } else { "chunked" })
+	_ = con.KeyValue("Encrypted", "${info.encrypted} (hideNames=${info.hideNames})")
+	_ = con.KeyValue(
+		"Recovery",
+		"${info.hasRecovery} (${info.recoveryPercent}%, ${info.recoveryDataBlocks} data + ${info.recoveryParityBlocks} parity blocks)",
+	)
+	_ = con.KeyValue("Entries", "${info.fileCount} (${info.chunkCount} chunks)")
+	_ = con.KeyValue("Size", FormatBytes(info.totalUncompressed) + " -> " + FormatBytes(info.archiveSize))
+	_ = con.KeyValue("BLAKE3 Root", info.rootBlake3Hex)
 	0
 }
 
-fun Main() {
-	let cfg = match ParseCliArgs(os.Args()) {
+fun RunPack(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunPackWithConsole(cfg, var con)
+}
+
+fun RunQuickPack(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunQuickPackWithConsole(cfg, var con)
+}
+
+fun RunExtract(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunExtractWithConsole(cfg, var con)
+}
+
+fun RunList(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunListWithConsole(cfg, var con)
+}
+
+fun RunTest(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunTestWithConsole(cfg, var con)
+}
+
+fun RunRepair(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunRepairWithConsole(cfg, var con)
+}
+
+fun RunInfo(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunInfoWithConsole(cfg, var con)
+}
+
+/// Dispatches `acorn` CLI arguments against any `console.Console` (TTY or headless `console.Memory`).
+pub fun RunCliWithConsole[R, W, E](
+	args: List[String],
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
+	let cfg = match ParseCliArgs(args) {
 		.Ok(c) => c
 		.Err(msg) => {
-			os.WriteStderr("acorn: " + msg + "\n")
-			os.Exit(2)
+			_ = con.Fail("acorn: " + msg)
+			return 2
 		}
 	}
-	let code = match cfg.command {
+	match cfg.command {
 		.Version => {
-			Println("acorn " + acorn.VERSION)
+			_ = con.Printlnf("acorn {}", [stdio.FmtArg.Str(acorn.VERSION)])
 			0
 		}
 		.Help => {
-			PrintUsage()
+			PrintUsageTo(var con)
 			0
 		}
-		.Pack => RunPack(cfg)
-		.QuickPack => RunQuickPack(cfg)
-		.Extract => RunExtract(cfg)
-		.List => RunList(cfg)
-		.Test => RunTest(cfg)
-		.Repair => RunRepair(cfg)
-		.Info => RunInfo(cfg)
-		.Bench => RunBench(cfg)
-		.Desktop => RunDesktop(cfg)
+		.Pack => RunPackWithConsole(cfg, var con)
+		.QuickPack => RunQuickPackWithConsole(cfg, var con)
+		.Extract => RunExtractWithConsole(cfg, var con)
+		.List => RunListWithConsole(cfg, var con)
+		.Test => RunTestWithConsole(cfg, var con)
+		.Repair => RunRepairWithConsole(cfg, var con)
+		.Info => RunInfoWithConsole(cfg, var con)
+		.Bench => RunBenchWithConsole(cfg, var con)
+		.Desktop => RunDesktopWithConsole(cfg, var con)
 		.Gui => RunGui(cfg)
 	}
+}
+
+fun Main() {
+	var con = console.Default()
+	let code = RunCliWithConsole(os.Args(), var con)
 	if code != 0 {
 		os.Exit(code)
 	}

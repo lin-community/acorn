@@ -3,7 +3,7 @@
 import bytes
 
 /// Semantic version of the `acorn` package and CLI.
-pub const VERSION: String = "0.2.2"
+pub const VERSION: String = "0.2.4"
 
 /// ACRN container format major version (`ACRN\x01\x00`).
 pub const FORMAT_VERSION_MAJOR: U8 = 1u8

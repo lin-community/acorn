@@ -2,7 +2,7 @@
 
 [English README](README.md) · [官方网站](https://lin-community.github.io/acorn/) · [`llms.txt`](llms.txt)
 
-**100% 纯 Lin（0 FFI）现代 7z 级归档引擎、标准库与 CLI** —— **Lin 森林宇宙**第 4 座旗舰（`Lin` → `grove` → `arbor` → `acorn`），基于 `Lin >= 0.22.0-rc.2` 构建。
+**100% 纯 Lin（0 FFI）现代 7z 级归档引擎、标准库与 CLI** —— **Lin 森林宇宙**第 4 座旗舰（`Lin` → `grove` → `arbor` → `acorn`），基于 `Lin >= 0.22.0` 构建（`v0.2.4` CLI 接入 `stdio`/`console`，支持 `NO_COLOR`/非 TTY 自动降级与 `console.Memory` 无头单测）。
 
 ## 架构理念：吸收与拒绝
 
@@ -91,7 +91,7 @@ irm https://raw.githubusercontent.com/lin-community/acorn/main/scripts/install.p
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.2.0" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.2.4" }
 ```
 
 ```lin

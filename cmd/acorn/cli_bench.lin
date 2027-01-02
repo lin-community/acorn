@@ -3,7 +3,8 @@
 
 import acorn
 import acorn.format as aformat
-import std.os
+import console
+import std.io
 import std.time
 
 fun BenchHighEntropyPayload(size: I64, seed: U64) -> List[U8] {
@@ -50,10 +51,13 @@ fun FormatMillis(micros: I64) -> String {
 	"${whole}.${frac} ms"
 }
 
-/// Executes the `acorn bench` CLI subcommand and prints real timing & throughput numbers.
-pub fun RunBench(cfg: CliConfig) -> I64 {
-	Println("acorn " + acorn.VERSION + " — Engine Performance Benchmark")
-	Println("----------------------------------------------------------------")
+/// Executes the `acorn bench` CLI subcommand against any `console.Console`.
+pub fun RunBenchWithConsole[R, W, E](
+	cfg: CliConfig,
+	var con: console.Console[R, W, E],
+) -> I64 where R: io.Reader, W: io.Writer & io.Flush, E: io.Writer & io.Flush {
+	_ = con.Heading("acorn " + acorn.VERSION + " — Engine Performance Benchmark")
+	_ = con.Rule()
 
 	// 1. Mixed media (incompressible .jpg/.mp4) + source text: Auto-Store vs Forced Zstd
 	let mixed: List[acorn.ArchiveEntry] = [
@@ -102,7 +106,7 @@ pub fun RunBench(cfg: CliConfig) -> I64 {
 		}) {
 			.Ok(b) => autoLen = b.Len()
 			.Err(e) => {
-				os.WriteStderr("bench auto-store failed: " + e.ToString() + "\n")
+				_ = con.Fail("bench auto-store failed: " + e.ToString())
 				return 1
 			}
 		}
@@ -122,7 +126,7 @@ pub fun RunBench(cfg: CliConfig) -> I64 {
 		}) {
 			.Ok(b) => forceLen = b.Len()
 			.Err(e) => {
-				os.WriteStderr("bench forced zstd failed: " + e.ToString() + "\n")
+				_ = con.Fail("bench forced zstd failed: " + e.ToString())
 				return 1
 			}
 		}
@@ -134,12 +138,12 @@ pub fun RunBench(cfg: CliConfig) -> I64 {
 	} else {
 		10
 	}
-	Println("[1] Mixed Media+Text (${iters}x " + FormatBytes(mixedBytes) + ", Zstd L3):")
-	Println("    Auto-Store ON:    " + FormatMillis(autoUs) + "  (" +
+	_ = con.Println("[1] Mixed Media+Text (${iters}x " + FormatBytes(mixedBytes) + ", Zstd L3):")
+	_ = con.Println("    Auto-Store ON:    " + FormatMillis(autoUs) + "  (" +
 		FormatMiBPerSec(totalMixedBytes, autoUs) + ", out=" + FormatBytes(autoLen) + ")")
-	Println("    Forced Zstd OFF:  " + FormatMillis(forceUs) + "  (" +
+	_ = con.Println("    Forced Zstd OFF:  " + FormatMillis(forceUs) + "  (" +
 		FormatMiBPerSec(totalMixedBytes, forceUs) + ", out=" + FormatBytes(forceLen) + ")")
-	Println("    Auto-Store gain:  ${speedup10x / 10}.${speedup10x % 10}x faster")
+	_ = con.Println("    Auto-Store gain:  ${speedup10x / 10}.${speedup10x % 10}x faster")
 
 	// 2. 5,000-item deterministic solid merge sort scaling
 	let sortCount: I64 = 5_000
@@ -162,7 +166,7 @@ pub fun RunBench(cfg: CliConfig) -> I64 {
 	let tSort0 = time.SystemTime.Now()
 	let sorted = aformat.SortEntriesForSolid(many)
 	let sortUs = time.SystemTime.Now().DurationSince(tSort0).AsMicros()
-	Println("[2] 5,000-Item Solid Merge Sort: " + FormatMillis(sortUs) + " (${sorted.Len()} entries, O(N log N))")
+	_ = con.Println("[2] 5,000-Item Solid Merge Sort: " + FormatMillis(sortUs) + " (${sorted.Len()} entries, O(N log N))")
 
 	// 3. Streaming --solid packing (zero solidBuf double-copy)
 	let solidEntries: List[acorn.ArchiveEntry] = []
@@ -183,12 +187,12 @@ pub fun RunBench(cfg: CliConfig) -> I64 {
 	}) {
 		.Ok(b) => b
 		.Err(e) => {
-			os.WriteStderr("bench solid failed: " + e.ToString() + "\n")
+			_ = con.Fail("bench solid failed: " + e.ToString())
 			return 1
 		}
 	}
 	let solidUs = time.SystemTime.Now().DurationSince(tSolid0).AsMicros()
-	Println("[3] Streaming --solid Pack (" + FormatBytes(solidBytes) + " -> " +
+	_ = con.Println("[3] Streaming --solid Pack (" + FormatBytes(solidBytes) + " -> " +
 		FormatBytes(solidPacked.Len()) + "): " + FormatMillis(solidUs) + "  (" +
 		FormatMiBPerSec(solidBytes, solidUs) + ")")
 
@@ -206,7 +210,7 @@ pub fun RunBench(cfg: CliConfig) -> I64 {
 	_ = match acorn.Pack(chunkEntries, acorn.PackOptions{ codec: .Zstd; level: 3; threads: 1 }) {
 		.Ok(b) => b
 		.Err(e) => {
-			os.WriteStderr("bench 1-thread failed: " + e.ToString() + "\n")
+			_ = con.Fail("bench 1-thread failed: " + e.ToString())
 			return 1
 		}
 	}
@@ -216,14 +220,20 @@ pub fun RunBench(cfg: CliConfig) -> I64 {
 	let mtPacked = match acorn.Pack(chunkEntries, acorn.PackOptions{ codec: .Zstd; level: 3; threads: cfg.threads }) {
 		.Ok(b) => b
 		.Err(e) => {
-			os.WriteStderr("bench multi-thread failed: " + e.ToString() + "\n")
+			_ = con.Fail("bench multi-thread failed: " + e.ToString())
 			return 1
 		}
 	}
 	let usMt = time.SystemTime.Now().DurationSince(tMt0).AsMicros()
 	let effThreads = acorn.EffectiveThreads(cfg.threads, 8)
-	Println("[4] Chunked Zstd Pack (" + FormatBytes(chunkBytes) + ", 8 chunks -> " + FormatBytes(mtPacked.Len()) + "):")
-	Println("    1 thread:         " + FormatMillis(us1t) + "  (" + FormatMiBPerSec(chunkBytes, us1t) + ")")
-	Println("    ${effThreads} threads:        " + FormatMillis(usMt) + "  (" + FormatMiBPerSec(chunkBytes, usMt) + ")")
+	_ = con.Println("[4] Chunked Zstd Pack (" + FormatBytes(chunkBytes) + ", 8 chunks -> " + FormatBytes(mtPacked.Len()) + "):")
+	_ = con.Println("    1 thread:         " + FormatMillis(us1t) + "  (" + FormatMiBPerSec(chunkBytes, us1t) + ")")
+	_ = con.Println("    ${effThreads} threads:        " + FormatMillis(usMt) + "  (" + FormatMiBPerSec(chunkBytes, usMt) + ")")
 	0
+}
+
+/// Executes the `acorn bench` CLI subcommand using the default process console.
+pub fun RunBench(cfg: CliConfig) -> I64 {
+	var con = console.Default()
+	RunBenchWithConsole(cfg, var con)
 }

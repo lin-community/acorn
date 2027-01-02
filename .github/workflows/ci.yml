@@ -94,8 +94,14 @@ jobs:
       - name: Test library
         run: lin test --no-cache .
 
+      - name: Test library (opt speed)
+        run: lin test --no-cache --opt speed .
+
       - name: Test CLI
         run: lin test --no-cache ./cmd/acorn
+
+      - name: Test CLI (opt speed)
+        run: lin test --no-cache --opt speed ./cmd/acorn
 
       - name: Fetch, check & test acorn-desktop (Native Direct UI)
         working-directory: cmd/acorn-desktop
@@ -107,4 +113,6 @@ jobs:
 
       - name: Race tests (Linux)
         if: runner.os == 'Linux'
-        run: lin test --no-cache --race .
+        run: |
+          lin test --no-cache --race .
+          lin test --no-cache --race ./cmd/acorn

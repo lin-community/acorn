@@ -51,7 +51,7 @@ pub fun GuiHtmlPage() -> String {
 		      <img src="/acorn.svg" width="22" height="22" alt="acorn">
 		      <span class="brand-name">acorn</span>
 		      <span class="brand-sub" data-i18n="brand.sub">橡果</span>
-		      <span class="badge-ver" id="appVersion">v0.2.1</span>
+		      <span class="badge-ver" id="appVersion">v0.2.4</span>
 		    </div>
 		    <nav class="toolbar" aria-label="Archive actions">
 		      <button class="tbtn primary" id="btnOpen" type="button" data-i18n="tb.open" title="⌘O / Ctrl+O">打开归档</button>
