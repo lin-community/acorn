@@ -212,7 +212,7 @@ pub fun ValidateDesktopBinPath(path: String) -> Unit ! acore.AcornError {
 	var i: I64 = 0
 	for i < path.Len() {
 		if IsForbiddenMetaByte(path.ByteAt(i)) {
-			return .Err(acore.AcornError.New(.UnsafePath, "unsafe shell/control metacharacter rejected in desktop path"))
+			return .Err(acore.AcornError.New(.UnsafePath, "forbidden shell/control metacharacter rejected in desktop path"))
 		}
 		i += 1
 	}

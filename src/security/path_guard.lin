@@ -184,7 +184,7 @@ pub fun ValidateSymlinkTarget(
 	for i < n {
 		let b = target.ByteAt(i)
 		if b == 0u8 || b == b'\\' || b < 32u8 || b == 127u8 {
-			return .Err(acore.AcornError.New(.SymlinkEscape, "unsafe character in symlink target"))
+			return .Err(acore.AcornError.New(.SymlinkEscape, "forbidden character in symlink target"))
 		}
 		i += 1
 	}
