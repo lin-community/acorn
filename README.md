@@ -2,7 +2,7 @@
 
 [中文文档](README.zh-CN.md) · [Official Website](https://lin-community.github.io/acorn/) · [`llms.txt`](llms.txt)
 
-**100% Pure-Lin (`0` FFI!) modern 7z-class archiver, library, and CLI** — the 4th flagship in the **Lin Forest Universe** (`Lin` → `grove` → `arbor` → `acorn`), built on `Lin >= 0.22.0` (`v0.2.5` CLI powered by `stdio` & `console` with automatic `NO_COLOR`/non-TTY adaptation and headless `console.Memory` tests).
+**100% Pure-Lin (`0` FFI!) modern 7z-class archiver, library, and CLI** — the 4th flagship in the **Lin Forest Universe** (`Lin` → `grove` → `arbor` → `acorn`), built on `Lin >= 0.22.0` (`v0.2.6` S-grade release with refreshed deps, Reed-Solomon multi-shard chaos & decompression-bomb guards, `--ubsan` CI, and `stdio`/`console` CLI).
 
 ## Philosophy: Absorb vs Refuse
 
@@ -105,7 +105,7 @@ Add `acorn` in `lin.toml`:
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.2.5" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.2.6" }
 ```
 
 Pack, verify, self-heal, and extract in pure Lin:
@@ -164,6 +164,18 @@ Measured on **Apple M6 (12 cores, 32 GiB RAM, macOS 27.3 arm64)** with `Lin 0.22
 | `/usr/bin/gzip -6` (1 MiB) | 230.6 KiB | 4.55x | 18.37 ms (54.4 MiB/s) | 4.78 ms (209.2 MiB/s) | macOS system C `gzip` |
 | `/usr/bin/tar -czf` (1 MiB, 16 files) | 227.2 KiB | 4.61x | 26.16 ms (38.2 MiB/s) | 11.84 ms (84.4 MiB/s) | macOS system `bsdtar` + `gzip` |
 | `python3` `compression.zstd` L3 (1 MiB) | 35.6 KiB | 29.47x | 11.20 ms (89.3 MiB/s) | 11.01 ms (90.8 MiB/s) | CLI end-to-end (in-process C: 0.21 / 0.09 ms) |
+
+### In-Process Library Benchmarks (`Lin 0.22.0` GA)
+
+Measured with `lin bench --opt speed --time 150ms --samples 3 .` (`aarch64-macos`, `v0.2.6`, `0 unsafe`):
+
+| Benchmark | Median | Mean | Throughput | Alloc / op |
+| --- | ---: | ---: | ---: | ---: |
+| `BenchPackMixedMediaAutoStoreOn` | **`1.2 ms`** | `1.2 ms` | **`408.0 MB/s`** | `3.4 MB / 321` |
+| `BenchPackMixedMediaForcedZstd` | **`1.3 ms`** | `1.3 ms` | **`393.2 MB/s`** | `8.4 MB / 515` |
+| `BenchSortEntriesForSolid5000` | **`2.2 ms`** | `2.2 ms` | — | `547.0 KB / 4` |
+| `BenchSolidPackStreamingZstd` | **`1.9 ms`** | `1.9 ms` | **`134.7 MB/s`** | `2.3 MB / 244` |
+| `BenchMultiCoreChunkedZstdPack` | **`1.4 ms`** | `1.4 ms` | **`363.1 MB/s`** | `8.9 MB / 1022` |
 
 ## Architecture (Acyclic Pure-Lin Layers)
 

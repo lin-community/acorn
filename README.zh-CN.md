@@ -2,7 +2,7 @@
 
 [English README](README.md) · [官方网站](https://lin-community.github.io/acorn/) · [`llms.txt`](llms.txt)
 
-**100% 纯 Lin（0 FFI）现代 7z 级归档引擎、标准库与 CLI** —— **Lin 森林宇宙**第 4 座旗舰（`Lin` → `grove` → `arbor` → `acorn`），基于 `Lin >= 0.22.0` 构建（`v0.2.5` CLI 接入 `stdio`/`console`，支持 `NO_COLOR`/非 TTY 自动降级与 `console.Memory` 无头单测）。
+**100% 纯 Lin（0 FFI）现代 7z 级归档引擎、标准库与 CLI** —— **Lin 森林宇宙**第 4 座旗舰（`Lin` → `grove` → `arbor` → `acorn`），基于 `Lin >= 0.22.0` 构建（`v0.2.6` S 级加固版：刷新全部依赖、新增 Reed-Solomon 多分片损坏自愈与解压炸弹混沌测试、`--ubsan` CI 门禁及 `stdio`/`console` 无头 CLI）。
 
 ## 架构理念：吸收与拒绝
 
@@ -91,7 +91,7 @@ irm https://raw.githubusercontent.com/lin-community/acorn/main/scripts/install.p
 
 ```toml
 [dependencies]
-acorn = { pkg = "lin-community/acorn", version = ">=0.2.5" }
+acorn = { pkg = "lin-community/acorn", version = ">=0.2.6" }
 ```
 
 ```lin
@@ -138,6 +138,18 @@ fun Example() -> Unit ! acorn.AcornError {
 | `/usr/bin/gzip -6`（1 MiB） | 230.6 KiB | 4.55x | 18.37 ms（54.4 MiB/s） | 4.78 ms（209.2 MiB/s） | macOS 系统原生 C `gzip` |
 | `/usr/bin/tar -czf`（1 MiB，16 文件） | 227.2 KiB | 4.61x | 26.16 ms（38.2 MiB/s） | 11.84 ms（84.4 MiB/s） | macOS 系统 `bsdtar` + `gzip` |
 | `python3` `compression.zstd` L3（1 MiB） | 35.6 KiB | 29.47x | 11.20 ms（89.3 MiB/s） | 11.01 ms（90.8 MiB/s） | CLI 端到端（纯内存 C：0.21 / 0.09 ms） |
+
+### 进程内核心库基准（`Lin 0.22.0` GA）
+
+实测命令：`lin bench --opt speed --time 150ms --samples 3 .`（`aarch64-macos`，`v0.2.6`，`0 unsafe`）：
+
+| 基准项 | 中位数 | 均值 | 吞吐 | 分配 / 次 |
+| --- | ---: | ---: | ---: | ---: |
+| `BenchPackMixedMediaAutoStoreOn` | **`1.2 ms`** | `1.2 ms` | **`408.0 MB/s`** | `3.4 MB / 321` |
+| `BenchPackMixedMediaForcedZstd` | **`1.3 ms`** | `1.3 ms` | **`393.2 MB/s`** | `8.4 MB / 515` |
+| `BenchSortEntriesForSolid5000` | **`2.2 ms`** | `2.2 ms` | — | `547.0 KB / 4` |
+| `BenchSolidPackStreamingZstd` | **`1.9 ms`** | `1.9 ms` | **`134.7 MB/s`** | `2.3 MB / 244` |
+| `BenchMultiCoreChunkedZstdPack` | **`1.4 ms`** | `1.4 ms` | **`363.1 MB/s`** | `8.9 MB / 1022` |
 
 ## Lin 森林宇宙
 

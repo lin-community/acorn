@@ -5,55 +5,74 @@ version = 1
 name = "acorn"
 git = "https://github.com/lin-community/acorn.git"
 requested = "version:>=0.2.0"
-rev = "b0de4c1090a7b64a56ace16ffc84609e4981695b"
+rev = "3ff245fc194c5fda3b00e0df2c588b172fc65ddd"
 pkg = "lin-community/acorn"
-version = "0.2.0"
+version = "0.2.5"
 registry = "https://linlang-dev.github.io/packages"
-deps = ["argon2", "blake3", "brotli", "bytes", "erasure", "gzip", "lz4", "tar", "zip", "zstd_pure"]
+deps = ["argon2", "blake3", "brotli", "bytes", "console", "erasure", "gzip", "lz4", "stdio", "tar", "zip", "zstd_pure"]
+
+[[package]]
+name = "ansi"
+git = "https://github.com/lin-community/ansi.git"
+requested = "version:^0.1.6"
+rev = "b1989bebbf9f1559360e4bc929a327433791ce51"
+pkg = "lin-community/ansi"
+version = "0.1.7"
+registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "argon2"
 git = "https://github.com/lin-community/argon2.git"
 requested = "version:>=0.1.4"
-rev = "55ef3231a35a35b42d906cf9a88800ce5fadf9cd"
+rev = "3c6bcd412da7bbe45b9cdd0f4367761cb6b46995"
 pkg = "lin-community/argon2"
-version = "0.1.6"
+version = "0.1.10"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "blake3"
 git = "https://github.com/lin-community/blake3.git"
 requested = "version:>=0.1.3"
-rev = "bda73ae80b258e9e462da5299449fc5ac149742a"
+rev = "2cd301bf5a979086e493e8b7c563c44f01197b19"
 pkg = "lin-community/blake3"
-version = "0.1.5"
+version = "0.1.9"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "brotli"
 git = "https://github.com/lin-community/brotli.git"
 requested = "version:>=0.1.5"
-rev = "ad003abe836b9e3e3b24ce424b6595e356c60a21"
+rev = "41ff56cf308b8755718118fc5649cd4f689c3c59"
 pkg = "lin-community/brotli"
-version = "0.1.5"
+version = "0.1.7"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "bytes"
 git = "https://github.com/lin-community/bytes.git"
 requested = "version:>=0.3.7"
-rev = "b0865a991579fa8ea768bd3d45bde9497ca2f3fa"
+rev = "ea9dd8d29b08374e8dfa11ef8e0a63bab45d6133"
 pkg = "lin-community/bytes"
-version = "0.3.8"
+version = "0.3.11"
 registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "console"
+git = "https://github.com/lin-community/console.git"
+requested = "version:>=0.1.0"
+rev = "4e33ad64f97c113fe608a24d349cb01e06a22644"
+pkg = "lin-community/console"
+version = "0.1.1"
+registry = "https://linlang-dev.github.io/packages"
+deps = ["ansi", "progress", "prompt", "stdio", "table"]
 
 [[package]]
 name = "dialogs"
 git = "https://github.com/lin-community/dialogs.git"
 requested = "version:>=0.1.8"
-rev = "2ec202bf3d68eb20fdc8f88eb56173349e95184b"
+rev = "281d42720f3c52e124f851c9c7f2a1cb9bc7d1d1"
 pkg = "lin-community/dialogs"
-version = "0.1.8"
+version = "0.1.11"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["dynload"]
 
@@ -61,45 +80,45 @@ deps = ["dynload"]
 name = "draw2d"
 git = "https://github.com/lin-community/draw2d.git"
 requested = "version:>=0.2.2"
-rev = "a19985eb8de6d80f9ce544cbe3113fc81acb63f5"
+rev = "101b53acf51b0e9889980292f48b1beaa2863956"
 pkg = "lin-community/draw2d"
-version = "0.3.0"
+version = "0.4.0"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "dynload"
 git = "https://github.com/lin-community/dynload.git"
 requested = "version:>=0.1.7"
-rev = "142fc233eb39801dbd709d422f56099ba6dfaae9"
+rev = "41d02bb9b155fdb9c1744852150d6def0a461e41"
 pkg = "lin-community/dynload"
-version = "0.1.7"
+version = "0.1.9"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "erasure"
 git = "https://github.com/lin-community/erasure.git"
 requested = "version:>=0.1.2"
-rev = "9fabe1f87ab77c674bf3ed3ff5ad6b3c994414cc"
+rev = "5ab4e946648f433026b78f30f8637d25501973c0"
 pkg = "lin-community/erasure"
-version = "0.1.3"
+version = "0.1.5"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "font"
 git = "https://github.com/lin-community/font.git"
 requested = "version:>=0.1.9"
-rev = "4dabc218cd8ff05d9227f1ef3e2fb508a202a971"
+rev = "0178969ba2626b9d0ef06060597aba11f9e5466b"
 pkg = "lin-community/font"
-version = "0.1.9"
+version = "0.2.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "gui"
 git = "https://github.com/lin-community/gui.git"
 requested = "version:>=0.3.2"
-rev = "35c2452d3e3bd8df71c52d7a5fd4fc99c9e0194e"
+rev = "56622b5674a32ec0cc8c656d74bf12d56980cd3f"
 pkg = "lin-community/gui"
-version = "0.3.2"
+version = "0.4.0"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["draw2d", "font", "text"]
 
@@ -107,9 +126,9 @@ deps = ["draw2d", "font", "text"]
 name = "gui_kit"
 git = "https://github.com/lin-community/gui-kit.git"
 requested = "version:>=0.2.0"
-rev = "84c5819e23825a1114caa385ad8f3abd7d91350e"
+rev = "72c1903b11f2dd7b4aa18506f362fbcdb8eaf9b0"
 pkg = "lin-community/gui-kit"
-version = "0.2.0"
+version = "0.3.0"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["gui"]
 
@@ -117,9 +136,9 @@ deps = ["gui"]
 name = "gzip"
 git = "https://github.com/lin-community/gzip.git"
 requested = "version:>=0.3.3"
-rev = "80cbb61c094278fee5d8d476a7979c2ed66a965f"
+rev = "77564da1bfcdfe27deed80f3379906aa8439f784"
 pkg = "lin-community/gzip"
-version = "0.3.4"
+version = "0.3.7"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["bytes"]
 
@@ -127,18 +146,54 @@ deps = ["bytes"]
 name = "lz4"
 git = "https://github.com/lin-community/lz4.git"
 requested = "version:>=0.1.5"
-rev = "4bc56c2cde2cbc3bb376065445c1a92e31a77196"
+rev = "8bed1e0448a4aec941cbe5821669879955ff2c88"
 pkg = "lin-community/lz4"
-version = "0.1.5"
+version = "0.1.7"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "progress"
+git = "https://github.com/lin-community/progress.git"
+requested = "version:^0.1.11"
+rev = "7b56e6d87a9a7b1331f69d438549d9226c4ede49"
+pkg = "lin-community/progress"
+version = "0.1.12"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "prompt"
+git = "https://github.com/lin-community/prompt.git"
+requested = "version:^0.1.11"
+rev = "05d4a0fa2c610676325716be34c61c82be1eec2b"
+pkg = "lin-community/prompt"
+version = "0.1.12"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "stdio"
+git = "https://github.com/lin-community/stdio.git"
+requested = "version:>=0.1.0"
+rev = "e2b1734d1507a2dfe1e5ae60ff740d98a2a34104"
+pkg = "lin-community/stdio"
+version = "0.1.2"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "table"
+git = "https://github.com/lin-community/table.git"
+requested = "version:^0.1.11"
+rev = "e7f70c4dd028649dc1553e56f5a2525f32e56402"
+pkg = "lin-community/table"
+version = "0.1.11"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "tar"
 git = "https://github.com/lin-community/tar.git"
 requested = "version:>=0.2.2"
-rev = "08c51538f95a60e4944e3e4f42b1013b85e1467d"
+rev = "51d4f0fbc9b52adfc5f4a8787c4661e1e4222258"
 pkg = "lin-community/tar"
-version = "0.2.3"
+version = "0.2.5"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["bytes"]
 
@@ -146,9 +201,9 @@ deps = ["bytes"]
 name = "text"
 git = "https://github.com/lin-community/text.git"
 requested = "version:>=0.1.4"
-rev = "c9bf89be1de11685201bd01aad8442c96d6fe64f"
+rev = "f641346f85def4e85bbe3bb12e995cf73c73eba1"
 pkg = "lin-community/text"
-version = "0.1.4"
+version = "0.2.1"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["font"]
 
@@ -156,9 +211,9 @@ deps = ["font"]
 name = "window"
 git = "https://github.com/lin-community/window.git"
 requested = "version:>=0.1.5"
-rev = "391d45513d40d781d3d394508feb0c41e9c6ec69"
+rev = "f2414537133546495910dd893d5608d6e259c605"
 pkg = "lin-community/window"
-version = "0.1.5"
+version = "0.1.8"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["dynload"]
 
@@ -166,9 +221,9 @@ deps = ["dynload"]
 name = "zip"
 git = "https://github.com/lin-community/zip.git"
 requested = "version:>=0.1.4"
-rev = "452cc7eff71b61f81df5ec1b965cb6e7754c4f38"
+rev = "6776e55c2ff6c3e3678e517f756fbac70e032941"
 pkg = "lin-community/zip"
-version = "0.1.5"
+version = "0.1.8"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["gzip"]
 
@@ -176,7 +231,7 @@ deps = ["gzip"]
 name = "zstd_pure"
 git = "https://github.com/lin-community/zstd-pure.git"
 requested = "version:>=0.2.6"
-rev = "636fd59f8827639c3fbb03f2fd754bf66404403a"
+rev = "17a02f859477a34a9fb2a1a278a64a7aa69b911e"
 pkg = "lin-community/zstd-pure"
-version = "0.2.7"
+version = "0.2.10"
 registry = "https://linlang-dev.github.io/packages"

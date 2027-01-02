@@ -111,8 +111,10 @@ jobs:
           lin check --deny-warnings --include-tests .
           lin test --no-cache .
 
-      - name: Race tests (Linux)
+      - name: Race & UBSan tests (Linux)
         if: runner.os == 'Linux'
         run: |
           lin test --no-cache --race .
           lin test --no-cache --race ./cmd/acorn
+          lin test --no-cache --ubsan .
+          lin test --no-cache --ubsan ./cmd/acorn
