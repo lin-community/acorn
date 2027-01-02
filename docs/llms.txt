@@ -1,7 +1,7 @@
-# acorn (v0.1.1) — Pure-Lin Modern 7z-Class Archiver, Library, CLI & Desktop GUI
+# acorn (v0.2.5) — Pure-Lin Modern 7z-Class Archiver, Library, CLI & Desktop GUI
 
 > 4th flagship in the Lin Forest Universe (`Lin` -> `grove` -> `arbor` -> `acorn`).
-> 100% Pure-Lin (`0` FFI), Apache-2.0, requires `Lin >= 0.22.0-rc.1`.
+> 100% Pure-Lin (`0` FFI), Apache-2.0, requires `Lin >= 0.22.0`.
 > Repo: https://github.com/lin-community/acorn
 > Website: https://lin-community.github.io/acorn/
 
@@ -16,6 +16,8 @@
 - `lin-community/argon2 >=0.1.4`
 - `lin-community/erasure >=0.1.2`
 - `lin-community/bytes >=0.3.7`
+- `lin-community/stdio >=0.1.0`
+- `lin-community/console >=0.1.0`
 - Stdlib: `std.crypto` (hardware AES-256-GCM + volatile `Zeroize` + `ConstantTimeEq`), `std.rand` (fail-closed OS CSPRNG), `std.os.ShutdownSignal` (`SIGINT`/`SIGTERM`), `std.fs`, `std.runtime`.
 
 ## 2. ACRN v1 Binary Container Layout
